@@ -37,6 +37,11 @@ function test(row: Row, name: string, filter: string): boolean {
 	if (op === "eq") return value === wanted;
 	if (op === "gt") return compare(value, wanted) > 0;
 	if (op === "lt") return compare(value, wanted) < 0;
+	if (op === "in")
+		return raw
+			.slice(1, -1)
+			.split(",")
+			.includes(value as string);
 	throw new Error(`no operator ${op}`);
 }
 
@@ -89,6 +94,8 @@ export function fakePostgrest(tables: Tables, maxRows = 1000) {
 				rows = rows.filter((row) =>
 					split(value.slice(1, -1)).some((part) => term(row, part)),
 				);
+			else if (key === "and")
+				rows = rows.filter((row) => term(row, `and${value}`));
 			else if (key !== "order")
 				rows = rows.filter((row) => test(row, key, value));
 		}

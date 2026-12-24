@@ -15,6 +15,7 @@ import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
+import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { writes } from "./library/writes.ts";
@@ -84,6 +85,8 @@ async function start() {
 	});
 	app.on("will-quit", account.cancel);
 	const library = database(account.send);
+	const changed = () => windows.emit("data.changed", {});
+	const asked = confirmed(library, changed);
 	const sync = createSync({
 		home: app.getPath("home"),
 		data: app.getPath("userData"),
@@ -117,7 +120,8 @@ async function start() {
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
-		...writes(library, () => windows.emit("data.changed", {})),
+		...writes(library, changed),
+		...asked.handlers,
 		...sync.handlers,
 		...approval.handlers,
 		"auth.state": async () => account.state(),
@@ -152,7 +156,11 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: { ...connect.describe, ...approval.describe },
+		describe: {
+			...connect.describe,
+			...asked.describe,
+			...approval.describe,
+		},
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>

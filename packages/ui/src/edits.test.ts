@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { desktopContract } from "@scrubjay/core";
 import { sample } from "@scrubjay/core/sample";
-import { memoryEdit, noteEdit } from "./edits.ts";
+import { memoryEdit, noteEdit, unlessDeclined } from "./edits.ts";
 
 test("an edited memory keeps everything that wasn't edited", () => {
 	const base = {
@@ -36,4 +36,13 @@ test("every kind of note can be saved again and stays where it was", () => {
 		expect(input.day).toBe(base.day ?? undefined);
 		expect(input.project).toBe(base.project_id ?? undefined);
 	}
+});
+
+test("saying no to the app's question is not a failure", async () => {
+	const rejected = (message: string) => Promise.reject(new Error(message));
+	expect(await unlessDeclined(Promise.resolve({}))).toBe(true);
+	expect(await unlessDeclined(rejected("Cancelled."))).toBe(false);
+	await expect(unlessDeclined(rejected("Couldn't reach."))).rejects.toThrow(
+		"Couldn't reach.",
+	);
 });

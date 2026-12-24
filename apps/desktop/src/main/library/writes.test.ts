@@ -121,8 +121,16 @@ function app() {
 		describe: {},
 		confirm: async () => false,
 	});
-	const ask = (name: DesktopCall, input: unknown) =>
-		bridge({ url: "app://scrubjay/", isMainFrame: true }, name, input);
+	const ask = (name: DesktopCall, input: unknown, clicked = true) =>
+		bridge(
+			{
+				url: "app://scrubjay/",
+				isMainFrame: true,
+				spendInput: () => clicked,
+			},
+			name,
+			input,
+		);
 	const get = async <Name extends DesktopCall>(name: Name, input: unknown) => {
 		const reply = await ask(name, input);
 		if (!reply.ok) throw new Error(`${name}: ${reply.error}`);
@@ -308,4 +316,21 @@ test("a null character, which Postgres would log with the text, is not sent", as
 	const { get, sent } = app();
 	await get("projects.save", { name: "a\0b", folders: ["/c\0d"] });
 	expect(sent[0]).toMatchObject({ name: "ab", folders: ["/cd"] });
+});
+
+// Saving or restoring an instruction puts it in force, and withdrawing a
+// proposed one is how a script would get to rewrite it.
+test("a memory is saved, withdrawn or restored only after a real press", async () => {
+	const { ask, sent } = app();
+	const ref = { id: id("mem", 1), version: 1 };
+	for (const [name, input] of [
+		["memories.save", fresh],
+		["memories.withdraw", ref],
+		["memories.restore", { ...ref, toVersion: 1 }],
+	] as const)
+		expect(await ask(name, input, false)).toEqual({
+			ok: false,
+			error: "Not allowed.",
+		});
+	expect(sent).toEqual([]);
 });

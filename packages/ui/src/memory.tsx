@@ -8,7 +8,7 @@ import type {
 import { useCallback } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { EditForm, useDraft } from "./editor.tsx";
-import { memoryEdit } from "./edits.ts";
+import { memoryEdit, unlessDeclined } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
 import { Menu, Notice, Page, Row } from "./parts.tsx";
@@ -43,6 +43,13 @@ function byTopic(memories: Memory[], projects: Project[]) {
 		items.push({ memory });
 	}
 	return [...topics.values()].flat();
+}
+
+/** When a memory is meant to be used; it changes what the sentence does. */
+export function AppliesWhen({ text }: { text: string | null }) {
+	return text === null ? null : (
+		<p className="selectable text-secondary">Applies when: {text}</p>
+	);
 }
 
 export function MemoryList({
@@ -144,14 +151,8 @@ export function MemoryPage({
 	const restore = (toVersion: number) => () =>
 		client.call("memories.restore", { ...ref, toVersion });
 	const current = memory.status === "proposed" || memory.status === "active";
-	// The app asks before it forgets; saying no there is not a failure.
 	const forget = async () => {
-		try {
-			await client.call("memories.forget", ref);
-		} catch (error) {
-			if ((error as Error).message === "Cancelled.") return;
-			throw error;
-		}
+		if (!(await unlessDeclined(client.call("memories.forget", ref)))) return;
 		setDraft(undefined);
 		onForgotten();
 	};
@@ -217,6 +218,7 @@ export function MemoryPage({
 					<p className="text-secondary capitalize">
 						{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 					</p>
+					<AppliesWhen text={memory.applies_when} />
 					<div className="flex gap-2 pt-3">
 						{memory.status === "proposed" && (
 							<button
@@ -224,7 +226,9 @@ export function MemoryPage({
 								className="button button-primary"
 								disabled={action.busy}
 								onClick={() =>
-									action.run(() => client.call("memories.approve", ref))
+									action.run(() =>
+										unlessDeclined(client.call("memories.approve", ref)),
+									)
 								}
 							>
 								Keep
