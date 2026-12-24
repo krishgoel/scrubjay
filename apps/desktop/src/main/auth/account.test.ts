@@ -715,6 +715,18 @@ test("a sign-in the keychain wouldn't open is set aside, not overwritten", async
 	expect(owed(next.store).map((o) => o?.openai?.refreshToken)).toEqual([old]);
 });
 
+test("what was written down is revoked at the next start", async () => {
+	const { account, folder, store } = await setUp();
+	supabase.state.refusal = { status: 400, msg: "no" };
+	openai.state.revokeStatus = 500;
+	await expect(account.signIn()).rejects.toThrow("refused");
+	openai.state.revokeStatus = 200;
+	openai.state.revoked = [];
+	await setUp({ folder });
+	await until(() => !owed(store).length);
+	expect(openai.state.revoked).toEqual([latest()]);
+}, 10_000);
+
 test("the server comes from the build, with a publishable key only", () => {
 	const url = "https://example.supabase.co";
 	expect(readConfig(url, "sb_publishable_x")).toEqual({
