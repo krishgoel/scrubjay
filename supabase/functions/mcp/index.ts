@@ -19,6 +19,6 @@ Deno.serve(
 		supabaseUrl,
 		// Only local serving needs this: there the function reaches the project by a container name.
 		publicUrl: Deno.env.get("PUBLIC_SUPABASE_URL") ?? supabaseUrl,
-		anonKey: env("SUPABASE_ANON_KEY"),
+		publishableKey: JSON.parse(env("SUPABASE_PUBLISHABLE_KEYS")).default,
 	}),
 );

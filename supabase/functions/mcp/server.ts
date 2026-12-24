@@ -13,10 +13,11 @@ export type Config = {
 	supabaseUrl: string;
 	/** Where clients reach it, which is also who issues their tokens. */
 	publicUrl: string;
-	anonKey: string;
+	publishableKey: string;
 };
 
-// Above the largest submit_run that core's limits allow, at three UTF-8 bytes a character (about 4.4 MB).
+// Above the largest submit_run core's limits allow when sent as UTF-8 (about 4.4 MB). A client that escapes
+// non-English text as \uXXXX can need about twice that, and is refused.
 const MAX_BODY_BYTES = 5_000_000;
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -50,14 +51,29 @@ const content = (text: string, isError = false) => ({
 const failure = (code: string, message: string) =>
 	content(JSON.stringify({ code, message }), true);
 
-/** Only messages our functions raise on purpose are shown; anything else could describe the database. */
-const databaseFailure = (error: { code?: unknown; message?: unknown }) => {
+/** A failed write may still have happened, so only a read is safe to repeat. */
+const unclear = (name: ToolName) =>
+	failure(
+		"failed",
+		tools[name].readOnly
+			? "The library could not do that. Try again later."
+			: "Something went wrong, and it may have been saved. Check before retrying.",
+	);
+
+/**
+ * Only PT4xx messages are meant for the caller. Any other could describe the database or quote stored text,
+ * which must not reach the client outside the boundary.
+ */
+const databaseFailure = (
+	name: ToolName,
+	error: { code?: unknown; message?: unknown },
+) => {
 	const code = String(error.code);
-	if ((code === "P0001" || /^PT4\d\d$/.test(code)) && error.message)
+	if (/^PT4\d\d$/.test(code) && error.message)
 		return failure("rejected", String(error.message).slice(0, 500));
 	if (code === "42501")
 		return failure("forbidden", "This client is not allowed to do that.");
-	return failure("failed", "The library could not do that. Try again later.");
+	return unclear(name);
 };
 
 async function run(
@@ -82,18 +98,18 @@ async function run(
 			.join("; ");
 		return failure("invalid_input", problems.slice(0, 500));
 	}
-	// Each tool is the database function of the same name, taking the input's fields as its arguments.
+	// Each tool is the database function of the same name, taking the input as one jsonb argument.
 	const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
 		method: "POST",
 		headers: {
-			apikey: config.anonKey,
+			apikey: config.publishableKey,
 			authorization,
 			"content-type": "application/json",
 		},
-		body: JSON.stringify(input.data),
+		body: JSON.stringify({ input: input.data }),
 	});
 	const result = await response.json();
-	if (!response.ok) return databaseFailure(result);
+	if (!response.ok) return databaseFailure(name, result);
 	return content(
 		name === "get_context"
 			? wrap(CONTEXT, String(result.text))
@@ -212,7 +228,7 @@ export function createHandler(config: Config) {
 		const started = performance.now();
 		const result = await run(name, params.arguments, authorization, config)
 			// The thrown error may quote stored text or addresses, so it is neither logged nor returned.
-			.catch(() => failure("failed", "The library is unreachable. Try again."));
+			.catch(() => unclear(name));
 		console.log(
 			JSON.stringify({
 				tool: name,

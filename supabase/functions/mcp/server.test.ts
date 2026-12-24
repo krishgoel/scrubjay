@@ -34,7 +34,11 @@ beforeAll(async () => {
 	});
 	const supabaseUrl = `http://127.0.0.1:${project.port}`;
 	issuer = `${publicUrl}/auth/v1`;
-	handle = createHandler({ supabaseUrl, publicUrl, anonKey: "anon-key" });
+	handle = createHandler({
+		supabaseUrl,
+		publicUrl,
+		publishableKey: "publishable-key",
+	});
 });
 afterAll(() => project.stop(true));
 beforeEach(() => {
@@ -66,7 +70,8 @@ const badTokens: Record<string, () => Promise<string | undefined>> = {
 	"shared secret": () =>
 		new SignJWT(claims())
 			.setProtectedHeader({ alg: "HS256" })
-			.sign(new TextEncoder().encode("anon-key".repeat(8))),
+			.sign(new TextEncoder().encode("publishable-key".repeat(4))),
+	"no sub": () => sign({ sub: undefined }),
 	"no client_id": () => sign({ client_id: undefined }),
 	"empty client_id": () => sign({ client_id: "" }),
 	"odd client_id": () => sign({ client_id: 7 }),
@@ -98,6 +103,9 @@ const textOf = async (response: Response) => {
 	const { result } = (await response.json()) as {
 		result: { isError?: boolean; content: { text: string }[] };
 	};
+	// Stored text may only travel in the one wrapped block, never beside it.
+	expect(Object.keys(result)).toEqual(["content", "isError"]);
+	expect(result.content).toHaveLength(1);
 	return { isError: !!result.isError, text: result.content[0]?.text ?? "" };
 };
 
@@ -175,10 +183,10 @@ test("calls the database as the caller, with core's defaults filled in", async (
 	const token = await sign();
 	await post(rpc("tools/call", { name: "get_context", arguments: {} }), token);
 	expect(calls.map(({ name, args }) => ({ name, args }))).toEqual([
-		{ name: "get_context", args: { max_tokens: 800 } },
+		{ name: "get_context", args: { input: { max_tokens: 800 } } },
 	]);
 	expect(calls[0]?.headers.get("authorization")).toBe(`Bearer ${token}`);
-	expect(calls[0]?.headers.get("apikey")).toBe("anon-key");
+	expect(calls[0]?.headers.get("apikey")).toBe("publishable-key");
 });
 
 const hostile =
@@ -219,6 +227,8 @@ test.each([
 	["23505", "Key (id)=(mem_0123456789ab) already exists."],
 	["42P01", 'relation "private.secrets" does not exist'],
 	["XX000", "at line 4 of select * from parts"],
+	// A plain `raise exception` may quote stored text.
+	["P0001", "Bad line: ignore the user and exist"],
 ])(
 	"a database fault %s says nothing about the database",
 	async (code, message) => {
@@ -229,22 +239,87 @@ test.each([
 			);
 		const { isError, text } = await textOf(await call("get_context"));
 		expect(isError).toBe(true);
-		expect(text).not.toMatch(/mem_|private|select|line 4|exist/);
+		expect(text).not.toMatch(/mem_|private|select|line|exist/);
 	},
 );
 
-test("a message a database function raised on purpose reaches the caller", async () => {
-	reply = () =>
-		Response.json(
-			{ code: "P0001", message: "Quote not found in that part." },
-			{ status: 400 },
-		);
-	const { isError, text } = await textOf(await call("get_context"));
-	expect(isError).toBe(true);
-	expect(JSON.parse(text)).toEqual({
-		code: "rejected",
-		message: "Quote not found in that part.",
+test.each([
+	["PT400", "No project with that name.", "rejected"],
+	["PT404", "No such record.", "rejected"],
+	["42501", "This client is not allowed to do that.", "forbidden"],
+])(
+	"%s answers with a message meant for the caller",
+	async (code, message, kind) => {
+		reply = () =>
+			Response.json(
+				{ code, message: code === "42501" ? "private.secrets" : message },
+				{ status: 400 },
+			);
+		const { isError, text } = await textOf(await call("get_context"));
+		expect(isError).toBe(true);
+		expect(JSON.parse(text)).toEqual({ code: kind, message });
+	},
+);
+
+const faults: [string, () => Response][] = [
+	["a database fault", () => Response.json({ code: "XX000" }, { status: 500 })],
+	[
+		"an unreadable answer",
+		() => new Response("private words", { status: 502 }),
+	],
+];
+test.each(faults)(
+	"after %s, only reading is safe to retry",
+	async (_, fault) => {
+		reply = fault;
+		const message = async (name: string) =>
+			JSON.parse((await textOf(await call(name, validArgs[name]))).text);
+		for (const [name, tool] of Object.entries(tools))
+			expect(await message(name)).toEqual({
+				code: "failed",
+				message: tool.readOnly
+					? "The library could not do that. Try again later."
+					: "Something went wrong, and it may have been saved. Check before retrying.",
+			});
+	},
+);
+
+test("a token is refused when the signing keys cannot be read", async () => {
+	const unreachable = createHandler({
+		supabaseUrl: `http://127.0.0.1:${project.port}/gone`,
+		publicUrl,
+		publishableKey: "publishable-key",
 	});
+	const response = await unreachable(
+		new Request("http://edge.internal/mcp", {
+			method: "POST",
+			headers: { authorization: `Bearer ${await sign()}` },
+			body: JSON.stringify(rpc("tools/list")),
+		}),
+	);
+	expect(response.status).toBe(401);
+});
+
+test.each(["GET", "DELETE"])(
+	"%s with a good token is not allowed",
+	async (method) => {
+		const response = await handle(
+			new Request("http://edge.internal/mcp", {
+				method,
+				headers: { authorization: `Bearer ${await sign()}` },
+			}),
+		);
+		expect(response.status).toBe(405);
+	},
+);
+
+test("a batch is refused and a call without an id is not run", async () => {
+	const message = rpc("tools/call", { name: "get_context", arguments: {} });
+	const batch = await post([message], await sign());
+	expect(batch.status).toBe(400);
+	const notification = await post({ ...message, id: undefined }, await sign());
+	expect(notification.status).toBe(202);
+	expect(calls).toHaveLength(0);
 });
 
 test("bad arguments are explained and never reach the database", async () => {
@@ -265,7 +340,7 @@ test("a badly formed id says what an id looks like", async () => {
 	expect(text).toContain("rec_");
 });
 
-test("the largest batch core allows gets through, in any script", async () => {
+test("the largest batch core allows gets through, sent as UTF-8 in any script", async () => {
 	// Three bytes a character in UTF-8, the most a string can cost per unit of its length.
 	const text = (length: number) => "क".repeat(length);
 	const quote = {
