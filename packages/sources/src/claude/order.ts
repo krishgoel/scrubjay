@@ -36,6 +36,8 @@ function questionsFirst(timed: Timed[]): Message[] {
 		if (!moment(before)) answerFirst = a.message.sender === "assistant";
 		if (
 			answerFirst &&
+			// An answer right after a question is that question's.
+			ordered.at(-1)?.sender !== "human" &&
 			b &&
 			moment(b) &&
 			a.message.sender === "assistant" &&

@@ -115,8 +115,8 @@ begin
 end $$;
 select is(pg_temp.halves('h1', 1, 2), 'w x y z Fence t 2', 'two halves join');
 select is(pg_temp.halves('h2', 2, 1), 'w x y z Fence t 2', 'in either order');
-select is(pg_temp.import(array[pg_temp.rec('h3', array[pg_temp.part('a', '1')]), pg_temp.rec('h3', array[pg_temp.part('b', '2')])])
-  -> 'records' @> '[{"result":"added","parts":{"added":2,"updated":0,"unchanged":0}}]', true, 'two halves in one batch join too');
+select throws_ok($$select pg_temp.import(array[pg_temp.rec('h3', array[pg_temp.part('a', '1')]), pg_temp.rec('h3', array[pg_temp.part('b', '2')])])$$,
+  'PT400', 'A record is listed twice. Send each listing in its own call.', 'two halves in one batch are refused');
 
 -- Notes the owner or an AI has edited stay edited.
 reset role;

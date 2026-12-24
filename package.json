@@ -10,6 +10,7 @@
 	],
 	"scripts": {
 		"build": "bun run --filter '*' --if-present build",
+		"demo": "bun run --cwd apps/desktop demo",
 		"check": "biome check --error-on-warnings . && bun run --filter '*' --if-present typecheck",
 		"format": "biome format --write .",
 		"test": "bun run --filter '*' --if-present test"
