@@ -6,6 +6,7 @@ import {
 } from "@scrubjay/core";
 import type { z } from "zod";
 import {
+	cut,
 	failed,
 	noteEvent,
 	reasonOf,
@@ -92,7 +93,7 @@ function turns(id: string, transcript: string): ImportedPart[] {
 		const last = found.at(-1);
 		if (turn)
 			found.push({
-				speaker: (turn[1] ?? "").slice(0, LIMITS.speaker),
+				speaker: cut(turn[1] ?? "", LIMITS.speaker),
 				text: turn[2] ?? "",
 			});
 		else if (!line.trim()) continue;
@@ -116,7 +117,7 @@ function* meetings(
 		const m = read.value;
 		const startedAt = m.firstTranscriptAt ?? m.eventStartAt ?? m.createdAt;
 		const endedAt = m.lastTranscribedAt ?? m.endedAt;
-		const title = (m.name ?? "").slice(0, LIMITS.title);
+		const title = cut(m.name ?? "", LIMITS.title);
 		yield recordEvent({
 			externalId: m.id,
 			kind: "meeting",
@@ -126,7 +127,7 @@ function* meetings(
 			participants: (m.attendees ?? [])
 				.filter((person) => !person.resource)
 				.flatMap((person) => person.display_name || person.email || [])
-				.map((name) => name.slice(0, LIMITS.speaker))
+				.map((name) => cut(name, LIMITS.speaker))
 				.slice(0, LIMITS.participants),
 			...hint(m.projectId),
 			parts: turns(m.id, m.personifiedTranscript ?? ""),
@@ -140,7 +141,7 @@ function* meetings(
 				yield noteEvent({
 					externalId: `${m.id}:${kind}`,
 					kind: kind as keyof typeof notes,
-					title: title.slice(0, 300) || `Meeting ${startedAt.slice(0, 10)}`,
+					title: cut(title, 300) || `Meeting ${startedAt.slice(0, 10)}`,
 					body,
 					recordExternalId: m.id,
 					writtenAt: endedAt ?? startedAt,
@@ -173,7 +174,7 @@ export const littlebird: FileSource<LittlebirdRows> = {
 			else names.set(read.value.id, read.value.name);
 		}
 		const hint = (id: string | null | undefined) => {
-			const name = id ? names.get(id)?.slice(0, LIMITS.projectName) : "";
+			const name = id ? cut(names.get(id) ?? "", LIMITS.projectName) : "";
 			return id
 				? { projectHint: { externalId: id, ...(name && { name }) } }
 				: {};

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	type ImportedPart,
 	importedNote,
@@ -7,18 +8,85 @@ import {
 } from "@scrubjay/core";
 import type { z } from "zod";
 
-/** Names fields and rules only: a reason never carries a value from the file. */
+/** Slices without leaving half of a character behind. */
+export function cut(text: string, max: number): string {
+	const piece = text.slice(0, max);
+	return /[\ud800-\udbff]$/.test(piece) ? piece.slice(0, -1) : piece;
+}
+
+/** Postgres refuses NUL and unpaired surrogates, and would lose the record. */
+function storable(value: unknown): unknown {
+	if (typeof value === "string")
+		return value.replaceAll("\0", "").toWellFormed();
+	if (Array.isArray(value)) return value.map(storable);
+	if (value === null || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value).map(([key, entry]) => [key, storable(entry)]),
+	);
+}
+
+/**
+ * Names fields and rules only: a reason never carries a value from the file.
+ * Schemas must not validate keys the file chose, or a path would quote one.
+ */
 export const reasonOf = (error: z.ZodError) =>
-	error.issues
-		.slice(0, 3)
-		.map((issue) => `${issue.path.join(".") || "value"}: ${issue.code}`)
-		.join("; ");
+	cut(
+		error.issues
+			.slice(0, 3)
+			.map((issue) => `${issue.path.join(".") || "value"}: ${issue.code}`)
+			.join("; "),
+		200,
+	);
+
+/** Room under the limit for the suffix of a split part. */
+const MAX_ID = LIMITS.externalId - 20;
+
+/**
+ * The first usable id. Ids that are all missing or too long are replaced by a
+ * hash of the first one, or of `seed`, so a re-import finds the same one.
+ */
+export function stableId(ids: unknown[], seed: string): string {
+	const given = ids.filter(
+		(id): id is string => !!id && typeof id === "string",
+	);
+	const usable = given.find((id) => id.length <= MAX_ID);
+	if (usable) return usable;
+	const hash = createHash("sha256").update(given[0] ?? seed);
+	return `sha256:${hash.digest("hex").slice(0, 32)}`;
+}
+
+/** An ISO string, epoch seconds or milliseconds, or MongoDB's `$date`. */
+export function isoTime(value: unknown): string | undefined {
+	const wrapped = value as { $date?: unknown; $numberLong?: unknown } | null;
+	if (wrapped?.$date !== undefined) return isoTime(wrapped.$date);
+	if (wrapped?.$numberLong !== undefined)
+		return isoTime(Number(wrapped.$numberLong));
+	const ms =
+		typeof value === "number"
+			? value > 1e11
+				? value
+				: value * 1000
+			: typeof value === "string"
+				? Date.parse(value)
+				: Number.NaN;
+	const date = new Date(ms);
+	const year = date.getUTCFullYear();
+	return year >= 0 && year <= 9999 ? date.toISOString() : undefined;
+}
+
+/** Keeps the first part with each id; `repeats` counts the rest. */
+export function uniqueParts(parts: ImportedPart[]) {
+	const kept = new Map<string, ImportedPart>();
+	for (const part of parts)
+		if (!kept.has(part.externalId)) kept.set(part.externalId, part);
+	return { parts: [...kept.values()], repeats: parts.length - kept.size };
+}
 
 export const failed = (reason: string, externalId?: unknown): SourceEvent => ({
 	type: "failed",
 	reason,
 	...(typeof externalId === "string" && {
-		externalId: externalId.slice(0, LIMITS.externalId),
+		externalId: cut(externalId, LIMITS.externalId),
 	}),
 });
 
@@ -52,14 +120,14 @@ export function splitPart(part: ImportedPart): ImportedPart[] {
 export function recordEvent(
 	input: z.input<typeof importedRecord>,
 ): SourceEvent {
-	const result = importedRecord.safeParse(input);
+	const result = importedRecord.safeParse(storable(input));
 	return result.success
 		? { type: "record", record: result.data }
 		: failed(reasonOf(result.error), input.externalId);
 }
 
 export function noteEvent(input: z.input<typeof importedNote>): SourceEvent {
-	const result = importedNote.safeParse(input);
+	const result = importedNote.safeParse(storable(input));
 	return result.success
 		? { type: "note", note: result.data }
 		: failed(reasonOf(result.error), input.externalId);

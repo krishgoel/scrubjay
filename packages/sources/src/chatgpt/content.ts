@@ -1,9 +1,14 @@
-import { type Message, part } from "./schema.ts";
+import { cleanMarkers } from "./markers.ts";
+import { attachment, type Message, part } from "./schema.ts";
 
-/** Known types that are plumbing, reasoning or tool traffic, not chat. */
-const NOT_CHAT = new Set([
-	"thoughts",
-	"reasoning_recap",
+/** Custom instructions and memory. Counted, never imported. */
+const PRIVATE_CONTEXT = new Set([
+	"user_editable_context",
+	"model_editable_context",
+]);
+const REASONING = new Set(["thoughts", "reasoning_recap"]);
+/** Known plumbing that only tools write. */
+const TOOL_TRAFFIC = new Set([
 	"execution_output",
 	"tether_browsing_display",
 	"tether_browsing_code",
@@ -13,79 +18,143 @@ const NOT_CHAT = new Set([
 	"computer_output",
 	"app_pairing_content",
 ]);
-/** Custom instructions and memory. Counted, never imported. */
-const PRIVATE_CONTEXT = new Set([
-	"user_editable_context",
-	"model_editable_context",
-]);
+/** A replacement pattern that matches the whole of a canvas. */
+const EVERYTHING = /^(\(\?s\))?\^?(\.\*|\[\\s\\S\]\*)\$?$/;
 
-// Citation markers are private-use characters around a kind and a payload. An
-// entity carries words of the sentence; the rest point at sources.
-const ENTITY = /^entity\ue202\["[^"]*","([^"]*)"/;
-
-/** One pass: a pattern spanning the markers is quadratic if one never closes. */
-function clean(text: string): string {
-	const pieces = text.split("\ue201");
-	const tail = pieces.pop() ?? "";
-	const kept = pieces.map((piece) => {
-		const at = piece.indexOf("\ue200");
-		if (at < 0) return piece;
-		return piece.slice(0, at) + (ENTITY.exec(piece.slice(at + 1))?.[1] ?? "");
-	});
-	return [...kept, tail]
-		.join("")
-		.replace(/[\ue200-\ue204]/g, "")
-		.trim();
+export interface Said {
+	text: string;
+	/** Why something was left out. */
+	skipped: string[];
+	/** Types the parser does not recognise. */
+	unknown: string[];
 }
 
-/** What one message adds to the chat: its text, or the types to count. */
-export function said(message: Message): { text: string; unknown: string[] } {
-	const { content, author, recipient } = message;
-	const type = content.content_type;
-	const nothing = { text: "", unknown: [] as string[] };
-	const has = !!(content.parts?.some(Boolean) || content.text);
+const nothing = (...skipped: string[]): Said => ({
+	text: "",
+	skipped,
+	unknown: [],
+});
 
-	if (
-		PRIVATE_CONTEXT.has(type) ||
-		message.metadata?.is_visually_hidden_from_conversation
-	)
-		return has || PRIVATE_CONTEXT.has(type)
-			? { text: "", unknown: [`hidden:${type}`] }
-			: nothing;
-	if (author.role === "tool" || NOT_CHAT.has(type)) return nothing;
+/** The text of a message, wherever this export put it. */
+function raw({ content }: Message): string {
+	const parts = content.parts?.filter((p) => typeof p === "string").join("\n");
+	return content.text || parts || "";
+}
+
+function parsed(text: string): {
+	name?: unknown;
+	content?: unknown;
+	updates?: unknown;
+} {
+	try {
+		return JSON.parse(text) ?? {};
+	} catch {
+		return {};
+	}
+}
+
+/** A canvas is a document the user asked for, sent as a tool call. */
+function canvas(message: Message): Said {
+	const { content } = parsed(raw(message));
+	return {
+		...nothing(),
+		text: typeof content === "string" ? content : raw(message),
+	};
+}
+
+/** An edit that replaces everything holds the whole new text. */
+function canvasEdit(message: Message): Said {
+	const { updates } = parsed(raw(message));
+	const result = nothing();
+	for (const update of Array.isArray(updates) ? updates : [updates]) {
+		const { pattern, replacement } = (update ?? {}) as Record<string, unknown>;
+		if (
+			typeof pattern === "string" &&
+			EVERYTHING.test(pattern) &&
+			typeof replacement === "string"
+		)
+			result.text = replacement;
+		else result.skipped.push("canvas-edit");
+	}
+	return result;
+}
+
+/** Words and files typed or spoken by the user, or answered to them. */
+function speech(message: Message): Said {
+	const { content, metadata } = message;
+	const result = nothing();
+	let voice = false;
+	let transcript = false;
+	const pieces = (content.parts ?? []).map((value) => {
+		if (typeof value === "string") return value;
+		const piece = part.safeParse(value).data;
+		const kind = piece?.content_type;
+		if (kind === "audio_transcription") transcript = true;
+		if (kind === "image_asset_pointer") return "[image]";
+		if (kind?.includes("audio")) voice ||= kind !== "audio_transcription";
+		if (kind?.endsWith("asset_pointer")) return "";
+		// Take the words even of a part with no type, or a type we do not know.
+		if (kind && kind !== "text" && kind !== "audio_transcription")
+			result.unknown.push(`part:${kind}`);
+		else if (!piece?.text) result.unknown.push("part:unreadable");
+		return piece?.text ?? "";
+	});
+	if (voice && !transcript) result.skipped.push("voice-without-transcript");
+	let text = metadata?.model_dil_v2?.fallbackMarkdown;
+	text ||= pieces.filter(Boolean).join("\n") || content.text || "";
+	if (message.author.role === "assistant") text = cleanMarkers(text);
+	const files = (metadata?.attachments ?? []).map((value) => {
+		const file = attachment.safeParse(value).data;
+		if (!file) result.skipped.push("nameless-file");
+		return file ? `[file: ${file.name}]` : "";
+	});
+	result.text = [text, ...files].filter(Boolean).join("\n");
+	return result;
+}
+
+/** What one message adds to the chat, and what is left out of it. */
+function read(message: Message): Said {
+	const { content, author, recipient, metadata } = message;
+	const type = content.content_type;
+	if (PRIVATE_CONTEXT.has(type)) return nothing("custom-instructions");
+	const has = !!(content.parts?.some(Boolean) || content.text);
+	if (metadata?.is_visually_hidden_from_conversation)
+		return nothing(has ? "hidden-message" : "message-without-text");
+	if (author.role === "tool") {
+		const image = content.parts?.some(
+			(p) => part.safeParse(p).data?.content_type === "image_asset_pointer",
+		);
+		return nothing(image ? "tool-image" : "tool-message");
+	}
+	if (REASONING.has(type)) return nothing("reasoning");
+	if (TOOL_TRAFFIC.has(type)) return nothing("tool-message");
 	if (author.role !== "user" && author.role !== "assistant")
-		return has ? { text: "", unknown: [`role:${author.role}`] } : nothing;
+		return has
+			? { ...nothing(), unknown: [`role:${author.role}`] }
+			: nothing("message-without-text");
 
 	if (recipient && recipient !== "all") {
-		// A canvas is a document the user asked for, sent as a tool call.
-		if (recipient === "canmore.create_textdoc") return canvas(content.text);
-		if (recipient === "canmore.update_textdoc")
-			return { text: "", unknown: [`tool_call:${recipient}`] };
-		return nothing;
+		if (recipient === "canmore.create_textdoc") return canvas(message);
+		if (recipient === "canmore.update_textdoc") return canvasEdit(message);
+		return nothing("tool-call");
 	}
-	if (type === "code") return { text: clean(content.text ?? ""), unknown: [] };
+	if (type === "code") {
+		if (recipient === "all") return { ...nothing(), text: raw(message) };
+		// Newer exports drop the recipient, leaving a call and a canvas alike.
+		const document = parsed(raw(message));
+		return typeof document.content === "string" &&
+			typeof document.name === "string"
+			? canvas(message)
+			: nothing("tool-call");
+	}
 	if (type !== "text" && type !== "multimodal_text")
-		return { text: "", unknown: [`content:${type}`] };
-
-	const unknown: string[] = [];
-	const pieces = (content.parts ?? []).map((raw) => {
-		if (typeof raw === "string") return raw;
-		const piece = part.safeParse(raw).data;
-		const kind = piece?.content_type ?? "unreadable";
-		if (kind === "text" || kind === "audio_transcription")
-			return piece?.text ?? "";
-		if (kind === "image_asset_pointer") return "[image]";
-		// The transcription part carries the words.
-		if (!kind.endsWith("asset_pointer")) unknown.push(`part:${kind}`);
-		return "";
-	});
-	return { text: clean(pieces.filter(Boolean).join("\n")), unknown };
+		return { ...nothing(), unknown: [`content:${type}`] };
+	return speech(message);
 }
 
-function canvas(raw: string | null | undefined) {
-	try {
-		const { content } = JSON.parse(raw ?? "");
-		if (typeof content === "string") return { text: content, unknown: [] };
-	} catch {}
-	return { text: raw ?? "", unknown: [] };
+export function said(message: Message): Said {
+	const result = read(message);
+	if (!result.text && !result.skipped.length && !result.unknown.length)
+		result.skipped.push("message-without-text");
+	return result;
 }
