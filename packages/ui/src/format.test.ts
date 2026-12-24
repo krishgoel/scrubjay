@@ -7,7 +7,8 @@ beforeEach(() => {
 	process.env.TZ = "Europe/Dublin";
 });
 afterEach(() => {
-	process.env.TZ = zone;
+	if (zone === undefined) delete process.env.TZ;
+	else process.env.TZ = zone;
 });
 
 const name = (day: string, now: string) => dayName(day, new Date(now));
