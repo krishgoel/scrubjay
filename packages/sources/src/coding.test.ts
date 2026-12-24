@@ -15,6 +15,7 @@ const events = (id: string, texts: string[]) => [
 		id,
 		title: undefined,
 		folder: undefined,
+		origin: "main",
 		messages: texts.map((text, index) => ({
 			id: `m${index}`,
 			role: "user" as const,
