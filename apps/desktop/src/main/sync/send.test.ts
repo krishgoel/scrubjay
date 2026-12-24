@@ -861,3 +861,29 @@ test.each([
 	const sent = await send(call, "codex", file(record("a")));
 	expect(sent).toMatchObject(counts);
 });
+
+test("a chat with one message refused still says the rest waits", async () => {
+	const db = fakeDatabase();
+	const { call } = watched(db, (b) => {
+		if (holding("p100")(b)) return new Rejected("no");
+		return holding("p2500")(b) ? new TooSlow("slow") : undefined;
+	});
+	const sent = await send(call, "codex", file(record("x", many(5000))));
+	expect(sent).toMatchObject({ refused: 1, later: 1 });
+});
+
+test("a meeting named like a prototype still has its owning file", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (name: string, when: number, count: number) =>
+		send(
+			db.call,
+			"codex",
+			file(record("__proto__", many(count), { kind: "meeting" })),
+			undefined,
+			{ meetings: { from: name, at: when, held } },
+		);
+	await from("new", 2, 4);
+	await from("old", 1, 2);
+	expect(texts(db, "__proto__")).toEqual(ids(0, 4));
+});

@@ -316,10 +316,13 @@ export async function send(
 		if (!meetings || record?.kind !== "meeting") return;
 		const winner = own(meetings.held, record.externalId);
 		if (!winner || winner.from === meetings.from || meetings.at >= winner.at)
-			meetings.held[record.externalId] = {
-				from: meetings.from,
-				at: meetings.at,
-			};
+			// Plain assignment would set the prototype for an id of `__proto__`.
+			Object.defineProperty(meetings.held, record.externalId, {
+				value: { from: meetings.from, at: meetings.at },
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
 	};
 
 	const done = new Map<string, Sent>();
@@ -456,7 +459,8 @@ export async function send(
 		},
 	);
 	refused += rejected.size;
-	later += [...slow].filter((id) => !rejected.has(id)).length;
+	// A chat can have one message refused and others still waiting.
+	later += slow.size;
 
 	// What the database holds now, so that a difference it keeps is sent once.
 	const after = await stored(ask, kind, [...confirmed]);
