@@ -6,6 +6,7 @@ import {
 	jsonLines,
 	type Message,
 	refusal,
+	routineRun,
 	session,
 	skipped,
 	time,
@@ -23,6 +24,7 @@ import {
 	metaLine,
 	questions,
 	reply,
+	routineCall,
 	SKIPPED_ITEMS,
 	TEXT_BLOCKS,
 	taskStarted,
@@ -35,6 +37,7 @@ const IMPORTED_TOOL =
 /** A copy writes an answer out as a result of the call that asked. */
 const COPIED_ASK = /^\[external_agent_tool_call: [\w-]{0,100}AskUserQuestion\]/;
 const COPIED_CALL = /^\[external_agent_tool_call: /;
+const COPIED_FETCH = /^\[external_agent_tool_call: mcp__[\w-]+__get_pending\]/;
 const COPIED_RESULT = /^\[external_agent_tool_result[^\]\n]{0,40}\]\n/;
 const ANSWERED =
 	/^(?:The user answered|Your questions have been answered|User has answered|User responses)/;
@@ -116,6 +119,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 	let seenMeta = false;
 	let started: string | undefined;
 	let copiedAsk = false;
+	const routine = routineRun();
 	const calls = new Map<string, Map<string, string>>();
 
 	for (const { number, value, unfinished } of jsonLines(text)) {
@@ -143,6 +147,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 			id = meta.data.payload.id;
 			folder = meta.data.payload.cwd;
 		} else if (type === "response_item") {
+			if (routineCall.safeParse(value.payload).success) routine.fetched();
 			const item = (value.payload as { type?: unknown } | undefined)?.type;
 			const call = askCall.safeParse(value.payload);
 			if (item === "function_call" && call.success) {
@@ -180,6 +185,8 @@ function* parse(text: string): Iterable<SourceEvent> {
 			}
 			const { payload, timestamp } = line.data;
 			const { role } = payload;
+			// The routine's prompt may arrive as any of these, or inside a wrapper.
+			if (role !== "assistant") routine.heard(payload.content);
 			// `developer` and `system` messages are the harness.
 			if (role !== "user" && role !== "assistant") {
 				yield skipped("developer");
@@ -192,6 +199,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 			const partId = payload.id ?? `${timestamp}/${number}`;
 			const only = payload.content[0]?.text;
 			if (!payload.id && role === "assistant" && typeof only === "string") {
+				if (COPIED_FETCH.test(only)) routine.fetched();
 				const answer = copiedAnswer(only, copiedAsk);
 				// Only the first result after a question can be its answer.
 				copiedAsk =
@@ -202,8 +210,11 @@ function* parse(text: string): Iterable<SourceEvent> {
 				}
 			}
 			const said = yield* read(payload, role);
+			if (said && role === "user") routine.spoke();
 			if (said) messages.push({ id: partId, role, at, text: said });
 		} else {
+			if (type === "event_msg" && routineCall.safeParse(value.payload).success)
+				routine.fetched();
 			const turn = taskStarted.safeParse(value.payload);
 			if (type === "event_msg" && turn.success)
 				started = new Date(turn.data.started_at * 1000).toISOString();
@@ -212,7 +223,8 @@ function* parse(text: string): Iterable<SourceEvent> {
 		}
 	}
 
-	if (id) yield* session({ id, folder, title: undefined, messages });
+	const origin = routine.origin();
+	if (id) yield* session({ id, folder, title: undefined, origin, messages });
 	else if (messages.length)
 		yield { type: "failed", reason: "The session has no id." };
 	else yield skipped("empty-session");
