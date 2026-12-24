@@ -61,3 +61,12 @@ test.each([
 		config({ MAIN_VITE_SUPABASE_URL: url, MAIN_VITE_SUPABASE_KEY: key }),
 	).toThrow("MAIN_VITE_SUPABASE_URL");
 });
+
+test("a bundle is made with a usable server", () => {
+	expect(() =>
+		config({
+			MAIN_VITE_SUPABASE_URL: "https://project.example",
+			MAIN_VITE_SUPABASE_KEY: "sb_publishable_x",
+		}),
+	).not.toThrow();
+});
