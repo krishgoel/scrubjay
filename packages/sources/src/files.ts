@@ -8,7 +8,7 @@ const CATEGORIES: [RegExp, string][] = [
 	[/memor/i, "memory"],
 	[/librar/i, "library"],
 	[/feedback/i, "feedback"],
-	[/user|login|account/i, "account"],
+	[/user|login|account|auth/i, "account"],
 ];
 
 /** Reports skipped entries and every JSON file the parser will not read. */
