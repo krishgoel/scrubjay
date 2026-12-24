@@ -76,6 +76,18 @@ const databaseFailure = (
 	return unclear(name);
 };
 
+// Postgres logs part of a text it can't store, before any function can refuse it: a null, or half of a
+// surrogate pair. Nulls go first, as one can sit between the two halves of a good pair.
+const storable = (value: unknown): unknown => {
+	if (typeof value === "string")
+		return value.replaceAll("\0", "").toWellFormed();
+	if (Array.isArray(value)) return value.map(storable);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value).map(([key, item]) => [storable(key), storable(item)]),
+	);
+};
+
 async function run(
 	name: ToolName,
 	args: unknown,
@@ -106,7 +118,7 @@ async function run(
 			authorization,
 			"content-type": "application/json",
 		},
-		body: JSON.stringify({ input: input.data }),
+		body: JSON.stringify({ input: storable(input.data) }),
 	});
 	const result = await response.json();
 	if (!response.ok) return databaseFailure(name, result);
