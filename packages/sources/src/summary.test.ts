@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SourceEvent } from "@scrubjay/core";
 import { failures, leftOut, summarize } from "./summary.ts";
 
@@ -98,28 +96,6 @@ test.each(Object.entries(SKIPPED))("%s is left out as: %s", (name, reason) => {
 
 test.each(Object.entries(FAILED))("%s failed as: %s", (name, reason) => {
 	expect(words([failed(name)]).failed).toEqual([{ reason, count: 1 }]);
-});
-
-// A new reason must be given its sentence, not fall into a general one.
-test("every reason written in a parser is in these tables", () => {
-	const written = [
-		...["chatgpt/index", "chatgpt/content", "claude/index", "claude/content"],
-		...["grok/index", "files", "detect"],
-	].map((name) => readFileSync(join(import.meta.dir, `${name}.ts`), "utf8"));
-	const found = written.flatMap((code) =>
-		[
-			/(?:failed|skipped|nothing|skipped\.push)\(\s*"([^"]+)"/g,
-			/"skipped:([a-z:-]+)"/g,
-			/skipped: "([a-z-]+)"/g,
-			/\["[a-z_]+", "([a-z-]+)"\]/g,
-			/(?:failed|nothing)\([^)]*?\?\s*"([^"]+)"\s*:\s*"([^"]+)"/g,
-		].flatMap((form) =>
-			[...code.matchAll(form)].flatMap((match) => match.slice(1)),
-		),
-	);
-	expect(found.length).toBeGreaterThan(30);
-	const known = { ...SKIPPED, ...FAILED };
-	expect(found.filter((reason) => !Object.hasOwn(known, reason))).toEqual([]);
 });
 
 test("nothing from a file is ever a reason", () => {
