@@ -74,7 +74,7 @@ test("three added messages make exactly three new ids", () => {
 	).toEqual([...before, "n1", "n2", "n3"]);
 });
 
-test("a bad chat, message or attachment fails alone, without quoting it", () => {
+test("a bad chat or message fails alone, without quoting it", () => {
 	const [chat] = v1;
 	const events = parse("{secret words", [
 		{ uuid: "bad", name: "secret words", chat_messages: "secret words" },
@@ -82,25 +82,45 @@ test("a bad chat, message or attachment fails alone, without quoting it", () => 
 			...chat,
 			chat_messages: [
 				{ uuid: "x", sender: "secret words", created_at: "secret words" },
-				{
-					uuid: "big",
-					sender: "human",
-					text: "Kept.",
-					created_at: "2025-01-02T11:00:00Z",
-					attachments: [
-						{
-							extracted_content: `secret ${randomBytes(600_000).toString("hex")}`,
-						},
-					],
-				},
 				...(chat?.chat_messages ?? []),
 			],
 		},
 	]);
 	const failures = events.filter((event) => event.type === "failed");
-	expect(failures).toHaveLength(4);
+	expect(failures).toHaveLength(3);
 	expect(JSON.stringify(failures)).not.toContain("secret");
-	expect(parts(events).map((p) => p.externalId)).toEqual(["o1", "o2", "big"]);
+	expect(parts(events).map((p) => p.externalId)).toEqual(["o1", "o2"]);
+});
+
+test("huge messages and pastes are split, and an empty paste keeps its name", () => {
+	// Random, so the archive is not refused as compressed suspiciously well.
+	const long = randomBytes(500_001).toString("hex");
+	const [chat] = v1;
+	const events = parse([
+		{
+			...chat,
+			chat_messages: [
+				{
+					uuid: "big",
+					sender: "human",
+					text: long,
+					created_at: "2025-01-02T11:00:00Z",
+					attachments: [
+						{ file_name: "empty.txt", extracted_content: "" },
+						{ file_name: "long.txt", extracted_content: long },
+					],
+					files: [{ file_name: "empty.txt" }, { file_name: "long.txt" }],
+				},
+			],
+		},
+	]);
+	expect(parts(events).map((p) => p.externalId)).toEqual([
+		"big",
+		"big:1",
+		"big:attachment:1",
+		"big:attachment:1:1",
+	]);
+	expect(parts(events)[1]?.text).toEndWith("[file: empty.txt]");
 });
 
 test("is told apart from a ChatGPT export", () => {

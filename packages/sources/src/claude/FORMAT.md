@@ -25,4 +25,4 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 - Reasoning, tool calls and results, and injected context are skipped, except documents Claude wrote (`artifacts`, `create_file`), whose first text is kept. Later edits to them are not applied.
 - Conversations do not say which project they belong to.
 - Projects, and the memory export, are not imported.
-- An attachment over 1,000,000 characters is reported as failed.
+- A message or attachment over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.

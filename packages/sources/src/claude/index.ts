@@ -1,10 +1,11 @@
+import type { FileSource, ImportedPart, SourceEvent } from "@scrubjay/core";
 import {
-	type FileSource,
-	type ImportedPart,
-	LIMITS,
-	type SourceEvent,
-} from "@scrubjay/core";
-import { failed, reasonOf, recordEvent, unknown } from "../events.ts";
+	failed,
+	reasonOf,
+	recordEvent,
+	splitPart,
+	unknown,
+} from "../events.ts";
 import { jsonFiles } from "../files.ts";
 import type { ZipEntry } from "../zip.ts";
 import * as schema from "./schema.ts";
@@ -35,8 +36,13 @@ function said(message: schema.Message) {
 		} else if (!NOT_CHAT.has(block.type)) unknown.push(`block:${block.type}`);
 	}
 	if (!spoke) pieces.unshift(message.text ?? "");
-	// A pasted document appears in both lists; its text is in the attachment.
-	const attached = new Set(message.attachments?.map((a) => a.file_name));
+	// A pasted document appears in both lists. Its name is only left out here
+	// if its text is kept as an attachment.
+	const attached = new Set(
+		message.attachments
+			?.filter((a) => a.extracted_content)
+			.map((a) => a.file_name),
+	);
 	for (const file of message.files ?? [])
 		if (file.file_name && !attached.has(file.file_name))
 			pieces.push(`[file: ${file.file_name}]`);
@@ -67,17 +73,18 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	for (const message of messages) {
 		const role = message.sender === "human" ? "user" : "assistant";
 		const add = (externalId: string, text: string) =>
-			parts.push({ externalId, role, saidAt: message.created_at, text });
+			parts.push(
+				...splitPart({ externalId, role, saidAt: message.created_at, text }),
+			);
 		const { text, unknown: types } = said(message);
 		for (const type of types) yield unknown(type);
 		if (text) add(message.uuid, text);
 		for (const [index, file] of (message.attachments ?? []).entries()) {
 			if (!file.extracted_content) continue;
-			const body = `[attachment: ${file.file_name || "pasted text"}]\n${file.extracted_content}`;
-			// One oversized paste must not cost the whole chat.
-			if (body.length > LIMITS.partText)
-				yield failed("attachment is too long", chat.uuid);
-			else add(`${message.uuid}:attachment:${index}`, body);
+			add(
+				`${message.uuid}:attachment:${index}`,
+				`[attachment: ${file.file_name || "pasted text"}]\n${file.extracted_content}`,
+			);
 		}
 	}
 	if (!parts.length) return;
