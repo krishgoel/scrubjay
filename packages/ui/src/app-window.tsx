@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from "react";
+import { type Client, useLoad } from "./client.ts";
+import { arrowKeys, Notice } from "./parts.tsx";
+import type { Route } from "./route.ts";
+import { SearchResults } from "./search.tsx";
+import { Timeline } from "./timeline.tsx";
+
+/** Views that open over the list the user was reading. */
+const isPage = (route: Route) => "id" in route && route.view !== "project";
+
+const TITLES: Partial<Record<Route["view"], string>> = {
+	today: "Today",
+	meetings: "Meetings",
+	conversations: "Conversations",
+};
+
+const loadProjects = (client: Client) => client.call("projects.list", {});
+
+/** The full window. The caller holds the route, so the menu can open it anywhere. */
+export function AppWindow({
+	client,
+	route,
+	onRoute,
+	now = new Date(),
+}: {
+	client: Client;
+	route: Route;
+	onRoute: (route: Route) => void;
+	now?: Date;
+}) {
+	const [query, setQuery] = useState("");
+	const [list, setList] = useState<Route>(
+		isPage(route) ? { view: "today" } : route,
+	);
+	if (!isPage(route) && route !== list) setList(route);
+
+	const projects = useLoad(client, loadProjects);
+	const project =
+		list.view === "project"
+			? projects.data?.projects.find((p) => p.id === list.id)
+			: undefined;
+
+	const search = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			if (event.metaKey && event.key === "k") {
+				event.preventDefault();
+				search.current?.focus();
+				search.current?.select();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
+
+	// Going back returns focus to the row that was opened.
+	const opener = useRef<HTMLElement>(null);
+	const open = (next: Route) => {
+		if (isPage(next)) opener.current = document.activeElement as HTMLElement;
+		setQuery("");
+		onRoute(next);
+	};
+	const covered = isPage(route) || query.trim() !== "";
+	useEffect(() => {
+		if (!covered) opener.current?.focus();
+	}, [covered]);
+
+	const nav = (to: Route, label: string) => (
+		<button
+			key={label}
+			type="button"
+			className="row aria-[current=page]:bg-surface aria-[current=page]:font-semibold"
+			aria-current={
+				to.view === list.view &&
+				("id" in to ? "id" in list && to.id === list.id : true)
+					? "page"
+					: undefined
+			}
+			onClick={() => open(to)}
+		>
+			<span className="truncate">{label}</span>
+		</button>
+	);
+
+	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: Escape leaves search or a page.
+		<div
+			className="flex h-full bg-background"
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				if (query) setQuery("");
+				else if (isPage(route)) onRoute(list);
+			}}
+		>
+			<nav
+				aria-label="Sections"
+				className="flex w-48 shrink-0 flex-col overflow-y-auto border-line border-r bg-surface p-2 pt-4"
+				onKeyDown={arrowKeys}
+			>
+				{nav({ view: "today" }, "Today")}
+				{nav({ view: "meetings" }, "Meetings")}
+				{nav({ view: "conversations" }, "Conversations")}
+				<h2 className="label">Projects</h2>
+				{projects.failed && (
+					<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
+				)}
+				{projects.data?.projects.length === 0 && (
+					<p className="px-2 text-tertiary">None yet.</p>
+				)}
+				{projects.data?.projects.map((p) =>
+					nav({ view: "project", id: p.id }, p.name),
+				)}
+			</nav>
+			<main className="flex min-w-0 flex-1 flex-col">
+				<div className="px-6 pt-3">
+					<input
+						ref={search}
+						type="search"
+						className="field mx-auto block w-full max-w-2xl"
+						placeholder="Search or ask…  ⌘K"
+						aria-label="Search or ask"
+						aria-keyshortcuts="Meta+K"
+						maxLength={200}
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+					/>
+				</div>
+				<div className="relative min-h-0 flex-1">
+					{/* The list stays mounted underneath, so it keeps its scroll position. */}
+					<div className="flex h-full flex-col" inert={covered}>
+						<h1 className="mx-auto w-full max-w-2xl px-2 pt-5 font-bold text-2xl">
+							{project?.name ?? TITLES[list.view]}
+						</h1>
+						<Timeline
+							client={client}
+							filter={{
+								kind:
+									list.view === "meetings"
+										? "meeting"
+										: list.view === "conversations"
+											? "conversation"
+											: undefined,
+								project: list.view === "project" ? list.id : undefined,
+							}}
+							daily={list.view === "today"}
+							now={now}
+							onOpen={open}
+						/>
+					</div>
+					{covered && (
+						<div className="absolute inset-0 flex flex-col bg-background">
+							{query.trim() ? (
+								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
+								<div
+									className="mx-auto w-full max-w-2xl overflow-y-auto px-6 py-3"
+									onKeyDown={arrowKeys}
+								>
+									<SearchResults
+										client={client}
+										query={query.trim()}
+										onOpen={open}
+									/>
+								</div>
+							) : (
+								<div className="px-6 py-3">
+									<button
+										type="button"
+										className="button"
+										// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
+										autoFocus
+										onClick={() => onRoute(list)}
+									>
+										‹ Back
+									</button>
+									<Notice>This screen isn't built yet.</Notice>
+								</div>
+							)}
+						</div>
+					)}
+				</div>
+			</main>
+		</div>
+	);
+}

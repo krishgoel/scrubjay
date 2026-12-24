@@ -1,7 +1,8 @@
 // A page to look at the screens:
-// index.html?state=empty|loading|error&backdrop=light|dark
+// index.html?view=window|dropdown&state=empty|loading|error&rows=13000&backdrop=light|dark
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Dropdown } from "../src/index.ts";
+import { AppWindow, Dropdown, type Route } from "../src/index.ts";
 import { type SampleState, sampleClient } from "./sample-client.ts";
 
 /** The sample data's "today". */
@@ -11,16 +12,25 @@ const params = new URLSearchParams(location.search);
 document.documentElement.dataset.backdrop = params.get("backdrop") ?? "";
 const client = sampleClient(
 	(params.get("state") as SampleState | null) ?? "ready",
+	Number(params.get("rows")),
 );
 
-const root = document.getElementById("root");
-if (root)
-	createRoot(root).render(
-		<div className="popover">
-			<Dropdown
-				client={client}
-				now={now}
-				onOpen={(route) => console.log("open", route)}
-			/>
-		</div>,
+function Page() {
+	const [route, setRoute] = useState<Route>({ view: "today" });
+	if (params.get("view") !== "window")
+		return (
+			<div className="popover">
+				<Dropdown
+					client={client}
+					now={now}
+					onOpen={(route) => console.log("open", route)}
+				/>
+			</div>
+		);
+	return (
+		<AppWindow client={client} now={now} route={route} onRoute={setRoute} />
 	);
+}
+
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<Page />);
