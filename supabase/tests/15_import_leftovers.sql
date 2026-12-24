@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(23);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);
@@ -103,10 +103,29 @@ select pg_temp.line('ja', '行くつもりはない。');
 select pg_temp.line('ja', '行く。');
 select is((select text from public.parts where external_id = 'ja'), '行く。', 'the edit is stored');
 
--- A copy with parts is not a rename of an empty recording.
-select pg_temp.import('{"externalId":"hush","kind":"meeting","title":"Recording 2","startedAt":"2026-01-02T10:00:00Z","parts":[]}');
-select pg_temp.import('{"externalId":"hush","kind":"meeting","title":"Other","startedAt":"2026-01-02T10:00:00Z","parts":[{"externalId":"1","role":"speaker","text":"hello"}]}');
-select is((select title from public.records where external_id = 'hush'), 'Recording 2', 'it keeps its name');
+-- A meeting is often synced before it is transcribed and named.
+create function pg_temp.sync(id text, kind text, title text, words text default null, at text default '2026-01-02T10:00:00Z')
+returns text language sql as $$
+  select pg_temp.import(jsonb_build_object('externalId', id, 'kind', kind, 'title', title, 'startedAt', at,
+    'parts', case when words is null then '[]'::jsonb
+      else jsonb_build_array(jsonb_build_object('externalId', '1', 'role', 'speaker', 'text', words)) end))
+$$;
+create function pg_temp.title(wanted text) returns text language sql as $$
+  select title from public.records where external_id = wanted
+$$;
+grant execute on all functions in schema pg_temp to authenticated;
+select pg_temp.sync('hush', 'meeting', 'Recording 2');
+select pg_temp.sync('hush', 'meeting', 'Budget', 'hello');
+select is(pg_temp.title('hush'), 'Budget', 'the transcript brings the name');
+select pg_temp.sync('later', 'meeting', 'Recording 3');
+select pg_temp.sync('later', 'meeting', 'Roof', 'hello', '2026-01-02T10:05:00Z');
+select is(pg_temp.title('later'), 'Roof', 'whatever start it gives');
+select pg_temp.sync('quiet', 'meeting', 'Recording 4');
+select pg_temp.sync('quiet', 'meeting', '', 'hello');
+select is(pg_temp.title('quiet'), 'Recording 4', 'an empty title does not take its place');
+select pg_temp.sync('kept', 'meeting', 'Plan', 'hello');
+select pg_temp.sync('kept', 'meeting', 'Other', 'hello', '2026-01-02T10:05:00Z');
+select is(pg_temp.title('kept'), 'Plan', 'a meeting that had words keeps its name against a later start');
 
 select * from finish();
 rollback;
