@@ -26,7 +26,8 @@ create trigger mark_history before insert on public.records
 
 -- A message said since the source first delivered anything reopens its record, one that began long ago
 -- included. An older message is history however late it arrives: a long record comes in batches. A message
--- with no time reopens a record only if the record was there already.
+-- with no time reopens a record only if the record was there already, and a meeting only if it began since
+-- that first delivery: transcribing an old one again brings new lines but nothing new that was said.
 create function private.reopen_records() returns trigger
 language plpgsql set search_path = ''
 as $$
@@ -35,7 +36,8 @@ begin
   where r.id in (
     select n.record_id from added n join public.records x on x.id = n.record_id
     where n.said_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id)
-      or (n.said_at is null and x.created_at < now()));
+      or (n.said_at is null and x.created_at < now() and (x.kind = 'conversation'
+        or x.started_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id))));
   return null;
 end;
 $$;

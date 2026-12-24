@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(34);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -196,6 +196,23 @@ select pg_temp.pending();
 select pg_temp.submit(public.get_pending('{"limit":1}'));
 select is(pg_temp.titles(pg_temp.pending()), 'n1 n2', 'what it did not offer again stays pending');
 
+
+-- A meeting transcribed again, from a source with no times on its lines.
+create function pg_temp.untimed(id text, started timestamptz, part text) returns jsonb language sql as $$
+  select pg_temp.rec(id, started, array[jsonb_strip_nulls(pg_temp.part(part, 'words ' || part, null))], '{"kind":"meeting"}')
+$$;
+select pg_temp.as_user('a');
+select pg_temp.import(array[pg_temp.untimed('before', now() - interval '1 year', 'first'),
+  pg_temp.untimed('since', now(), 'first')]);
+reset role;
+update public.records set processed_at = now() where external_id = 'since';
+set local role authenticated;
+select pg_temp.later();
+select pg_temp.import(array[pg_temp.untimed('before', now() - interval '1 year', 'second'),
+  pg_temp.untimed('since', now(), 'second')]);
+select is((select string_agg(external_id || ' ' || (processed_at is null), ', ' order by external_id) from public.records
+  where external_id in ('before', 'since')), 'before false, since true',
+  'an old meeting stays history; one from after the first delivery is pending again');
 
 select * from finish();
 rollback;
