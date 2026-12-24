@@ -1,0 +1,97 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(16);
+
+insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);
+
+create function pg_temp.meet(id text, variadic lines text[]) returns jsonb language sql as $$
+  select jsonb_build_object('externalId', id, 'kind', 'meeting', 'title', 'Weekly', 'startedAt', '2026-01-02T10:00:00Z',
+    'parts', (select jsonb_agg(jsonb_build_object('externalId', i::text, 'role', 'speaker',
+      'speaker', split_part(l, ':', 1), 'text', split_part(l, ':', 2)) order by i) from unnest(lines) with ordinality u(l, i)))
+$$;
+create function pg_temp.import(record jsonb) returns text language sql as $$
+  select public.import_records('codex', jsonb_build_array(record)) #>> '{records,0,result}'
+$$;
+create function pg_temp.shown(record text) returns text language sql as $$
+  select string_agg(p.speaker || ':' || p.text, ' / ' order by p.position, p.id) from public.parts p
+  join public.records r on r.id = p.record_id where r.external_id = record and p.superseded_at is null
+$$;
+create function pg_temp.rows(record text) returns bigint language sql as $$
+  select count(*) from public.parts p join public.records r on r.id = p.record_id where r.external_id = record
+$$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local role authenticated;
+
+-- Dots never bring a hidden line back.
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Ada:the door code is 4417'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Bo:…'));
+select is(pg_temp.shown('door'), 'Ada:Hi / Bo:…', 'a line of dots is shown as sent');
+select is(pg_temp.rows('door'), 3::bigint, 'and the hidden line stays hidden');
+-- Taking turns settles.
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Bo:…'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Ada:the door code is 4417'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Bo:…'));
+select pg_temp.import(pg_temp.meet('door', 'Ada:Hi', 'Ada:the door code is 4417'));
+select is(pg_temp.rows('door'), 3::bigint, 'taking turns adds no copies');
+select is(pg_temp.shown('door'), 'Ada:Hi / Ada:the door code is 4417', 'and words take the place of dots');
+
+-- A stored line of dots that becomes words is hidden, not overwritten.
+select pg_temp.import(pg_temp.meet('dots', 'Ada:…'));
+select pg_temp.import(pg_temp.meet('dots', 'Ada:Now I hear you'));
+select is(pg_temp.shown('dots') || ' ' || pg_temp.rows('dots'), 'Ada:Now I hear you 2', 'the dots are kept beside the words');
+
+-- A meeting that only loses lines has changed.
+select pg_temp.import(pg_temp.meet('short', 'Ada:one', 'Ada:two'));
+reset role;
+update public.records set content_changed_at = '2000-01-01';
+set local role authenticated;
+select pg_temp.import(pg_temp.meet('short', 'Ada:one'));
+select ok((select content_changed_at > '2000-01-01' from public.records where external_id = 'short'),
+  'losing a line is a content change');
+
+-- A cut-off copy leaves the time alone.
+create function pg_temp.said(body text, at text) returns jsonb language sql as $$
+  select jsonb_build_object('externalId', 'time', 'kind', 'conversation', 'title', 'T', 'startedAt', '2026-01-02T10:00:00Z',
+    'parts', jsonb_build_array(jsonb_build_object('externalId', 'p', 'role', 'user', 'text', body, 'saidAt', at)))
+$$;
+grant execute on function pg_temp.said(text, text) to authenticated;
+select pg_temp.import(pg_temp.said('the whole message', '2026-01-02T10:00:00Z'));
+select pg_temp.import(pg_temp.said('the whole', '2026-01-02T11:00:00Z'));
+select is((select said_at from public.parts where external_id = 'p'), '2026-01-02T10:00:00Z'::timestamptz,
+  'nor when it was said');
+
+-- An empty recording takes a new title only from the same start.
+select pg_temp.import('{"externalId":"mute","kind":"meeting","title":"Recording 1","startedAt":"2026-01-02T10:00:00Z","parts":[]}');
+select pg_temp.import('{"externalId":"mute","kind":"meeting","title":"Another","startedAt":"2026-01-02T11:00:00Z","parts":[]}');
+select is((select title from public.records where external_id = 'mute'), 'Recording 1', 'a later start does not rename it');
+
+-- A note with no body in one listing keeps the other's words.
+create function pg_temp.note(id text, extra jsonb) returns jsonb language sql as $$
+  select jsonb_build_object('externalId', id, 'kind', 'note', 'title', 'N', 'writtenAt', '2026-01-03T10:00:00Z') || extra
+$$;
+grant execute on function pg_temp.note(text, jsonb) to authenticated;
+select public.import_records('codex', '[]', jsonb_build_array(pg_temp.note('n1', '{"body":"words"}'), pg_temp.note('n1', '{}')));
+select public.import_records('codex', '[]', jsonb_build_array(pg_temp.note('n2', '{"body":"words"}'), pg_temp.note('n2', '{"body":null}')));
+select results_eq($$select body from public.notes where external_id in ('n1', 'n2') order by external_id$$,
+  array['words', 'words'], 'a missing or null body is blank too');
+
+-- More ways a copy can be cut off.
+create function pg_temp.cut(body text) returns text language plpgsql as $$
+begin
+  perform public.import_records('codex', jsonb_build_array(pg_temp.said(body, '2026-01-02T10:00:00Z')));
+  return (select text from public.parts where external_id = 'p');
+end $$;
+grant execute on function pg_temp.cut(text) to authenticated;
+select is(pg_temp.cut(t), 'the whole message', 'kept against ' || quote_literal(t))
+from unnest(array[U&'the whole\202F', U&'the whole\2009', E'the whole\x0b', U&'the whole\00AD', 'the whole。',
+  U&'the whole\2028']) t;
+select pg_temp.import('{"externalId":"sep","kind":"conversation","title":"T","startedAt":"2026-01-02T10:00:00Z","parts":[{"externalId":"s","role":"user","text":"first line\nsecond line"}]}');
+select is(pg_temp.import(jsonb_build_object('externalId', 'sep', 'kind', 'conversation', 'title', 'T',
+  'startedAt', '2026-01-02T10:00:00Z', 'parts', jsonb_build_array(jsonb_build_object('externalId', 's', 'role', 'user',
+  'text', U&'first line\2028second')))), 'unchanged', 'a line separator in the middle is a line end');
+
+select * from finish();
+rollback;
