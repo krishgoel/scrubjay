@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { app, globalShortcut, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import { createConnect } from "./connect/index.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -27,6 +28,7 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
+	const connect = createConnect(app.getPath("home"));
 	const openSearch = () => windows.showDropdown(tray.getBounds(), "search");
 	const settings = createSettings(
 		join(app.getPath("userData"), "settings.json"),
@@ -40,6 +42,7 @@ async function start() {
 		},
 	);
 	const handlers: Handlers = {
+		...connect.handlers,
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
@@ -49,7 +52,7 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: {},
+		describe: connect.describe,
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>

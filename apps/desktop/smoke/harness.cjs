@@ -49,6 +49,9 @@ BrowserWindow.prototype.setVisibleOnAllWorkspaces = function (...args) {
 	return onAll.apply(this, args);
 };
 
+// The app's own idea of home is the throwaway profile.
+app.setPath("home", app.getPath("userData"));
+
 const opened = [];
 shell.openExternal = async (url) => void opened.push(url);
 let focusTaken = 0;
