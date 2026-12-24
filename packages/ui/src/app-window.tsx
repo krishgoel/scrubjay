@@ -150,8 +150,11 @@ export function AppWindow({
 			onKeyDown={(event) => {
 				// The sheet closes itself; the same key must not also leave the page.
 				if (event.key !== "Escape" || asking) return;
-				if (query) setQuery("");
-				else if (isPage(route)) onRoute(list);
+				if (query) {
+					setQuery("");
+					// The focused result is about to go.
+					search.current?.focus();
+				} else if (isPage(route)) onRoute(list);
 			}}
 		>
 			<div className="flex w-52 shrink-0 flex-col border-line border-r bg-surface">

@@ -1,3 +1,5 @@
 [install]
 linker = "isolated"
 hoist = false
+# electron-vite resolves electron without declaring it.
+publicHoistPattern = ["electron"]
