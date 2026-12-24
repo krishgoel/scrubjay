@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+		/>
+		<meta name="referrer" content="no-referrer" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Connect to Scrubjay</title>
+		<link rel="stylesheet" href="styles.css" />
+		<script type="module" src="page.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Connect to Scrubjay</h1>
+			<div id="request" hidden>
+				<p>
+					An app is asking for access to your library. Check who it is and
+					decide in Scrubjay on your Mac. Nothing is approved on this page.
+				</p>
+				<button type="button" id="open">Open Scrubjay</button>
+				<p id="missing" class="note" role="status" hidden>
+					Nothing happened? Install Scrubjay on this Mac, open it, then press
+					the button again.
+				</p>
+			</div>
+			<p id="invalid" hidden>
+				This is not a valid sign-in request. Start again from the app you were
+				connecting.
+			</p>
+			<noscript><p>Turn on JavaScript to continue.</p></noscript>
+		</main>
+	</body>
+</html>

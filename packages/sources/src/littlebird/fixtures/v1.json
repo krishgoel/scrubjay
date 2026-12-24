@@ -1,0 +1,128 @@
+{
+	"projects": [{ "id": "p1", "name": "Allotment", "extra": true }],
+	"meetings": [
+		{
+			"id": "m1",
+			"createdAt": "2026-03-01T08:55:00.000Z",
+			"name": "Seed order",
+			"projectId": "p1",
+			"firstTranscriptAt": "2026-03-01T09:00:00.000Z",
+			"lastTranscribedAt": "2026-03-01T09:30:00.000Z",
+			"personifiedTranscript": "[Ada Fern]: Shall we order beans?\n[Speaker 1]: Yes, the climbing ones.\nAnd some peas.",
+			"summary": "### Order\n* Climbing beans",
+			"notes": {
+				"type": "doc",
+				"content": [
+					{
+						"type": "heading",
+						"attrs": { "level": 2 },
+						"content": [{ "type": "text", "text": "To buy" }]
+					},
+					{
+						"type": "bulletList",
+						"content": [
+							{
+								"type": "listItem",
+								"content": [
+									{
+										"type": "paragraph",
+										"content": [
+											{
+												"type": "text",
+												"text": "canes",
+												"marks": [
+													{
+														"type": "link",
+														"attrs": { "href": "https://example.com/canes" }
+													}
+												]
+											}
+										]
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			"attendees": [
+				{ "display_name": "Ada Fern", "email": "ada@example.com" },
+				{ "display_name": null, "email": "bo@example.com" },
+				{
+					"display_name": "Shed",
+					"email": "shed@example.com",
+					"resource": true
+				}
+			]
+		},
+		{
+			"id": "m2",
+			"createdAt": "2026-03-02T10:00:00.000Z",
+			"name": null,
+			"summary": null,
+			"notes": { "type": "doc", "content": [{ "type": "emptyLine" }] }
+		}
+	],
+	"journals": [
+		{
+			"id": "j1",
+			"createdAt": "2026-03-03T23:00:00.000Z",
+			"date": "2026-03-03T00:00:00.000Z",
+			"text": "Planted the first row."
+		}
+	],
+	"threads": [
+		{
+			"id": "t1",
+			"createdAt": "2026-03-04T09:00:00.000Z",
+			"title": "Compost",
+			"origin": "main",
+			"projectId": "p1"
+		},
+		{
+			"id": "t2",
+			"createdAt": "2026-03-05T09:00:00.000Z",
+			"title": "Morning check",
+			"origin": "routine"
+		},
+		{
+			"id": "t3",
+			"createdAt": "2026-03-06T09:00:00.000Z",
+			"title": "Never used",
+			"origin": "main"
+		}
+	],
+	"messages": [
+		{
+			"id": "a2",
+			"threadId": "t1",
+			"role": "assistant",
+			"content": "About six months.",
+			"createdAt": "2026-03-04T09:00:05.000Z",
+			"thinkingContent": "private reasoning",
+			"hiddenContent": "private context",
+			"toolCalls": [{ "name": "private tool" }]
+		},
+		{
+			"id": "a1",
+			"threadId": "t1",
+			"role": "user",
+			"content": "How long does compost take?",
+			"createdAt": "2026-03-04T09:00:00.000Z"
+		},
+		{
+			"id": "a3",
+			"threadId": "t1",
+			"role": "assistant",
+			"content": "",
+			"createdAt": "2026-03-04T09:00:06.000Z"
+		},
+		{
+			"id": "b1",
+			"threadId": "t2",
+			"role": "assistant",
+			"content": "Rain today.",
+			"createdAt": "2026-03-05T09:00:00.000Z"
+		}
+	]
+}
