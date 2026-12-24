@@ -1,14 +1,20 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Client } from "./client.ts";
 
 /** Shown while signed out. The app swaps it for the window on `auth.changed`. */
 export function SignIn({ client }: { client: Client }) {
 	const [state, setState] = useState<"idle" | "waiting" | "error">("idle");
+	// A cancelled attempt can still answer later, and must not touch the next one.
+	const attempt = useRef(0);
 	const signIn = () => {
+		const mine = ++attempt.current;
+		const settle = (next: "idle" | "waiting" | "error") => {
+			if (mine === attempt.current) setState(next);
+		};
 		setState("waiting");
 		client.call("auth.signIn", {}).then(
-			({ signedIn }) => setState(signedIn ? "waiting" : "idle"),
-			() => setState((old) => (old === "waiting" ? "error" : old)),
+			({ signedIn }) => settle(signedIn ? "waiting" : "idle"),
+			() => settle("error"),
 		);
 	};
 	return (
@@ -44,6 +50,7 @@ export function SignIn({ client }: { client: Client }) {
 									type="button"
 									className="button mt-2"
 									onClick={() => {
+										attempt.current += 1;
 										setState("idle");
 										void client.call("auth.cancel", {}).catch(() => {});
 									}}

@@ -45,6 +45,7 @@ export function Sources({ client, now }: { client: Client; now: Date }) {
 				disabled={importing.busy}
 				onClick={() =>
 					importing.run(async () => {
+						setReport(undefined);
 						const result = await client.call("sources.importFile", {});
 						setReport(result.report ?? undefined);
 					})
@@ -96,7 +97,7 @@ function SourceRow({
 	if (read !== undefined) state = `Syncing… ${read} read`;
 	else if (paused) state = `Paused · ${state}`;
 	else if (lastError) state = lastError;
-	if (action.failed) state = "That didn't work.";
+	if (action.failed && read === undefined) state = "That didn't work.";
 	const problem = action.failed || (!paused && !!lastError);
 	return (
 		<li className="list-row">

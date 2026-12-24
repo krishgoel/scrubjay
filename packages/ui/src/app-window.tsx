@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { ConnectedAI } from "./connected.tsx";
@@ -78,14 +78,19 @@ export function AppWindow({
 
 	// The sheet keeps the request it opened with: a newer one must not take its
 	// place under the pointer.
-	const [asking, setAsking] = useState<ConnectRequest>();
-	useEffect(
-		() =>
-			client.on("connect.requested", (request) =>
-				setAsking((shown) => shown ?? request),
+	const [requests, setRequests] = useState<ConnectRequest[]>([]);
+	const asking = requests[0];
+	/** Puts a request on the sheet, or behind the one already there. */
+	const ask = useCallback(
+		(request: ConnectRequest) =>
+			setRequests((queue) =>
+				queue.some((r) => r.requestId === request.requestId)
+					? queue
+					: [...queue, request],
 			),
-		[client],
+		[],
 	);
+	useEffect(() => client.on("connect.requested", ask), [client, ask]);
 
 	const search = useRef<HTMLInputElement>(null);
 	useEffect(() => {
@@ -143,7 +148,8 @@ export function AppWindow({
 		<div
 			className="flex h-screen"
 			onKeyDown={(event) => {
-				if (event.key !== "Escape") return;
+				// The sheet closes itself; the same key must not also leave the page.
+				if (event.key !== "Escape" || asking) return;
 				if (query) setQuery("");
 				else if (isPage(route)) onRoute(list);
 			}}
@@ -217,11 +223,7 @@ export function AppWindow({
 									{list.view === "sources" ? (
 										<Sources client={client} now={now} />
 									) : list.view === "connected" ? (
-										<ConnectedAI
-											client={client}
-											now={now}
-											onReview={setAsking}
-										/>
+										<ConnectedAI client={client} now={now} onReview={ask} />
 									) : (
 										<Settings client={client} />
 									)}
@@ -303,7 +305,8 @@ export function AppWindow({
 					key={asking.requestId}
 					client={client}
 					request={asking}
-					onClose={() => setAsking(undefined)}
+					another={requests.length > 1}
+					onClose={() => setRequests((queue) => queue.slice(1))}
 				/>
 			)}
 		</div>
