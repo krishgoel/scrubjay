@@ -476,6 +476,9 @@ export async function send(
 			async split(record) {
 				const { externalId: id, parts } = record;
 				if (record.kind === "meeting" || parts.length < 2) return [];
+				// In two calls, the second message of an id would overwrite the first.
+				if (new Set(parts.map((part) => part.externalId)).size < parts.length)
+					return [];
 				// First, whether the fault is in the record itself.
 				if (!sound.has(id))
 					try {
