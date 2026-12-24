@@ -1,7 +1,7 @@
 -- Forgetting a memory and undoing a routine run: who may, repeats, and what the owner did since.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(35);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -138,12 +138,19 @@ select pg_temp.edit('roof', 'The roof is tin');
 select pg_temp.as_user('a', 'client-1');
 select public.submit_run(jsonb_build_object('run_id', id, 'operations', jsonb_build_array(
   jsonb_build_object('op', 'revise_memory', 'id', pg_temp.id('bins'), 'version', 1, 'action', 'support',
+    'evidence', (select evidence from quoted)),
+  jsonb_build_object('op', 'revise_memory', 'id', pg_temp.id('roof'), 'version', 5, 'action', 'support',
     'evidence', (select evidence from quoted))),
   'notes', (select jsonb_agg(jsonb_build_object('kind', 'note', 'id', n.id, 'version', 1, 'title', 'Jobs',
     'body', 'Paint twice')) from public.notes n))) from second;
 select pg_temp.as_user('a');
-select is(public.undo_run(id) - 'run_id', '{"undone":2,"left":1}'::jsonb, 'an open run can be undone') from second;
-select is(pg_temp.state('roof'), 'active 5 owner The roof is tin', 'the owner''s later words stay');
+select is(public.undo_run(id) - 'run_id', '{"undone":3,"left":0}'::jsonb, 'an open run can be undone') from second;
+select is(pg_temp.state('roof'), 'active 7 owner The roof is tin', 'back to the words the owner wrote between its writes');
+reset role;
+-- Version 4 is the run's rewording and 6 its support: only 6 is taken back.
+select is((select string_agg(version::text, ',' order by version) from public.memory_evidence
+  where memory_id = pg_temp.id('roof') and quote is not null and version > 3), '4', 'with only the later quote');
+set local role authenticated;
 select is(pg_temp.state('bins'), 'active 3 owner Bins go out on Monday', 'the owner''s memory is as before');
 select is((select count(*) from public.notes), 0::bigint, 'a note the run wrote and rewrote is gone');
 select pg_temp.as_user('a', 'client-1');
@@ -167,6 +174,31 @@ select is((select body from public.notes), 'Green, not red', 'with the owner''s 
 select is(pg_temp.state('gate'), 'active 3 client-1 The gate is blue', 'the earlier words are back');
 select is((select action from public.operations where target_id = pg_temp.id('gate') order by id desc limit 1), 'undo',
   'and the undo is logged');
+
+-- A rewording's quotes go with it, so writing the same words again does not bring them back.
+select pg_temp.as_user('a', 'client-1');
+insert into m select 'hose', public.remember('{"statement":"The hose is short","kind":"fact","basis":"stated"}') ->> 'id';
+reset role;
+insert into public.records (id, source_id, external_id, kind, started_at) values
+  ('rec_000000000003', 'src_000000000001', 'x3', 'meeting', now());
+insert into public.parts (record_id, external_id, position, role, text) values
+  ('rec_000000000003', 'p', 0, 'speaker', 'The hose reaches the far bed.');
+set local role authenticated;
+select pg_temp.as_user('a', 'client-1');
+create temp table fourth as select public.get_pending('{}') ->> 'run_id' as id;
+grant select on fourth to authenticated;
+select public.submit_run(jsonb_build_object('run_id', id, 'skipped', '["rec_000000000003"]'::jsonb)) from fourth;
+select public.submit_run(jsonb_build_object('run_id', id, 'done', true, 'operations', jsonb_build_array(
+  jsonb_build_object('op', 'revise_memory', 'id', pg_temp.id('hose'), 'version', 1, 'action', 'replace',
+    'statement', 'The hose is long', 'basis', 'observed', 'evidence', (select evidence from quoted))),
+  'notes', '[{"kind":"summary","record_id":"rec_000000000003","title":"Hose","body":"Long"}]'::jsonb)) from fourth;
+select pg_temp.as_user('a');
+select is(public.undo_run(id) - 'run_id', '{"undone":2,"left":0}'::jsonb, 'a skip of a used record counts for nothing')
+  from fourth;
+reset role;
+select ok((select processed_at is not null from public.records where id = 'rec_000000000003'), 'and it stays done');
+select is((select count(*) from public.memory_evidence where memory_id = pg_temp.id('hose') and quote is not null),
+  0::bigint, 'no quote of the rewording is left');
 
 select * from finish();
 rollback;

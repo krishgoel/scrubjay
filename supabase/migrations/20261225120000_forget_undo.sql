@@ -62,6 +62,7 @@ declare
   note public.notes;
   note_was public.note_versions;
   before int;
+  used text[];
   undone int := 0;
   stayed int := 0;
 begin
@@ -74,6 +75,14 @@ begin
   if not exists (select 1 from public.runs r where r.owner_id = owner and r.id = undo_run.run_id) then
     raise sqlstate 'PT404' using message = 'No run with that id.';
   end if;
+
+  -- Read first: undoing deletes notes and quotes.
+  select array_agg(x.record_id) into used from (
+    select v.record_id from public.note_versions v where v.owner_id = owner and v.run_id = undo_run.run_id
+    union select e.record_id from public.memory_versions v
+      join public.memory_evidence e on e.memory_id = v.memory_id and e.version = v.version
+      where v.owner_id = owner and v.run_id = undo_run.run_id) x
+  where x.record_id is not null;
 
   for item in
     select o.target_type as type, o.target_id as id, max(o.to_version) as last, array_agg(o.to_version) as written
@@ -99,10 +108,9 @@ begin
         update public.memories m set status = 'withdrawn', version = m.version + 1, updated_at = now()
         where m.id = item.id returning * into memory;
       else
-        -- The quotes the run put behind these words go with it.
-        delete from public.memory_evidence e using public.memory_versions v
-          where e.owner_id = owner and e.memory_id = item.id and v.memory_id = e.memory_id
-            and v.version = e.version and v.version > before and v.wording = was.wording;
+        -- The quotes of the writes being undone go too, or writing the same words again would bring them back.
+        delete from public.memory_evidence e
+          where e.owner_id = owner and e.memory_id = item.id and e.version > before;
         update public.memories m set kind = was.kind, statement = was.statement, about = was.about,
           project_id = (select p.id from public.projects p where p.owner_id = owner and p.id = was.project_id),
           applies_when = was.applies_when, basis = was.basis, status = was.status, valid_from = was.valid_from,
@@ -143,6 +151,7 @@ begin
     select o.id as operation, r.id, r.run_id = o.run_id as held
     from public.operations o join public.records r on r.id = o.target_id and r.owner_id = o.owner_id
     where o.owner_id = owner and o.run_id = undo_run.run_id and o.action = 'skip'
+      and r.id <> all (coalesce(used, '{}'))
   loop
     -- One with no run has a new message, and waits already.
     if item.held is false then
