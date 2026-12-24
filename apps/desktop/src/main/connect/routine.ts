@@ -1,10 +1,6 @@
 // The daily routine, run by the user's own Claude or Codex subscription.
 
-/**
- * A line of its own in the first message of every routine run. packages/sources marks a session that has it as
- * origin "routine", so the routine never reads its own chats. Changing it un-marks older sessions.
- */
-export const ROUTINE_MARKER = "[scrubjay:routine]";
+import { ROUTINE_MARKER } from "@scrubjay/core";
 
 // submit_run takes 20 notes: ten records make ten summaries and, one day each, at most ten daily notes.
 export const ROUTINE_PROMPT = `${ROUTINE_MARKER}

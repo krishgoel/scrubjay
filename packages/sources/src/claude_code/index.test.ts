@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ROUTINE_MARKER } from "@scrubjay/core";
 import { claudeCode } from "./index.ts";
 
 const fixture = await Bun.file(
@@ -397,4 +398,95 @@ test("an answer beside another result is taken once", () => {
 	expect(parts([asks("AskUserQuestion"), both])).toEqual([
 		"Question: Which pot?\nAnswer: Blue",
 	]);
+});
+
+const prompt = `${ROUTINE_MARKER}\nYou are running the routine.`;
+const calls = (name: string, extra: object = {}) =>
+	line("call", null, {
+		type: "assistant",
+		message: { content: [{ type: "tool_use", id: "c", name, input: {} }] },
+		...extra,
+	});
+const fetches = calls("mcp__scrubjay__get_pending");
+const originOf = (...lines: string[]) => {
+	const [record] = parse(`${lines.join("\n")}\n`).flatMap((e) =>
+		e.type === "record" ? [e.record] : [],
+	);
+	return record?.origin;
+};
+const queued = (text: string, extra: object = {}) =>
+	JSON.stringify({
+		type: "attachment",
+		uuid: "queued",
+		sessionId: "sess-2",
+		timestamp: "2026-03-01T09:00:00Z",
+		attachment: { commandMode: "prompt", prompt: text, ...extra },
+	});
+const later = line("later", "and then?");
+
+test.each([
+	["typed", [line("1", prompt), fetches]],
+	["wrapped", [line("1", `Scheduled run.\r\n  ${prompt}`), fetches]],
+	[
+		"called under another server's name",
+		[line("1", prompt), calls("mcp__claude_ai_Scrubjay__get_pending")],
+	],
+	["meta", [line("1", prompt, { isMeta: true }), fetches, later]],
+	[
+		"not from a person",
+		[line("1", prompt, { origin: { kind: "scheduled" } }), fetches, later],
+	],
+	["queued as meta", [queued(prompt, { isMeta: true }), fetches, later]],
+	["queued", [queued(prompt), fetches]],
+	[
+		"inside harness text",
+		[
+			line("1", `<system-reminder>\n${prompt}\n</system-reminder>`),
+			fetches,
+			later,
+		],
+	],
+])("a routine run whose prompt is %s", (_name, lines) => {
+	expect(originOf(...lines)).toBe("routine");
+});
+
+test.each([
+	[
+		"the prompt is pasted",
+		[line("1", `Please review this prompt:\n${prompt}`)],
+	],
+	["it is in a code block", [line("1", `\`\`\`\n${prompt}\n\`\`\``)]],
+	[
+		"another Scrubjay tool ran",
+		[line("1", prompt), calls("mcp__scrubjay__search")],
+	],
+	["a tool only shares the name", [line("1", prompt), calls("get_pending")]],
+	[
+		"a subagent made the call",
+		[
+			line("1", prompt),
+			calls("mcp__scrubjay__get_pending", { isSidechain: true }),
+		],
+	],
+	["no marker was sent", [line("1", "What is pending?"), fetches]],
+	[
+		"only a subagent was sent the line",
+		[line("s", prompt, { isSidechain: true }), line("1", "go"), fetches],
+	],
+	["the line comes later", [line("1", "hello"), line("2", prompt), fetches]],
+	["it is only mentioned", [line("1", `Why ${ROUTINE_MARKER}?`), fetches]],
+	["it is quoted", [line("1", `> ${ROUTINE_MARKER}`), fetches]],
+	["the assistant wrote it", [calls("x"), assistant("a", prompt), fetches]],
+	[
+		"an answer quotes it",
+		[
+			asks("AskUserQuestion"),
+			result("User has answered", {
+				toolUseResult: { answers: { "Which pot?": prompt } },
+			}),
+			fetches,
+		],
+	],
+])("the session stays the person's when %s", (_name, lines) => {
+	expect(originOf(...lines)).toBe("main");
 });

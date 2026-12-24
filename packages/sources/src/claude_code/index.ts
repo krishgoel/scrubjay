@@ -4,8 +4,10 @@ import {
 	badLine,
 	type content,
 	jsonLines,
+	MCP_ROUTINE_TOOL,
 	type Message,
 	refusal,
+	routineRun,
 	session,
 	skipped,
 	typed,
@@ -93,6 +95,15 @@ function* read(
 	return pieces.filter((piece) => piece.trim()).join("\n\n");
 }
 
+/** Whether a reply calls for the routine's work. */
+const fetches = (body: z.infer<typeof content>) =>
+	typeof body !== "string" &&
+	body.some(
+		(block) =>
+			block.type === "tool_use" &&
+			MCP_ROUTINE_TOOL.test(String((block as { name?: unknown }).name ?? "")),
+	);
+
 /** Why a whole line is nothing anyone said, if it is not. */
 function left(line: z.infer<typeof messageLine>): string | undefined {
 	if (line.isSidechain) return "sidechain";
@@ -118,6 +129,7 @@ function unqueued(attachment: unknown, number: number): SourceEvent {
 function* parse(text: string): Iterable<SourceEvent> {
 	const messages: Message[] = [];
 	const asked: Asked = new Map();
+	const routine = routineRun();
 	let id: string | undefined;
 	let folder: string | undefined;
 	let aiTitle: string | undefined;
@@ -144,6 +156,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 				continue;
 			}
 			const { uuid, timestamp, isSidechain, attachment } = queued.data;
+			if (!isSidechain) routine.heard(attachment.prompt);
 			if (isSidechain) yield skipped("sidechain");
 			else if (attachment.isMeta) yield skipped("meta");
 			else if ((attachment.origin?.kind ?? "human") !== "human")
@@ -151,6 +164,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 			else {
 				const said = yield* read(attachment.prompt, "user", asked);
 				id ??= queued.data.sessionId;
+				if (said) routine.spoke();
 				if (said)
 					messages.push({
 						id: attachment.source_uuid ?? uuid,
@@ -168,6 +182,11 @@ function* parse(text: string): Iterable<SourceEvent> {
 			const data = line.data;
 			id ??= data.sessionId;
 			const why = left(data);
+			const { content } = data.message;
+			// A subagent's prompt is not the session's.
+			if (data.type === "user" && why !== "sidechain") routine.heard(content);
+			if (data.type === "assistant" && !why && fetches(content))
+				routine.fetched();
 			if (why) {
 				yield skipped(why);
 				continue;
@@ -179,6 +198,7 @@ function* parse(text: string): Iterable<SourceEvent> {
 				asked,
 				data.toolUseResult,
 			);
+			if (said && data.type === "user") routine.spoke();
 			if (said)
 				messages.push({
 					id: data.uuid,
@@ -198,7 +218,8 @@ function* parse(text: string): Iterable<SourceEvent> {
 	else if (!id) yield skipped("empty-session");
 	else {
 		const title = customTitle ?? aiTitle;
-		yield* session({ id, folder, title, messages });
+		const origin = routine.origin();
+		yield* session({ id, folder, title, origin, messages });
 	}
 }
 

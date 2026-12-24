@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { content, time } from "../coding.ts";
+import { content, MCP_ROUTINE_TOOL, time } from "../coding.ts";
 
 const id = z.string().min(1).max(200);
 
@@ -87,3 +87,31 @@ export const taskStarted = z.looseObject({
 	// Seconds since 1970.
 	started_at: z.number().int().positive().max(1e11),
 });
+
+const tool = z.literal("get_pending");
+/** The ways a rollout records a call for the routine's work. */
+export const routineCall = z.union([
+	z.looseObject({
+		type: z.literal("function_call"),
+		name: tool,
+		namespace: z.string(),
+	}),
+	z.looseObject({
+		type: z.literal("function_call"),
+		name: z.string().regex(MCP_ROUTINE_TOOL),
+	}),
+	// Code mode calls tools from a script.
+	z.looseObject({
+		type: z.literal("custom_tool_call"),
+		name: z.literal("exec"),
+		input: z.string().regex(/\btools\.\w+__get_pending\s*\(/),
+	}),
+	z.looseObject({
+		type: z.literal("mcp_tool_call_end"),
+		invocation: z.looseObject({ tool }),
+	}),
+	z.looseObject({
+		type: z.literal("item_completed"),
+		item: z.looseObject({ type: z.literal("McpToolCall"), tool }),
+	}),
+]);
