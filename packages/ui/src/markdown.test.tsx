@@ -117,6 +117,41 @@ test("a long answer from an AI is still formatted", () => {
 		expect(html).toContain(tag);
 });
 
+/** A list nested a screenful at a time, each line under the last. */
+const staircase = (lines: number, space: string) =>
+	Array.from(
+		{ length: lines },
+		(_, i) => `${space.repeat(38 * i)}${"- ".repeat(19)}a\n`,
+	)
+		.join("")
+		.concat("\n".repeat(1900))
+		.slice(0, 20_000);
+
+// Ways round the first limits, each worth one to three seconds.
+test.each([
+	"*_".repeat(10_000),
+	`${"*_".repeat(999)}[`.repeat(10),
+	`${"![".repeat(3000)}a${"](b)".repeat(3000)}`,
+	"![".repeat(5000) + "](b)".repeat(2500),
+	staircase(18, " "),
+	staircase(30, " "),
+	staircase(30, "\t"),
+	`> ${staircase(18, " ").replaceAll("\n", "\n> ")}`.slice(0, 20_000),
+])("a way round the limits is refused unparsed: %#", (text) => {
+	const started = performance.now();
+	expect(render(text)).toContain("whitespace-pre-wrap");
+	// Refusing takes a millisecond or so. Parsing any of these takes far longer.
+	expect(performance.now() - started).toBeLessThan(400);
+});
+
+test("indentation is measured past quote marks, with tabs as four", () => {
+	// Neither has a hundred indent characters in a row, or twenty markers.
+	expect(render(`> >${" ".repeat(100)}a`)).not.toContain("<blockquote>");
+	expect(render(`- a\n\n${"\t".repeat(25)}b`)).not.toContain("<ul>");
+	expect(render(`> >${" ".repeat(99)}a`)).toContain("<blockquote>");
+	expect(render(`- a\n\n${"\t".repeat(24)}b`)).toContain("<ul>");
+});
+
 // Each of these took the parser between 5 and 60 seconds.
 test.each([
 	`${"- ".repeat(1000)}a\n${"\n".repeat(47_000)}`,
