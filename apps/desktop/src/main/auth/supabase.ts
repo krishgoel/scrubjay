@@ -10,7 +10,13 @@ const session = z.object({
 	refresh_token: z.string().min(1),
 	expires_in: z.number().positive(),
 });
-const failure = z.object({ msg: z.string() });
+/** The auth server words a refusal in one of two ways. */
+const failure = z.union([
+	z.object({ msg: z.string() }).transform((body) => body.msg),
+	z
+		.object({ error_description: z.string() })
+		.transform((body) => body.error_description),
+]);
 /** Only the auth server names an error. A gateway refusing the key does not. */
 const coded = z.object({ error_code: z.string() });
 
@@ -66,7 +72,7 @@ export function createServerAuth({ url, key }: Config) {
 				const said = failure.safeParse(body);
 				return {
 					status: response.status,
-					message: said.success ? said.data.msg : "",
+					message: said.success ? said.data : "",
 				};
 			}
 			if (session.safeParse(body).success) return { tokens: toTokens(body) };

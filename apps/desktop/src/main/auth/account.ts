@@ -234,7 +234,8 @@ export function createAccount(options: {
 		subject: string,
 		linked: boolean,
 	) {
-		if (/unacceptable audience/i.test(message))
+		// The provider isn't set up, or for another client id.
+		if (/unacceptable audience|custom provider .* not found/i.test(message))
 			return new UserError(
 				`Your server doesn't know this app yet. Register client id ${clientId} and subject ${subject}, then sign in again.`,
 			);
