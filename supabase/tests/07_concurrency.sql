@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(5);
+select plan(7);
 
 select dblink_connect(name, format('host=%s port=%s dbname=%s user=%s password=postgres',
   host(inet_server_addr()), inet_server_port(), current_database(), current_user))
@@ -73,6 +73,24 @@ select is(pg_temp.race(pg_temp.revise('Coffee'), pg_temp.revise('Water'))::jsonb
   'of two edits at once, the second is told');
 select is((select s from dblink('first', $$select statement from public.memories
   where owner_id = 'cccccccc-0000-0000-0000-00000000000c'$$) as t(s text)), 'Coffee', 'and the first is not lost');
+
+-- A message arriving while a run is being handed out again must not be marked done by the earlier chat.
+create function pg_temp.z(part text) returns text language sql as $$
+  select pg_temp.import(format('[{"externalId":"z","kind":"conversation","title":"Z","startedAt":"2030-01-01T00:00:00Z",
+    "parts":[{"externalId":"%s","role":"user","text":"hi"}]}]', part), '[]')
+$$;
+select pg_temp.run('first', pg_temp.z('p1'));
+select pg_temp.run('second', $$select set_config('request.jwt.claims',
+  '{"sub":"cccccccc-0000-0000-0000-00000000000c","role":"authenticated","client_id":"c1"}', false)$$);
+create temp table earlier as select r::jsonb ->> 'run_id' as run from dblink('second',
+  $$select public.get_pending('{}')::text$$) as t(r text);
+select isnt(pg_temp.race(pg_temp.z('p2'), $$select public.get_pending('{}')::text$$)::jsonb ->> 'run_id',
+  (select run from earlier), 'the batch that changed under the call is a new run');
+select pg_temp.run('second', format('select public.submit_run(%L)::text',
+  jsonb_build_object('run_id', run, 'operations', '[]'::jsonb, 'notes', '[]'::jsonb, 'done', true))) from earlier;
+select ok((select waiting from dblink('first', $$select processed_at is null from public.records
+  where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and external_id = 'z'$$) as t(waiting boolean)),
+  'so the earlier one cannot mark it done');
 
 select dblink_exec('first', $$delete from auth.users where id = 'cccccccc-0000-0000-0000-00000000000c'$$);
 select dblink_disconnect(name) from unnest(array['first', 'second']) name;

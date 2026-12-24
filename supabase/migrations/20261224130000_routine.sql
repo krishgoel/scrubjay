@@ -75,6 +75,9 @@ begin
     where r.owner_id = owner and r.processed_at is null and r.origin <> 'routine'
       and exists (select 1 from public.parts p where p.record_id = r.id and p.superseded_at is null);
   ids := coalesce(ids, '{}');
+  -- An import does not take the lock above, so hold the records: one that gains a message from here on waits,
+  -- and one that just has is seen to have lost its run.
+  perform 1 from public.records r where r.owner_id = owner and r.id = any (ids) for update;
   -- Asking again with nothing changed adds no rows. A different batch is a new run: an earlier chat of the
   -- same client may still submit the old one, and must not mark what it never saw.
   select r.id into run from public.runs r
