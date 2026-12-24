@@ -19,10 +19,29 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 
 ## Quirks
 
-- Only the current branch is imported. Edited and regenerated branches are left behind.
-- Custom instructions and memory (`user_editable_context`, `model_editable_context`, hidden messages with content) are counted as `hidden:…`, never imported.
-- Reasoning, tool output, browsing and tool calls are skipped. A created canvas is kept as assistant text; canvas edits are only counted, so the text is the first draft.
-- Images become `[image]`; voice is its transcription. Files in the ZIP are not imported.
-- Citation markers are private-use characters and are removed, keeping entity names.
+- Only the current branch is imported. Without a usable `current_node`, the branch ending in the newest message is used, or the last listed one where a time is missing. Other messages are counted.
+- Where the branch runs into a missing or unreadable parent, every message is imported by time (one without a time stays after the one listed before it) and `broken-branch:all-imported` is counted.
+- **An import never deletes.** If a later export follows another branch, the answers from both stay, each with its own id and time.
+- Everything left out is counted as `skipped:…`: other branches, tool messages, images and calls, reasoning, custom instructions and memory, hidden messages, voice without a transcript, empty chats, nameless uploads and every other JSON file in the ZIP, by category.
+- A created canvas is kept as assistant text. An edit that replaces the whole canvas is kept too; other edits are only counted. `:::writing` blocks are ordinary text.
+- `metadata.model_dil_v2.fallbackMarkdown`, when present, is the readable form of a reply and is used.
+- Uploads are `[file: name]`, images `[image]`; files in the ZIP are not imported.
+- Citation markers are private-use characters, removed from assistant text only, keeping entity names and link labels.
+- A missing, empty, overlong or repeated message id is replaced by the node id, or a hash.
 - A message over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
-- A nested ZIP (Privacy Portal downloads) is not opened; unzip it first.
+- A lone `conversations.json` is told from Claude's by its content (`detect.ts`).
+- A gap in the numbered files is reported. A nested ZIP (Privacy Portal downloads) is not opened; unzip it first.
+
+## Known gap
+
+A missing **last** numbered file goes unnoticed; only gaps before the last are reported. `export_manifest.json` may list the files, which would close this.
+
+## Unconfirmed
+
+Every fact on this page comes from public descriptions. Check these first against a real export:
+
+- the numbered file names and the other files beside them;
+- that `parent`, `current_node`, `create_time` and `gizmo_id` (`g-p-`) mean what is said above;
+- the content types and part types, and which messages are hidden;
+- how tool calls and canvases look when `recipient` is missing, and the `{updates: [{pattern, replacement}]}` edit shape;
+- the citation marker layout, `metadata.attachments` and `fallbackMarkdown`.

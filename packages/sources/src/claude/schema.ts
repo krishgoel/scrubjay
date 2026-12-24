@@ -1,38 +1,55 @@
-import { timestamp } from "@scrubjay/core";
 import { z } from "zod";
 
-// Only what the parser needs; zod drops the rest.
-const text = z.string().nullish();
+// Only what the parser needs; zod drops the rest. A field of the wrong type
+// reads as absent, so that it never costs the chat or the message.
+const text = z.string().optional().catch(undefined);
+/** Entries are checked one by one, so a bad one is the only loss. */
+const list = z.array(z.unknown()).optional().catch(undefined);
 
 export const conversation = z.object({
-	uuid: z.string().min(1),
+	uuid: z.unknown().optional(),
 	name: text,
-	created_at: timestamp,
-	updated_at: timestamp.nullish(),
-	// Messages are checked one by one, so a bad one does not lose the chat.
-	chat_messages: z.array(z.unknown()),
+	created_at: z.unknown().optional(),
+	updated_at: z.unknown().optional(),
+	chat_messages: list,
+	/** What browser export tools call the same list. */
+	messages: list,
+	/** Only ChatGPT has it. */
+	mapping: z.unknown().optional(),
 });
 
 export const message = z.object({
-	uuid: z.string().min(1),
+	uuid: z.unknown().optional(),
 	sender: z.enum(["human", "assistant"]),
-	created_at: timestamp,
+	created_at: z.unknown().optional(),
+	parent_message_uuid: text,
 	/** A copy of the text blocks, and all that old exports have. */
 	text,
-	content: z
-		.array(
-			z.object({
-				type: z.string(),
-				text,
-				name: text,
-				input: z.object({ content: text, file_text: text }).nullish(),
-			}),
-		)
-		.nullish(),
-	attachments: z
-		.array(z.object({ file_name: text, extracted_content: text }))
-		.nullish(),
-	files: z.array(z.object({ file_name: text })).nullish(),
+	content: list,
+	attachments: list,
+	files: list,
 });
+
+export const block = z.object({
+	type: z.string(),
+	text,
+	thinking: text,
+	name: text,
+	input: z.unknown().optional(),
+});
+
+/** The input of a tool that writes a document. Other tools' is never read. */
+export const written = z.object({
+	command: text,
+	content: text,
+	file_text: text,
+});
+
+export const attachment = z.object({
+	file_name: text,
+	extracted_content: text,
+});
+
+export const file = z.object({ file_name: text });
 
 export type Message = z.infer<typeof message>;

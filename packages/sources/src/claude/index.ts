@@ -1,113 +1,104 @@
 import type { FileSource, ImportedPart, SourceEvent } from "@scrubjay/core";
+import { claudeNames } from "../detect.ts";
 import {
+	cut,
 	failed,
+	isoTime,
 	reasonOf,
 	recordEvent,
-	splitPart,
+	splitParts,
+	stableId,
+	uniqueParts,
 	unknown,
 } from "../events.ts";
-import { jsonFiles } from "../files.ts";
+import { jsonFiles, leftOut } from "../files.ts";
 import type { ZipEntry } from "../zip.ts";
+import { said } from "./content.ts";
+import { inOrder } from "./order.ts";
 import * as schema from "./schema.ts";
 
-/** Reasoning, tool traffic and context claude.ai added itself. */
-const NOT_CHAT = new Set([
-	"thinking",
-	"redacted_thinking",
-	"tool_result",
-	"injected_prompt_block",
-	"token_budget",
-]);
-/** Tools whose input is a document Claude wrote for the user. */
-const WRITES = new Set(["artifacts", "create_file", "Write"]);
-
-/** The message's words, any written documents, and the types to count. */
-function said(message: schema.Message) {
-	const pieces: string[] = [];
-	const unknown: string[] = [];
-	let spoke = false;
-	for (const block of message.content ?? []) {
-		if (block.type === "text" || block.type === "voice_note") {
-			spoke = true;
-			pieces.push(block.text ?? "");
-		} else if (block.type === "tool_use") {
-			if (WRITES.has(block.name ?? ""))
-				pieces.push(block.input?.content ?? block.input?.file_text ?? "");
-		} else if (!NOT_CHAT.has(block.type)) unknown.push(`block:${block.type}`);
-	}
-	if (!spoke) pieces.unshift(message.text ?? "");
-	// A pasted document appears in both lists. Its name is only left out here
-	// if its text is kept as an attachment.
-	const attached = new Set(
-		message.attachments
-			?.filter((a) => a.extracted_content)
-			.map((a) => a.file_name),
-	);
-	for (const file of message.files ?? [])
-		if (file.file_name && !attached.has(file.file_name))
-			pieces.push(`[file: ${file.file_name}]`);
-	return { text: pieces.filter(Boolean).join("\n").trim(), unknown };
-}
+const CONVERSATIONS = /^conversations\.json$/;
 
 function* conversation(raw: unknown): Generator<SourceEvent> {
 	const read = schema.conversation.safeParse(raw);
 	if (!read.success) {
-		yield failed(
-			reasonOf(read.error),
-			(raw as { uuid?: unknown } | null)?.uuid,
-		);
+		yield failed(reasonOf(read.error));
 		return;
 	}
 	const chat = read.data;
+	const list = chat.chat_messages ?? chat.messages;
+	if (chat.mapping || !list) {
+		yield failed(
+			chat.mapping
+				? "not a Claude conversation"
+				: "conversation has no message list",
+			chat.uuid,
+		);
+		return;
+	}
 	const messages: schema.Message[] = [];
-	for (const value of chat.chat_messages) {
+	for (const value of list) {
 		const message = schema.message.safeParse(value);
 		if (message.success) messages.push(message.data);
 		else yield failed(`message: ${reasonOf(message.error)}`, chat.uuid);
 	}
-	// Edits and retries leave branches and the export does not say which one
-	// was kept, so all of them are imported in the order they happened.
-	messages.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 
-	const parts: ImportedPart[] = [];
-	for (const message of messages) {
+	// Edits and retries leave branches and the export does not say which one
+	// was kept, so all of them are imported.
+	const found: ImportedPart[] = [];
+	for (const message of inOrder(messages)) {
+		const { text, attachments, counted } = said(message);
+		for (const what of counted) yield unknown(what);
+		const id = stableId(
+			[message.uuid],
+			JSON.stringify([message.sender, message.created_at, text, attachments]),
+		);
 		const role = message.sender === "human" ? "user" : "assistant";
+		const saidAt = isoTime(message.created_at);
 		const add = (externalId: string, text: string) =>
-			parts.push(
-				...splitPart({ externalId, role, saidAt: message.created_at, text }),
-			);
-		const { text, unknown: types } = said(message);
-		for (const type of types) yield unknown(type);
-		if (text) add(message.uuid, text);
-		for (const [index, file] of (message.attachments ?? []).entries()) {
-			if (!file.extracted_content) continue;
-			add(
-				`${message.uuid}:attachment:${index}`,
-				`[attachment: ${file.file_name || "pasted text"}]\n${file.extracted_content}`,
-			);
-		}
+			found.push({ externalId, role, ...(saidAt && { saidAt }), text });
+		if (text) add(id, text);
+		for (const file of attachments)
+			add(`${id}:attachment:${file.index}`, file.text);
 	}
-	if (!parts.length) return;
+
+	const { parts, repeats } = uniqueParts(found);
+	if (repeats) yield failed("repeated message id", chat.uuid);
+	const [first] = parts;
+	if (!first) {
+		yield unknown("skipped:thread-without-messages");
+		return;
+	}
+	const given = typeof chat.uuid === "string" && chat.uuid;
+	const id = given ? stableId([given], given) : `chat:${first.externalId}`;
+	const startedAt =
+		isoTime(chat.created_at) ??
+		parts.flatMap((part) => part.saidAt ?? []).sort()[0];
+	if (!startedAt) {
+		yield failed("conversation has no time", id);
+		return;
+	}
+	const endedAt = isoTime(chat.updated_at);
 	const prompt = parts.find((part) => part.role === "user")?.text ?? "";
 	yield recordEvent({
-		externalId: chat.uuid,
+		externalId: id,
 		kind: "conversation",
-		title: (chat.name || prompt.split("\n")[0] || "").slice(0, 80),
-		url: `https://claude.ai/chat/${encodeURIComponent(chat.uuid)}`,
-		startedAt: chat.created_at,
-		...(chat.updated_at && { endedAt: chat.updated_at }),
-		parts,
+		title: cut(chat.name?.trim() || prompt.split("\n")[0] || "", 80),
+		...(id === given && {
+			url: `https://claude.ai/chat/${encodeURIComponent(id)}`,
+		}),
+		startedAt,
+		...(endedAt && { endedAt }),
+		parts: splitParts(parts),
 	});
 }
 
 export const claude: FileSource<ZipEntry[]> = {
 	kind: "claude",
-	// Both exports hold conversations.json; only ChatGPT's comes with these.
-	detect: (names) =>
-		names.includes("conversations.json") &&
-		!names.some((name) => name === "chat.html" || name === "user.json"),
+	detect: claudeNames,
 	*parse(entries) {
-		for (const file of jsonFiles(entries, /^conversations\.json$/)) {
+		yield* leftOut(entries, CONVERSATIONS);
+		for (const file of jsonFiles(entries, CONVERSATIONS)) {
 			if ("event" in file) yield file.event;
 			else if (!Array.isArray(file.json))
 				yield failed("not a list of conversations");

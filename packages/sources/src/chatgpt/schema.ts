@@ -1,10 +1,13 @@
 import { z } from "zod";
 
-// Only what the parser needs; zod drops the rest. Nearly everything is optional
-// because newer exports leave fields out.
-const text = z.string().nullish();
-/** Epoch seconds, sometimes milliseconds or an ISO string. */
-const time = z.union([z.number(), z.string()]).nullish();
+// Only what the parser needs; zod drops the rest. One odd field must not cost a
+// chat or a message, so a value of the wrong shape reads as absent.
+const optional = <T extends z.ZodType>(shape: T) =>
+	shape.nullish().catch(undefined);
+const text = optional(z.string());
+const list = optional(z.array(z.unknown()));
+/** Epoch seconds, milliseconds or an ISO string; read by `isoTime`. */
+const time = z.unknown().optional();
 
 export const conversation = z.object({
 	id: text,
@@ -14,11 +17,16 @@ export const conversation = z.object({
 	update_time: time,
 	current_node: text,
 	gizmo_id: text,
-	// Messages are checked one by one, so a bad one does not lose the chat.
-	mapping: z.record(
-		z.string(),
-		z.object({ parent: text, message: z.unknown().optional() }),
+	// Keys are ids the file chose, so nodes are checked one by one.
+	mapping: z.custom<object>(
+		(value) => typeof value === "object" && value !== null,
 	),
+});
+
+export const node = z.object({
+	// Kept as it is: a parent of the wrong type is a broken link, not a root.
+	parent: z.unknown().optional(),
+	message: z.unknown().optional(),
 });
 
 export const message = z.object({
@@ -26,17 +34,22 @@ export const message = z.object({
 	author: z.object({ role: z.string() }),
 	create_time: time,
 	recipient: text,
-	metadata: z
-		.object({ is_visually_hidden_from_conversation: z.boolean().nullish() })
-		.nullish(),
+	metadata: optional(
+		z.object({
+			is_visually_hidden_from_conversation: optional(z.boolean()),
+			attachments: list,
+			model_dil_v2: optional(z.object({ fallbackMarkdown: text })),
+		}),
+	),
 	content: z.object({
-		content_type: z.string(),
-		parts: z.array(z.unknown()).nullish(),
+		content_type: z.string().catch("text"),
+		parts: list,
 		text,
 	}),
 });
 
-export const part = z.object({ content_type: z.string(), text });
+export const part = z.object({ content_type: text, text });
+export const attachment = z.object({ name: z.string().min(1) });
 
 export type Conversation = z.infer<typeof conversation>;
 export type Message = z.infer<typeof message>;

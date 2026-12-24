@@ -36,7 +36,7 @@ test("follows the current branch and keeps only what was said", () => {
 		["user", "How deep do I sow beans?"],
 		["assistant", "About 5 cm. Ask Ada Fern."],
 	]);
-	expect(skipped(events)).toEqual(["hidden:user_editable_context"]);
+	expect(skipped(events)).toContain("skipped:custom-instructions");
 	expect(records(events)[0]).toMatchObject({
 		externalId: "c-beans",
 		title: "Beans",
@@ -149,7 +149,16 @@ test("a huge message is split, and unfinished markers cost nothing", () => {
 	const markers = "\ue200".repeat(200_000);
 	const events = parse({
 		"conversations.json": [
-			chat({ a: said(null, long), b: said("a", `${markers}end`) }),
+			chat({
+				a: said(null, long),
+				b: {
+					...said("a", "x"),
+					message: {
+						author: { role: "assistant" },
+						content: { content_type: "text", parts: [`${markers}end`] },
+					},
+				},
+			}),
 		],
 	});
 	expect(texts(events).map(([, text]) => text?.length)).toEqual([
@@ -167,6 +176,7 @@ test("skipped entries are reported", () => {
 
 test("an export with no conversations says so", () => {
 	expect(parse({ "user.json": {} }).map((event) => event.type)).toEqual([
+		"unknown",
 		"failed",
 	]);
 });
