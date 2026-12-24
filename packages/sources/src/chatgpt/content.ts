@@ -21,14 +21,22 @@ const PRIVATE_CONTEXT = new Set([
 
 // Citation markers are private-use characters around a kind and a payload. An
 // entity carries words of the sentence; the rest point at sources.
-const clean = (text: string) =>
-	text
-		.replace(
-			/\ue200entity\ue202\["[^"\ue201]*","([^"\ue201]*)"[^\ue201]*\ue201/g,
-			"$1",
-		)
-		.replace(/\ue200[^\ue201]*\ue201|[\ue200-\ue204]/g, "")
+const ENTITY = /^entity\ue202\["[^"]*","([^"]*)"/;
+
+/** One pass: a pattern spanning the markers is quadratic if one never closes. */
+function clean(text: string): string {
+	const pieces = text.split("\ue201");
+	const tail = pieces.pop() ?? "";
+	const kept = pieces.map((piece) => {
+		const at = piece.indexOf("\ue200");
+		if (at < 0) return piece;
+		return piece.slice(0, at) + (ENTITY.exec(piece.slice(at + 1))?.[1] ?? "");
+	});
+	return [...kept, tail]
+		.join("")
+		.replace(/[\ue200-\ue204]/g, "")
 		.trim();
+}
 
 /** What one message adds to the chat: its text, or the types to count. */
 export function said(message: Message): { text: string; unknown: string[] } {

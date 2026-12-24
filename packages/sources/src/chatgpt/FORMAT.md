@@ -24,4 +24,5 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 - Reasoning, tool output, browsing and tool calls are skipped. A created canvas is kept as assistant text; canvas edits are only counted, so the text is the first draft.
 - Images become `[image]`; voice is its transcription. Files in the ZIP are not imported.
 - Citation markers are private-use characters and are removed, keeping entity names.
+- A message over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
 - A nested ZIP (Privacy Portal downloads) is not opened; unzip it first.

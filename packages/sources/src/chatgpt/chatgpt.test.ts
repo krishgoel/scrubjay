@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -142,6 +143,28 @@ test("a chain deeper than any real chat is refused", () => {
 	]);
 });
 
+test("a huge message is split, and unfinished markers cost nothing", () => {
+	// Random, so the archive is not refused as compressed suspiciously well.
+	const long = `${randomBytes(500_000).toString("hex").slice(1)}tail`;
+	const markers = "\ue200".repeat(200_000);
+	const events = parse({
+		"conversations.json": [
+			chat({ a: said(null, long), b: said("a", `${markers}end`) }),
+		],
+	});
+	expect(texts(events).map(([, text]) => text?.length)).toEqual([
+		1_000_000, 3, 3,
+	]);
+}, 2000);
+
+test("skipped entries are reported", () => {
+	const events = parse({ "conversations.json": v1, "..": "x" });
+	expect(events).toContainEqual({
+		type: "failed",
+		reason: "ZIP entry skipped: unsafe name",
+	});
+});
+
 test("an export with no conversations says so", () => {
 	expect(parse({ "user.json": {} }).map((event) => event.type)).toEqual([
 		"failed",
@@ -150,5 +173,7 @@ test("an export with no conversations says so", () => {
 
 test("is told apart from other exports", () => {
 	expect(chatgpt.detect(["chat.html", "conversations.json"])).toBe(true);
-	expect(chatgpt.detect(["conversations.json", "users.json"])).toBe(false);
+	expect(chatgpt.detect(["conversations-000.json"])).toBe(true);
+	// Claude's split export is a lone conversations.json.
+	expect(chatgpt.detect(["conversations.json"])).toBe(false);
 });
