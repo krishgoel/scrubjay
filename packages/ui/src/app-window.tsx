@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
+import { BackIcon } from "./icons.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
@@ -85,38 +86,42 @@ export function AppWindow({
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: Escape leaves search or a page.
 		<div
-			className="flex h-full bg-background"
+			className="flex h-screen"
 			onKeyDown={(event) => {
 				if (event.key !== "Escape") return;
 				if (query) setQuery("");
 				else if (isPage(route)) onRoute(list);
 			}}
 		>
-			<nav
-				aria-label="Sections"
-				className="flex w-48 shrink-0 flex-col overflow-y-auto border-line border-r bg-surface p-2 pt-4"
-				onKeyDown={arrowKeys}
-			>
-				{nav({ view: "today" }, "Today")}
-				{nav({ view: "meetings" }, "Meetings")}
-				{nav({ view: "conversations" }, "Conversations")}
-				<h2 className="label">Projects</h2>
-				{projects.failed && (
-					<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
-				)}
-				{projects.data?.projects.length === 0 && (
-					<p className="px-2 text-tertiary">None yet.</p>
-				)}
-				{projects.data?.projects.map((p) =>
-					nav({ view: "project", id: p.id }, p.name),
-				)}
-			</nav>
+			<div className="flex w-52 shrink-0 flex-col border-line border-r bg-surface">
+				{/* Room for the window's traffic lights. */}
+				<div className="drag h-[52px] shrink-0" />
+				<nav
+					aria-label="Sections"
+					className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2"
+					onKeyDown={arrowKeys}
+				>
+					{nav({ view: "today" }, "Today")}
+					{nav({ view: "meetings" }, "Meetings")}
+					{nav({ view: "conversations" }, "Conversations")}
+					<h2 className="label">Projects</h2>
+					{projects.failed && (
+						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
+					)}
+					{projects.data?.projects.length === 0 && (
+						<p className="px-2 text-tertiary">None yet.</p>
+					)}
+					{projects.data?.projects.map((p) =>
+						nav({ view: "project", id: p.id }, p.name),
+					)}
+				</nav>
+			</div>
 			<main className="flex min-w-0 flex-1 flex-col">
-				<div className="px-6 pt-3">
+				<header className="drag flex h-[52px] shrink-0 items-center px-6">
 					<input
 						ref={search}
 						type="search"
-						className="field mx-auto block w-full max-w-2xl"
+						className="field mx-auto block w-full max-w-[712px]"
 						placeholder="Search or ask…  ⌘K"
 						aria-label="Search or ask"
 						aria-keyshortcuts="Meta+K"
@@ -124,11 +129,17 @@ export function AppWindow({
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 					/>
-				</div>
+				</header>
 				<div className="relative min-h-0 flex-1">
-					{/* The list stays mounted underneath, so it keeps its scroll position. */}
-					<div className="flex h-full flex-col" inert={covered}>
-						<h1 className="mx-auto w-full max-w-2xl px-2 pt-5 font-bold text-2xl">
+					{/*
+					 * The list stays mounted, so it keeps its scroll position. It is hidden
+					 * rather than painted over, as the window has no background of its own.
+					 */}
+					<div
+						className={`flex h-full flex-col ${covered ? "invisible" : ""}`}
+						inert={covered}
+					>
+						<h1 className="mx-auto w-full max-w-[712px] px-3 pt-2 font-bold text-[26px] tracking-tight">
 							{project?.name ?? TITLES[list.view]}
 						</h1>
 						<Timeline
@@ -148,11 +159,11 @@ export function AppWindow({
 						/>
 					</div>
 					{covered && (
-						<div className="absolute inset-0 flex flex-col bg-background">
+						<div className="absolute inset-0 flex flex-col">
 							{query.trim() ? (
 								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
 								<div
-									className="mx-auto w-full max-w-2xl overflow-y-auto px-6 py-3"
+									className="mx-auto w-full max-w-[760px] overflow-y-auto px-6 py-3"
 									onKeyDown={arrowKeys}
 								>
 									<SearchResults
@@ -165,12 +176,13 @@ export function AppWindow({
 								<div className="px-6 py-3">
 									<button
 										type="button"
-										className="button"
+										className="button button-ghost"
 										// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
 										autoFocus
 										onClick={() => onRoute(list)}
 									>
-										‹ Back
+										<BackIcon />
+										Back
 									</button>
 									<Notice>This screen isn't built yet.</Notice>
 								</div>
