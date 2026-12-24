@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { app, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import { createConnect } from "./connect/index.ts";
 import {
 	createWindows,
 	cutNetwork,
@@ -22,10 +23,11 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
-	const handlers: Handlers = {};
+	const connect = createConnect(app.getPath("home"));
+	const handlers: Handlers = { ...connect.handlers };
 	const bridge = createBridge({
 		handlers,
-		describe: {},
+		describe: connect.describe,
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>

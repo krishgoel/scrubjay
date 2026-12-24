@@ -1,0 +1,243 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	readlink,
+	rm,
+	stat,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBridge, type Question } from "../bridge.ts";
+import { createConnect } from "./index.ts";
+import { addBlock, INSTRUCTIONS, removeBlock } from "./instructions.ts";
+
+// Every file here lives in a temporary home. The real one is never named.
+let root: string;
+let home: string;
+beforeEach(async () => {
+	root = await mkdtemp(join(tmpdir(), "scrubjay-connect-"));
+	home = join(root, "home");
+	await mkdir(join(home, ".claude"), { recursive: true });
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+const START = "<!-- scrubjay:start -->";
+const END = "<!-- scrubjay:end -->";
+const claude = () => join(home, ".claude/CLAUDE.md");
+const window = { url: "app://scrubjay/index.html#window", isMainFrame: true };
+
+/** The window's side of things, through the same bridge the app uses. */
+function app(answer: () => Promise<boolean> | boolean = () => true) {
+	const connect = createConnect(home);
+	const asked: Question[] = [];
+	const call = createBridge({
+		handlers: connect.handlers,
+		describe: connect.describe,
+		confirm: async (question) => {
+			asked.push(question);
+			return answer();
+		},
+	});
+	const run = (name: string, target = "claude_code") =>
+		call(window, `connect.${name}`, { target });
+	return {
+		asked,
+		preview: (target?: string) => run("previewInstructions", target),
+		apply: (target?: string) => run("applyInstructions", target),
+	};
+}
+
+test.each([
+	"",
+	"\n",
+	"# Mine\n",
+	"# Mine",
+	"# Mine\n\n\n",
+	"# Mine\r\nkeep\r\n",
+	"# Mine\r\nkeep",
+	"mixed\r\nends\n",
+	"\uFEFF# Mine\n",
+	"नमस्ते  \n\ttabbed   \n",
+])("adding to %j keeps every byte, and removing restores it", (text) => {
+	const added = addBlock(text);
+	expect(added.startsWith(text)).toBe(true);
+	expect(added).toContain(START);
+	expect(addBlock(added)).toBe(added);
+	expect(removeBlock(added)).toBe(text);
+});
+
+test("an old block is replaced where it is, and nothing around it moves", () => {
+	const around = (body: string) =>
+		`before  \r\n${START}\r\n${body}\r\n${END}\r\nafter`;
+	const updated = addBlock(around("old words"));
+	expect(updated).toBe(around(INSTRUCTIONS.replaceAll("\n", "\r\n")));
+});
+
+test.each([
+	["only a start", `a\n${START}\nb\n`],
+	["only an end", `a\n${END}\n`],
+	["end before start", `${END}\nx\n${START}\n`],
+	["two blocks", `${START}\n${END}\n${START}\n${END}\n`],
+	["a second start", `${START}\n${START}\n${END}\n`],
+	["a marker inside a sentence", `write ${START} then ${END} here\n`],
+	["a marker with words after it", `${START} mine\nx\n${END}\n`],
+	["a marker someone edited", "<!-- scrubjay:start v2 -->\nx\n"],
+])("%s: nothing changes, and the person is told", async (_, text) => {
+	expect(() => addBlock(text)).toThrow(/markers/);
+	expect(() => removeBlock(text)).toThrow(/markers/);
+	await writeFile(claude(), text);
+	const { preview, apply } = app();
+	expect(await preview()).toMatchObject({ ok: false });
+	expect(await apply()).toMatchObject({ ok: false });
+	expect(await readFile(claude(), "utf8")).toBe(text);
+});
+
+test("writes only after a preview and a yes, and shows what it will write", async () => {
+	await writeFile(claude(), "# Mine\n");
+	// The usual umask would strip the group's write bit from a new file.
+	await chmod(claude(), 0o664);
+	let yes = false;
+	const { asked, preview, apply } = app(() => yes);
+
+	expect(await apply()).toMatchObject({ ok: false });
+	expect(asked).toHaveLength(0);
+	expect(await preview()).toEqual({
+		ok: true,
+		value: {
+			file: "~/.claude/CLAUDE.md",
+			before: "# Mine\n",
+			after: addBlock("# Mine\n"),
+		},
+	});
+	expect(await apply()).toEqual({ ok: false, error: "Cancelled." });
+	expect(await readFile(claude(), "utf8")).toBe("# Mine\n");
+
+	yes = true;
+	expect(await apply()).toEqual({ ok: true, value: {} });
+	expect(asked.at(-1)?.detail).toContain("~/.claude/CLAUDE.md");
+	expect(asked.at(-1)?.detail).toContain(INSTRUCTIONS);
+	expect(await readFile(claude(), "utf8")).toBe(addBlock("# Mine\n"));
+	expect((await stat(claude())).mode & 0o777).toBe(0o664);
+	expect(await readdir(join(home, ".claude"))).toEqual(["CLAUDE.md"]);
+});
+
+test("creates a missing file, and its folder, for either tool", async () => {
+	const { preview, apply } = app();
+	expect(await preview("codex")).toMatchObject({ value: { before: "" } });
+	expect(await apply("codex")).toMatchObject({ ok: true });
+	expect(await readFile(join(home, ".codex/AGENTS.md"), "utf8")).toBe(
+		addBlock(""),
+	);
+});
+
+test("the question names what an update would remove", async () => {
+	await writeFile(claude(), `${START}\nmy own notes\n${END}\n`);
+	const { asked, preview, apply } = app(() => false);
+	await preview();
+	await apply();
+	expect(asked[0]?.detail).toContain("my own notes");
+});
+
+test.each([
+	["edited", () => writeFile(claude(), "# Changed\n")],
+	["deleted", () => rm(claude())],
+	[
+		"swapped for a link",
+		async () => {
+			await writeFile(join(home, "other.md"), "# Mine\n");
+			await rm(claude());
+			await symlink(join(home, "other.md"), claude());
+		},
+	],
+])("a file %s after the preview is left alone", async (_, change) => {
+	await writeFile(claude(), "# Mine\n");
+	const { preview, apply, asked } = app();
+	await preview();
+	await change();
+	const now = await readFile(claude(), "utf8").catch(() => null);
+	expect(await apply()).toMatchObject({ ok: false });
+	expect(asked).toHaveLength(0);
+	expect(await readFile(claude(), "utf8").catch(() => null)).toBe(now);
+});
+
+test("a file changed while the question is open is left alone, even if previewed again", async () => {
+	await writeFile(claude(), "# Mine\n");
+	const view = app(async () => {
+		await writeFile(claude(), "# Changed while asking\n");
+		await view.preview();
+		return true;
+	});
+	await view.preview();
+	expect(await view.apply()).toMatchObject({ ok: false });
+	expect(await readFile(claude(), "utf8")).toBe("# Changed while asking\n");
+});
+
+test("follows a link inside the home folder, keeps it, and says where it goes", async () => {
+	const real = join(home, "dotfiles/claude.md");
+	await mkdir(join(home, "dotfiles"));
+	await writeFile(real, "# Mine\n");
+	await symlink(real, claude());
+	const { asked, preview, apply } = app();
+	await preview();
+	expect(await apply()).toMatchObject({ ok: true });
+	expect(asked[0]?.detail).toContain("~/dotfiles/claude.md");
+	expect(await readlink(claude())).toBe(real);
+	expect(await readFile(real, "utf8")).toBe(addBlock("# Mine\n"));
+});
+
+test.each([
+	[
+		"the file links outside home",
+		async () => {
+			await writeFile(join(root, "outside.md"), "secret\n");
+			await symlink(join(root, "outside.md"), claude());
+		},
+	],
+	[
+		"its folder links outside home",
+		async () => {
+			await mkdir(join(root, "elsewhere"));
+			await writeFile(join(root, "elsewhere/CLAUDE.md"), "secret\n");
+			await rm(join(home, ".claude"), { recursive: true });
+			await symlink(join(root, "elsewhere"), join(home, ".claude"));
+		},
+	],
+	[
+		"the link leads to a file that isn't there",
+		() => symlink(join(root, "missing.md"), claude()),
+	],
+	[
+		"the folder leads to one that isn't there",
+		async () => {
+			await rm(join(home, ".claude"), { recursive: true });
+			await symlink(join(root, "missing"), join(home, ".claude"));
+		},
+	],
+	["it isn't UTF-8", () => writeFile(claude(), new Uint8Array([0xff, 0xfe]))],
+	["it is a folder", () => mkdir(claude())],
+])("refuses when %s", async (_, arrange) => {
+	await arrange();
+	const { preview, apply } = app();
+	const shown = await preview();
+	const applied = await apply();
+	expect(applied).toMatchObject({ ok: false });
+	expect(JSON.stringify(shown)).not.toContain("secret");
+	for (const file of ["outside.md", "elsewhere/CLAUDE.md"])
+		expect(
+			await readFile(join(root, file), "utf8").catch(() => "secret\n"),
+		).toBe("secret\n");
+	expect(await readdir(root)).not.toContain("missing.md");
+	expect(await readdir(root)).not.toContain("missing");
+});
+
+test("the window names a tool, never a path", async () => {
+	const { preview, asked } = app();
+	expect(await preview("../../etc/passwd")).toMatchObject({ ok: false });
+	expect(asked).toHaveLength(0);
+});
