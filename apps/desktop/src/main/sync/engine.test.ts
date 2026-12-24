@@ -32,6 +32,24 @@ const event = (id: string): SourceEvent => ({
 	}),
 });
 
+/** One chat too long for one call. */
+const long: SourceEvent = {
+	type: "record",
+	record: importedRecord.parse({
+		externalId: "a",
+		kind: "conversation",
+		title: "Kettle",
+		startedAt: "2026-03-01T09:00:00Z",
+		parts: Array.from({ length: 5000 }, (_, n) => ({
+			externalId: `p${n}`,
+			role: "user",
+			text: "words",
+		})),
+	}),
+};
+
+type Engine = ReturnType<typeof createEngine>;
+
 /** An engine over invented files: each name is a session holding one record. */
 function setup(names: string[], more: Partial<EngineOptions> = {}) {
 	const db = fakeDatabase();
@@ -464,20 +482,6 @@ test("a partly read meeting hides nothing, and is sent whole once read", async (
 });
 
 test("a long chat cut off by a lost connection resumes where it was", async () => {
-	const long: SourceEvent = {
-		type: "record",
-		record: importedRecord.parse({
-			externalId: "a",
-			kind: "conversation",
-			title: "Kettle",
-			startedAt: "2026-03-01T09:00:00Z",
-			parts: Array.from({ length: 5000 }, (_, n) => ({
-				externalId: `p${n}`,
-				role: "user",
-				text: "words",
-			})),
-		}),
-	};
 	const db = fakeDatabase();
 	let imports = 0;
 	const held = setup(["a"], {
@@ -492,4 +496,47 @@ test("a long chat cut off by a lost connection resumes where it was", async () =
 	await held.engine.sync("codex");
 	await createEngine(held.options()).sync("codex");
 	expect(db.calls.map((c) => c.parts)).toEqual([2000, 2000, 1000]);
+});
+
+test.each([
+	["quitting", (engine: Engine) => Promise.resolve(engine.stop())],
+	["pausing", (engine: Engine) => engine.pause("codex", true)],
+])("%s during a long chat sends nothing more", async (_, halt) => {
+	const db = fakeDatabase();
+	let sent = 0;
+	const held = setup(["a"], {
+		read: async () => ({ events: [long] }),
+		call: async (name, args) => {
+			const out = await db.call(name, args);
+			if (name === "import_records" && ++sent === 1) await halt(held.engine);
+			return out;
+		},
+		progress: (event) => done.push(event.done),
+	});
+	const done: boolean[] = [];
+	await held.on();
+	await held.engine.sync("codex");
+	expect(db.calls.map((c) => c.parts)).toEqual([2000]);
+	expect(done).toEqual([true]);
+	expect(held.lastError()).toBeNull();
+	// What was confirmed is kept for the next time.
+	await createEngine({ ...held.options(), call: db.call }).pause(
+		"codex",
+		false,
+	);
+	await createEngine({ ...held.options(), call: db.call }).sync("codex");
+	expect(db.calls.map((c) => c.parts)).toEqual([2000, 2000, 1000]);
+});
+
+test("sync now during a pass still retries what had failed", async () => {
+	const { engine, on, broken, files, saved } = setup(["a", "b"]);
+	broken.add("a");
+	await on();
+	await engine.sync("codex");
+	broken.delete("a");
+	files.set("b", "2");
+	const pass = engine.sync("codex");
+	await engine.sync("codex", { asked: true });
+	expect(saved()).toEqual(["codex/a", "codex/b"]);
+	await pass;
 });

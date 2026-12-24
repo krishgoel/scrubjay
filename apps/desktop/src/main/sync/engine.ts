@@ -37,6 +37,9 @@ export interface EngineOptions {
 	changed?: () => void;
 }
 
+/** Quitting, a pause or another account ends a pass where it stands. */
+class Halted extends Error {}
+
 /** Counts only: nothing from a file, not even its name. */
 function summary({ files }: SourceState, unreadable: number) {
 	const known = Object.values(files);
@@ -65,18 +68,27 @@ export function createEngine({
 }: EngineOptions) {
 	const running = new Map<Watched, Promise<void>>();
 	const waits = new Map<Watched, { gap: number; until: number }>();
+	/** Sources asked for again while their pass was under way. */
+	const wanted = new Set<Watched>();
 	let stopped = false;
 
 	async function pass(who: string, kind: Watched, asked: boolean) {
 		const source = state.source(who, kind);
-		const halted = () => stopped || source.paused || account() !== who;
+		const goOn = () => {
+			if (stopped || source.paused || account() !== who) throw new Halted();
+		};
+		// Looked at before every call: a long file takes several.
+		const ask: Library["call"] = async (name, args) => {
+			goOn();
+			return call(name, args);
+		};
 		const root = roots[kind];
 		const { items, unreadable } = await list(kind, root);
 		let count = 0;
 		let saved = Date.now();
 
 		for (const { path, stamp, modified } of items) {
-			if (halted()) return;
+			goOn();
 			const known = source.files[path];
 			const same = known?.stamp === stamp ? known : undefined;
 			const due = same?.retry && now() >= same.retry.at;
@@ -85,10 +97,12 @@ export function createEngine({
 			const job = { source: kind, root, path };
 			let result = await read(job);
 			// It may have died while idle, which says nothing about this file.
-			if ("error" in result && result.error === STOPPED_ON_FILE && !halted())
+			if ("error" in result && result.error === STOPPED_ON_FILE) {
+				goOn();
 				result = await read(job);
+			}
 			// Stopped while reading: that says nothing about the file.
-			if (halted()) return;
+			goOn();
 			const before = known?.memory ?? { records: {} };
 			const gap = same?.retry
 				? Math.min(same.retry.gap * 2, LONGEST_FILE_GAP)
@@ -111,7 +125,7 @@ export function createEngine({
 					if (event.type === "note") notes.push(event.note);
 				}
 				const partial = result.events.some((event) => event.type === "failed");
-				const sent = await send(call, kind, { records, notes }, before, {
+				const sent = await send(ask, kind, { records, notes }, before, {
 					account: () => account() ?? "",
 					partial,
 					meetings: { from: path, at: modified, held: source.meetings },
@@ -166,8 +180,8 @@ export function createEngine({
 			await pass(who, kind, asked);
 			waits.delete(kind);
 		} catch (error) {
-			// Not an error to show: the next pass is the new account's.
-			if (!(error instanceof AccountChanged)) {
+			// Not errors to show: there is another pass for whoever wants one.
+			if (!(error instanceof Halted || error instanceof AccountChanged)) {
 				const gap = Math.min((waits.get(kind)?.gap ?? 0) * 2, LONGEST_GAP);
 				waits.set(kind, {
 					gap: gap || FIRST_GAP,
@@ -183,19 +197,28 @@ export function createEngine({
 		await state.save();
 	}
 
+	/** `asked` is the owner's "Sync now": it retries failures and skips waits. */
+	function sync(kind: Watched, { asked = false } = {}): Promise<void> {
+		const under = running.get(kind);
+		if (under) {
+			if (asked) wanted.add(kind);
+			return under;
+		}
+		const who = account();
+		const waiting = !asked && now() < (waits.get(kind)?.until ?? 0);
+		if (stopped || !who || waiting || state.source(who, kind).paused)
+			return Promise.resolve();
+		const next = run(who, kind, asked)
+			.finally(() => running.delete(kind))
+			.then(() =>
+				wanted.delete(kind) ? sync(kind, { asked: true }) : undefined,
+			);
+		running.set(kind, next);
+		return next;
+	}
+
 	return {
-		/** `asked` is the owner's "Sync now": it retries failures and skips waits. */
-		sync(kind: Watched, { asked = false } = {}): Promise<void> {
-			const under = running.get(kind);
-			if (under) return under;
-			const who = account();
-			const waiting = !asked && now() < (waits.get(kind)?.until ?? 0);
-			if (stopped || !who || waiting || state.source(who, kind).paused)
-				return Promise.resolve();
-			const next = run(who, kind, asked).finally(() => running.delete(kind));
-			running.set(kind, next);
-			return next;
-		},
+		sync,
 		async pause(
 			kind: DesktopOutput<"sources.list">["sources"][number]["kind"],
 			paused: boolean,
