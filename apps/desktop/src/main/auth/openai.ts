@@ -172,17 +172,24 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 			request.headers.host !== host ||
 			url.pathname !== "/auth/callback"
 		)
-			return reply(404, "Not found");
-		if (url.searchParams.get("state") !== state)
-			return reply(400, "This isn't the sign-in Scrubjay is waiting for.");
+			reply(404, "Not found");
+		else if (url.searchParams.get("state") !== state)
+			reply(400, "This isn't the sign-in Scrubjay is waiting for.");
+		else answer(url.searchParams, reply);
+	});
+
+	function answer(
+		params: URLSearchParams,
+		reply: (status: number, text: string) => void,
+	) {
 		reply(200, "You can close this tab and go back to Scrubjay.");
-		const from = url.searchParams.get("iss");
+		const from = params.get("iss");
 		if (from && from !== issuer)
 			settle(new UserError("That sign-in came from somewhere else."));
-		else if (url.searchParams.has("error"))
+		else if (params.has("error"))
 			settle(new UserError("You didn't allow access, so nothing changed."));
-		else settle(url.searchParams);
-	});
+		else settle(params);
+	}
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", resolve);

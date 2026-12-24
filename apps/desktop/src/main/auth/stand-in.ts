@@ -26,10 +26,10 @@ export async function standInOpenAI() {
 		revoked: [] as string[],
 	};
 
-	const server = Bun.serve({
+	const server: ReturnType<typeof Bun.serve> = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
-		async fetch(request) {
+		async fetch(request): Promise<Response> {
 			const path = new URL(request.url).pathname;
 			if (path === "/jwks") return Response.json({ keys: [jwk] });
 			const body = new URLSearchParams(await request.text());
@@ -80,7 +80,7 @@ export async function standInOpenAI() {
 		jwks: `${base}/jwks`,
 	};
 
-	function idToken(nonce: string | undefined) {
+	function idToken(nonce: string | undefined): Promise<string> {
 		const now = Math.floor(Date.now() / 1000);
 		return new SignJWT({
 			iss: base,
