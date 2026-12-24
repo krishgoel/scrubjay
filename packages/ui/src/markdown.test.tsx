@@ -79,6 +79,44 @@ test("the link goes to the address that was checked", () => {
 	);
 });
 
+// The parser's time climbs steeply with these, well inside the length limit.
+test("more than a thousand runs of emphasis markers stays plain", () => {
+	expect(render("*a* ".repeat(500))).toContain("<em>");
+	for (const marker of ["*", "_"])
+		expect(render(`${marker}a${marker} `.repeat(501))).not.toContain("<em>");
+});
+
+// Short lines cost the parser far more than their length suggests.
+test("more than two thousand lines stays plain", () => {
+	expect(render("# a\n".repeat(1999))).toContain("<h1");
+	for (const end of ["\n", "\r"])
+		expect(render(`# a${end}`.repeat(2001))).not.toContain("<h1");
+});
+
+test("a long answer from an AI is still formatted", () => {
+	const section = [
+		"## What changed for the cafe",
+		"Deliveries move to **Monday** and the _flour order_ goes out by noon.",
+		"- **Ravi** confirms the `order_id` with the supplier\n- Asha updates the rota",
+		"1. Check the stock\n2. Send the order",
+		"```ts\nconst order_total = price_each * bag_count;\n```",
+		"",
+	].join("\n\n");
+	const answer = section.repeat(80).slice(0, 20_000);
+	expect(answer).toHaveLength(20_000);
+	const html = render(answer);
+	for (const tag of [
+		"<h2",
+		"<strong>",
+		"<em>",
+		"<ul>",
+		"<ol>",
+		"<code",
+		"<pre>",
+	])
+		expect(html).toContain(tag);
+});
+
 // Each of these took the parser between 5 and 60 seconds.
 test.each([
 	`${"- ".repeat(1000)}a\n${"\n".repeat(47_000)}`,
@@ -93,6 +131,8 @@ test.each([
 	`${"*a ".repeat(3300)}b${" a*".repeat(3300)}`,
 	"[".repeat(19_999),
 	"`a ".repeat(6600),
+	"*[".repeat(10_000),
+	`${"> a\n".repeat(2500)}${"=\n".repeat(5000)}`,
 ])(
 	"hostile text renders quickly: %#",
 	(text) => {
