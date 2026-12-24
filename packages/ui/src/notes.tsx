@@ -57,12 +57,10 @@ export function NotePage({
 	client,
 	id,
 	now,
-	onBack,
 }: {
 	client: Client;
 	id: NoteId;
 	now: Date;
-	onBack: () => void;
 }) {
 	const load = useCallback(
 		(client: Client) => client.call("notes.get", { id }),
@@ -80,7 +78,7 @@ export function NotePage({
 	const save = (base: Note, text: { title: string; body: string }) =>
 		client.call("notes.save", noteEdit(base, text));
 	return (
-		<Page onBack={onBack}>
+		<Page>
 			{!data && failed && (
 				<Notice onRetry={retry}>Couldn't open this note.</Notice>
 			)}
@@ -126,10 +124,8 @@ export function NotePage({
 			)}
 			{data && !draft && (
 				<>
-					<h1 className="selectable font-bold text-[26px] tracking-tight">
-						{data.note.title}
-					</h1>
-					<p className="text-secondary">
+					<h1 className="title selectable">{data.note.title}</h1>
+					<p className="caption">
 						{KINDS[data.note.kind]} · written by{" "}
 						{writerName(data.note.written_by)} · {day(data.note.updated_at)}
 					</p>

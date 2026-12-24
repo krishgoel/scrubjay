@@ -10,6 +10,8 @@
 	--color-tertiary: var(--tertiary);
 	--color-surface: var(--surface);
 	--color-surface-strong: var(--surface-strong);
+	--color-on-foreground: var(--on-foreground);
+	--color-success: var(--success);
 	--color-line: var(--line);
 	--color-accent: var(--accent);
 	--color-accent-text: var(--accent-text);
@@ -25,7 +27,8 @@
 	--background: transparent;
 	--foreground: oklch(0.22 0 0);
 	--secondary: oklch(0.5 0 0);
-	--tertiary: oklch(0.6 0 0);
+	--tertiary: oklch(0.66 0 0);
+	--on-foreground: #fff;
 	--surface: oklch(0 0 0 / 4%);
 	--surface-strong: oklch(0 0 0 / 8%);
 	--control: oklch(1 0 0 / 70%);
@@ -37,6 +40,7 @@
 	--accent-text: oklch(0.42 0.17 258);
 	--danger: oklch(0.57 0.2 27);
 	--danger-text: oklch(0.42 0.17 27);
+	--success: oklch(0.66 0.16 150);
 	--backdrop: oklch(0 0 0 / 22%);
 	--shadow: 0 0 0 0.5px oklch(0 0 0 / 12%), 0 12px 40px oklch(0 0 0 / 16%);
 	color-scheme: light;
@@ -45,12 +49,13 @@
 @media (prefers-color-scheme: dark) {
 	:root {
 		--foreground: oklch(0.94 0 0);
-		--secondary: oklch(0.8 0 0);
-		--tertiary: oklch(0.77 0 0);
+		--secondary: oklch(0.7 0 0);
+		--tertiary: oklch(0.52 0 0);
+		--on-foreground: #1e1e1e;
 		--surface: oklch(1 0 0 / 6%);
 		--surface-strong: oklch(1 0 0 / 11%);
-		--control: oklch(1 0 0 / 10%);
-		--control-hover: oklch(1 0 0 / 15%);
+		--control: oklch(1 0 0 / 14%);
+		--control-hover: oklch(1 0 0 / 20%);
 		--panel: oklch(0.25 0 0 / 80%);
 		--line: oklch(1 0 0 / 9%);
 		--accent: oklch(0.64 0.17 256);
@@ -58,6 +63,7 @@
 		--accent-text: oklch(0.83 0.09 252);
 		--danger: oklch(0.68 0.18 25);
 		--danger-text: oklch(0.85 0.08 22);
+		--success: oklch(0.72 0.16 150);
 		--backdrop: oklch(0 0 0 / 45%);
 		--shadow: 0 0 0 0.5px oklch(1 0 0 / 14%), 0 16px 48px oklch(0 0 0 / 50%);
 		color-scheme: dark;
@@ -79,8 +85,8 @@
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
 	:root {
 		--background: #1e1e1e;
-		--surface: oklch(0.27 0 0);
-		--surface-strong: oklch(0.31 0 0);
+		--surface: oklch(0.25 0 0);
+		--surface-strong: oklch(0.29 0 0);
 		--control: oklch(0.34 0 0);
 		--control-hover: oklch(0.38 0 0);
 		--panel: oklch(0.25 0 0);
@@ -117,7 +123,7 @@ body {
 
 :focus-visible {
 	outline: 2px solid var(--accent);
-	outline-offset: -1px;
+	outline-offset: 1px;
 }
 
 /* The title bar is hidden, so marked strips move the window. */
@@ -136,6 +142,15 @@ body {
 @utility page-gutter {
 	padding-inline: --spacing(6);
 	scrollbar-gutter: stable both-edges;
+}
+
+/*
+ * The one column every page is written in. It is placed by the width of the
+ * whole page area, so something beside it never moves its left edge.
+ */
+@utility column {
+	max-width: 712px;
+	margin-inline-start: max(0px, calc((100cqw - 760px) / 2));
 }
 
 @layer components {
@@ -159,6 +174,7 @@ body {
 		box-shadow:
 			0 0 0 0.5px var(--line),
 			0 0.5px 1.5px oklch(0 0 0 / 8%);
+		transition: background-color 120ms;
 	}
 
 	.button:hover:not(:disabled) {
@@ -169,12 +185,40 @@ body {
 		opacity: 0.45;
 	}
 
-	.button-primary,
-	.button-primary:hover:not(:disabled) {
-		/* One blue for both appearances: white on the lighter one is too faint. */
-		background: oklch(0.54 0.19 256);
+	.button-primary {
+		background: var(--accent);
 		color: #fff;
 		box-shadow: none;
+	}
+
+	.button-primary:hover:not(:disabled) {
+		background: color-mix(in oklch, var(--accent), black 10%);
+	}
+
+	.button-danger {
+		background: var(--danger);
+		color: #fff;
+		box-shadow: none;
+	}
+
+	.button-danger:hover:not(:disabled) {
+		background: color-mix(in oklch, var(--danger), black 10%);
+	}
+
+	.button-danger-ghost {
+		background: transparent;
+		color: var(--danger);
+		box-shadow: none;
+	}
+
+	.button-danger-ghost:hover:not(:disabled) {
+		background: color-mix(in oklch, var(--danger) 14%, transparent);
+	}
+
+	.button-danger:focus-visible,
+	.button-danger-ghost:focus-visible {
+		outline-color: var(--danger);
+		outline-offset: 2px;
 	}
 
 	.button-ghost {
@@ -203,7 +247,7 @@ body {
 	}
 
 	.field::placeholder {
-		color: var(--tertiary);
+		color: var(--secondary);
 	}
 
 	.grouped {
@@ -215,12 +259,30 @@ body {
 		border-top: 1px solid var(--line);
 	}
 
+	/* The type scale. Weight 600 is for a page's one title. */
+	.title {
+		font-size: 26px;
+		font-weight: 600;
+		line-height: 1.25;
+		letter-spacing: -0.025em;
+	}
+
+	.reading {
+		font-size: 15px;
+		line-height: 1.6;
+	}
+
 	/* A day, a section or a topic. */
 	.label {
-		padding: 1.25rem 0.75rem 0.25rem;
+		padding: 1.5rem 0.75rem 0.25rem;
 		color: var(--secondary);
 		font-size: 12px;
-		font-weight: 600;
+		font-weight: 500;
+	}
+
+	.caption {
+		color: var(--secondary);
+		font-size: 12px;
 	}
 
 	.row {
@@ -228,13 +290,23 @@ body {
 		width: 100%;
 		align-items: baseline;
 		gap: 1rem;
-		padding: 0.45rem 0.75rem;
+		padding: 0.625rem 0.75rem;
 		border-radius: 0.5rem;
 		text-align: left;
 	}
 
 	.row:hover {
 		background: var(--surface);
+	}
+
+	/* A place in the sidebar. */
+	.row.nav-row {
+		align-items: center;
+		gap: 0.5rem;
+		height: 1.75rem;
+		flex-shrink: 0;
+		padding: 0 0.5rem;
+		border-radius: 0.4rem;
 	}
 
 	.selectable {
@@ -247,7 +319,7 @@ body {
 	}
 
 	.markdown :is(h1, h2, h3, h4) {
-		font-weight: 600;
+		font-weight: 500;
 	}
 
 	.markdown ul {

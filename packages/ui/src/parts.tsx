@@ -1,5 +1,3 @@
-import { BackIcon } from "./icons.tsx";
-
 /** A screen's loading, empty or error state, in plain words. */
 export function Notice({
 	children,
@@ -25,26 +23,29 @@ export function Row({
 	lead,
 	title,
 	detail,
+	marked,
 	onClick,
 }: {
 	lead?: string;
 	title: string;
 	detail?: string;
+	/** The detail has to be read, such as a memory's state. */
+	marked?: boolean;
 	onClick: () => void;
 }) {
 	return (
 		<button type="button" className="row" onClick={onClick}>
 			{lead !== undefined && (
-				<span className="w-18 shrink-0 text-secondary tabular-nums">
+				<span className="w-16 shrink-0 text-secondary tabular-nums">
 					{lead}
 				</span>
 			)}
+			<span className="min-w-0 flex-1 truncate">{title || "Untitled"}</span>
 			<span
-				className={`min-w-0 flex-1 truncate ${lead === undefined ? "" : "font-semibold"}`}
+				className={`shrink-0 tabular-nums ${marked ? "text-secondary" : "text-tertiary"}`}
 			>
-				{title || "Untitled"}
+				{detail}
 			</span>
-			<span className="shrink-0 text-tertiary tabular-nums">{detail}</span>
 		</button>
 	);
 }
@@ -62,29 +63,11 @@ export function arrowKeys(event: React.KeyboardEvent<HTMLElement>) {
 	}
 }
 
-/** A scrolling page with a way back. */
-export function Page({
-	onBack,
-	children,
-}: {
-	onBack: () => void;
-	children: React.ReactNode;
-}) {
+/** A page that opens over a list. The way back is in the title bar. */
+export function Page({ children }: { children: React.ReactNode }) {
 	return (
-		<div className="page-gutter h-full overflow-y-auto py-3">
-			<div className="mx-auto max-w-[712px] px-3 pb-6">
-				<button
-					type="button"
-					className="button button-ghost -ml-2.5 mb-2"
-					// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
-					autoFocus
-					onClick={onBack}
-				>
-					<BackIcon />
-					Back
-				</button>
-				{children}
-			</div>
+		<div className="page-gutter h-full overflow-y-auto pt-2">
+			<div className="column px-3 pb-12">{children}</div>
 		</div>
 	);
 }

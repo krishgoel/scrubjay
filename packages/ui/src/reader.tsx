@@ -8,16 +8,15 @@ import {
 	SOURCE_NAMES,
 	timeOfDay,
 } from "./format.ts";
-import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
-import { Notice, Row } from "./parts.tsx";
+import { Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
 const Part = memo(function Part({ part }: { part: RecordPart }) {
 	return (
-		<div className="py-2.5">
-			<p className="font-semibold capitalize">
+		<div className="px-3 py-2.5">
+			<p className="font-medium capitalize">
 				{part.speaker}
 				{part.at && (
 					<span className="pl-2 font-normal text-tertiary tabular-nums">
@@ -36,41 +35,26 @@ export function Reader({
 	id,
 	now,
 	onOpen,
-	onBack,
 }: {
 	client: Client;
 	id: RecordId;
 	now: Date;
 	onOpen: (route: Route) => void;
-	onBack: () => void;
 }) {
 	const load = useCallback(
 		(client: Client) => client.call("record.get", { id }),
 		[id],
 	);
 	const { data, failed, retry } = useLoad(client, load);
-	const back = (
-		<button
-			type="button"
-			className="button button-ghost -ml-2.5 self-start"
-			// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
-			autoFocus
-			onClick={onBack}
-		>
-			<BackIcon />
-			Back
-		</button>
-	);
 	if (!data)
 		return (
-			<div className="flex flex-col px-6 py-3">
-				{back}
+			<Page>
 				{failed ? (
 					<Notice onRetry={retry}>Couldn't open this.</Notice>
 				) : (
 					<Notice>Loading…</Notice>
 				)}
-			</div>
+			</Page>
 		);
 	const { record, notes, memories } = data;
 	const day = dayName(dayKey(new Date(record.started_at)), now);
@@ -78,13 +62,10 @@ export function Reader({
 		<div className="flex h-full min-h-0">
 			<div className="flex min-w-0 flex-1 flex-col">
 				{/* The same box as the transcript, so their left edges line up. */}
-				<header className="shrink-0 page-gutter overflow-hidden py-3">
-					<div className="mx-auto flex max-w-[712px] flex-col gap-1">
-						{back}
-						<h1 className="pt-2 font-bold text-[26px] tracking-tight">
-							{record.title || "Untitled"}
-						</h1>
-						<p className="text-secondary">
+				<header className="page-gutter shrink-0 overflow-hidden pt-2 pb-3">
+					<div className="column flex flex-col gap-1 px-3">
+						<h1 className="title">{record.title || "Untitled"}</h1>
+						<p className="caption">
 							{[
 								SOURCE_NAMES[record.source],
 								`${day}, ${timeOfDay(record.started_at)}`,
