@@ -42,19 +42,24 @@ export function ago(time: string, now: Date) {
 
 export const timeOfDay = (time: string) =>
 	new Date(time).toLocaleTimeString(undefined, {
-		hour: "2-digit",
+		hour: "numeric",
 		minute: "2-digit",
 	});
 
-/** "Today", "Yesterday", or the date. `day` is `YYYY-MM-DD`. */
+/**
+ * "Today", "Yesterday", the weekday within the last week, or the date.
+ * `day` is `YYYY-MM-DD`.
+ */
 export function dayName(day: string, now: Date) {
-	const yesterday = new Date(now);
-	yesterday.setDate(now.getDate() - 1);
-	if (day === dayKey(now)) return "Today";
-	if (day === dayKey(yesterday)) return "Yesterday";
 	const date = new Date(`${day}T12:00:00`);
+	const noon = new Date(`${dayKey(now)}T12:00:00`);
+	const daysAgo = Math.round((noon.getTime() - date.getTime()) / 86_400_000);
+	if (daysAgo === 0) return "Today";
+	if (daysAgo === 1) return "Yesterday";
+	if (daysAgo > 1 && daysAgo < 7)
+		return date.toLocaleDateString(undefined, { weekday: "long" });
 	return date.toLocaleDateString(undefined, {
-		weekday: "long",
+		weekday: "short",
 		day: "numeric",
 		month: "long",
 		...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }),

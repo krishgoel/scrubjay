@@ -36,11 +36,11 @@ export function VirtualList<T>({
 	return (
 		<div
 			ref={scroller}
-			className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 [scrollbar-gutter:stable_both-edges]"
+			className="min-h-0 flex-1 page-gutter overflow-y-auto pb-8"
 		>
 			<ul
 				aria-label={label}
-				className="relative mx-auto max-w-[712px]"
+				className="column relative"
 				style={{ height: list.getTotalSize() }}
 				onKeyDown={arrowKeys}
 			>
