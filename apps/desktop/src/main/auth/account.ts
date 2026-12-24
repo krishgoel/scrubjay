@@ -28,7 +28,8 @@ export function readConfig(url: unknown, key: unknown): Config | null {
 			key: z.string().startsWith("sb_publishable_"),
 		})
 		.safeParse({ url, key });
-	return config.success ? config.data : null;
+	if (!config.success) return null;
+	return { ...config.data, url: new URL(config.data.url).origin };
 }
 
 type State = DesktopOutput<"auth.state">;

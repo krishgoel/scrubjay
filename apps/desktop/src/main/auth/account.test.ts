@@ -89,6 +89,10 @@ async function setUp(
 
 const requests = (part: string) =>
 	supabase.state.requests.filter((r) => r.path.includes(part));
+/** Waits for a step to have been reached, however busy the machine. */
+async function until(reached: () => unknown) {
+	while (!reached()) await Bun.sleep(2);
+}
 const latest = () => `refresh-${openai.state.issued}`;
 const out = { signedIn: false, email: null };
 const ask = async (account: ReturnType<typeof createAccount>) =>
@@ -187,7 +191,7 @@ test("cancelling at the server step gives up what that attempt received", async 
 	supabase.state.delay = 100;
 	const signingIn = account.signIn();
 	signingIn.catch(() => {});
-	await Bun.sleep(50);
+	await until(() => requests("grant_type=id_token").length);
 	account.cancel();
 	await expect(signingIn).rejects.toThrow("cancelled");
 	expect(account.state()).toEqual(out);
@@ -201,7 +205,7 @@ test("a second attempt replaces the first, which cleans up only its own", async 
 	supabase.state.delay = 150;
 	const first = account.signIn();
 	first.catch(() => {});
-	await Bun.sleep(75);
+	await until(() => requests("grant_type=id_token").length);
 	await account.signIn();
 	await expect(first).rejects.toThrow("cancelled");
 	expect(account.state().signedIn).toBe(true);
@@ -270,7 +274,11 @@ test("tokens renewed for an ended sign-in are revoked, not saved", async () => {
 	openai.state.refreshDelay = 100;
 	const renewing = account.accessToken();
 	renewing.catch(() => {});
-	await Bun.sleep(20);
+	await until(() =>
+		openai.state.tokenRequests.some(
+			(sent) => sent.get("grant_type") === "refresh_token",
+		),
+	);
 	supabase.state.refreshStatus = 400;
 	await expect(ask(account)).rejects.toThrow(SignedOut);
 	await expect(renewing).rejects.toThrow(SignedOut);
@@ -472,7 +480,7 @@ test("what arrives after the sign-in ended is not returned", async () => {
 	supabase.state.databaseDelay = 150;
 	const asking = ask(account);
 	asking.catch(() => {});
-	await Bun.sleep(50);
+	await until(() => requests("/rest/v1/").length);
 	openai.state.refreshError = "invalid_grant";
 	await expect(account.accessToken()).rejects.toThrow(SignedOut);
 	await expect(asking).rejects.toThrow(SignedOut);
@@ -487,6 +495,9 @@ test("the server comes from the build, with a publishable key only", () => {
 	expect(
 		readConfig("http://127.0.0.1:54321", "sb_publishable_x"),
 	).not.toBeNull();
+	// Routes are added to the origin, so nothing else of the address may stay.
+	for (const extra of ["/", "/path/", "?x=1", "#y"])
+		expect(readConfig(url + extra, "sb_publishable_x")?.url).toBe(url);
 	for (const [u, k] of [
 		[url, "sb_secret_x"],
 		[url, "eyJhbGciOiJIUzI1NiJ9.e30.x"],
