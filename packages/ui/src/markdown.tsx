@@ -49,7 +49,7 @@ export function ExternalLink({
 				title={to.href}
 				target="_blank"
 				rel="noreferrer"
-				className="text-accent underline"
+				className="text-accent-text underline"
 			>
 				<bdi>{children}</bdi>
 			</a>
