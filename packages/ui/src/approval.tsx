@@ -127,20 +127,26 @@ export function ApprovalSheet({
 		const timer = setTimeout(() => setSettling(false), 500);
 		return () => clearTimeout(timer);
 	}, []);
-	// Answered or expired elsewhere: there is nothing left to decide.
-	useEffect(
-		() =>
-			client.on("data.changed", () => {
-				client.call("connect.list", {}).then(
-					({ requests }) => {
-						if (!requests.some((r) => r.requestId === request.requestId))
-							dialog.current?.close();
-					},
-					() => {},
-				);
-			}),
-		[client, request.requestId],
-	);
+	// Answered or expired elsewhere: there is nothing left to decide. A request can
+	// go while it waits its turn, so it is checked on opening too.
+	useEffect(() => {
+		let gone = false;
+		const check = () =>
+			void client.call("connect.list", {}).then(
+				({ requests }) => {
+					if (gone) return;
+					if (!requests.some((r) => r.requestId === request.requestId))
+						dialog.current?.close();
+				},
+				() => {},
+			);
+		check();
+		const off = client.on("data.changed", check);
+		return () => {
+			gone = true;
+			off();
+		};
+	}, [client, request.requestId]);
 	useEffect(() => {
 		dialog.current?.showModal();
 		// The sheet itself takes focus, so Enter presses neither button.
