@@ -429,7 +429,7 @@ begin
       where m.owner_id = owner and m.replaces = stored.id and m.status in ('proposed', 'withdrawn')
         and not exists (select 1 from public.operations o
           where o.owner_id = owner and o.target_id = m.id and o.action = 'approve')
-        and m.withdraws = (action = 'withdraw')
+        and m.withdraws = (next.status in ('withdrawn', 'replaced'))
         and (m.kind, m.statement, m.about, m.project_id, m.applies_when)
           is not distinct from (next.kind, next.statement, next.about, next.project_id, next.applies_when)
         and (was.kind, was.statement, was.about, was.project_id, was.applies_when, was.status)
@@ -442,7 +442,7 @@ begin
     insert into public.memories (owner_id, kind, statement, about, project_id, applies_when, basis, status,
       valid_from, written_by, replaces, replaces_version, withdraws)
     values (owner, next.kind, next.statement, next.about, next.project_id, next.applies_when, next.basis,
-      'proposed', next.valid_from, writer, stored.id, stored.version, action = 'withdraw')
+      'proposed', next.valid_from, writer, stored.id, stored.version, next.status in ('withdrawn', 'replaced'))
     returning * into next;
     perform private.log_memory(next, 'remember', null, input ->> 'reason', run);
     -- A new wording brings only its own quotes; a withdrawal or a restore shows what is behind the old one.

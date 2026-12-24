@@ -1,7 +1,7 @@
 -- What a hostile AI client might try against the owner's memories and notes.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(36);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -191,6 +191,19 @@ select is(public.remember('{"statement":"Sits near the window","kind":"fact","ba
   'or find it similar');
 select throws_ok($$select pg_temp.remember('Their seat', 'fact', (select e from evidence))$$, 'PT400', pg_temp.refusal(),
   'or quote their records');
+
+-- Restoring a withdrawn version asks for a withdrawal, not for the words to go live.
+select pg_temp.as_user('a');
+select pg_temp.remember('Shed is locked');
+select pg_temp.revise('Shed is locked', 'withdraw');
+select pg_temp.revise('Shed is locked', 'restore', '{"to_version":1}');
+select pg_temp.as_user('a', 'client-1');
+create temp table shed as select pg_temp.revise('Shed is locked', 'restore', '{"to_version":2}') ->> 'id' as id;
+grant select on shed to authenticated;
+select pg_temp.as_user('a');
+select public.approve_memory(id, 1) from shed;
+select is(pg_temp.count($$public.memories where statement = 'Shed is locked' and status = 'active'$$), 0::bigint,
+  'approving it withdraws');
 
 select * from finish();
 rollback;
