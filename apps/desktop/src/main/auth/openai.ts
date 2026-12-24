@@ -214,6 +214,8 @@ export async function authorize(
 		hostId: string;
 		/** The id issued to this install before, if any. */
 		clientId: string | null;
+		/** Called once the id is known, before anything can fail. */
+		onRegistered?: (clientId: string) => Promise<void>;
 		idTokenHint: string | null;
 		openBrowser: (url: string) => Promise<void>;
 		signal: AbortSignal;
@@ -251,6 +253,7 @@ export async function authorize(
 		const clientId = options.clientId ?? named ?? "";
 		if (!ISSUED_ID.test(clientId))
 			throw new UserError("OpenAI didn't finish registering Scrubjay.");
+		await options.onRegistered?.(clientId);
 
 		const tokens = await openai.exchange({
 			client_id: clientId,
