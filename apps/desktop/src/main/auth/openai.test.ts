@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { connect } from "node:net";
 import { authorize, createOpenAI } from "./openai.ts";
 import { CLIENT_ID, standInOpenAI } from "./stand-in.ts";
 
@@ -9,8 +10,13 @@ beforeAll(async () => {
 });
 afterAll(() => openai.stop());
 beforeEach(() => {
-	Object.assign(openai.state, { claims: {}, foreignKey: false });
-	openai.state.tokenRequests = [];
+	Object.assign(openai.state, {
+		claims: {},
+		foreignKey: false,
+		exchangeDelay: 0,
+		tokenRequests: [],
+		revoked: [],
+	});
 });
 
 /** Runs one sign-in, with `browser` standing in for the user's. */
@@ -120,27 +126,81 @@ test("an ID token that isn't ours is refused", async () => {
 	]) {
 		openai.state.claims = claims;
 		await expect(signIn(approve)).rejects.toThrow("couldn't be verified");
+		// The tokens that came with it are no use to anyone.
+		expect(openai.state.revoked.at(-1)).toBe(`refresh-${openai.state.issued}`);
 	}
 	openai.state.claims = {};
 	openai.state.foreignKey = true;
 	await expect(signIn(approve)).rejects.toThrow("couldn't be verified");
 });
 
-test("a code that was already used is refused", async () => {
+test("a code works once", async () => {
+	await signIn(approve);
+	const { grant_type, resource, ...used } = Object.fromEntries(
+		openai.state.tokenRequests[0] ?? [],
+	);
 	await expect(
-		signIn(async (url) => {
-			const back = openai.approve(url);
-			// Someone redeems it first.
-			await fetch(openai.provider.token, {
-				method: "POST",
-				body: new URLSearchParams({
-					grant_type: "authorization_code",
-					code: back.searchParams.get("code") ?? "",
-				}),
-			});
-			await fetch(back);
-		}),
+		createOpenAI(openai.provider).exchange(
+			used as Parameters<ReturnType<typeof createOpenAI>["exchange"]>[0],
+		),
 	).rejects.toThrow("didn't accept the sign-in");
+});
+
+/** Sends bytes no HTTP client would, and returns what comes back. */
+function raw(port: number, path: string) {
+	return new Promise<string>((resolve, reject) => {
+		let reply = "";
+		const socket = connect(port, "127.0.0.1", () =>
+			socket.write(
+				`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
+			),
+		);
+		socket.setTimeout(1000, () => socket.destroy(new Error("no reply")));
+		socket.on("data", (data) => {
+			reply += data;
+		});
+		socket.on("close", () => resolve(reply));
+		socket.on("error", reject);
+	});
+}
+
+test("a malformed request is refused and the sign-in goes on", async () => {
+	const replies: string[] = [];
+	const grant = await signIn(async (url) => {
+		const good = openai.approve(url);
+		for (const path of ["//[", "http://[", "*"])
+			replies.push(await raw(Number(good.port), path));
+		await fetch(good);
+	});
+	for (const reply of replies) expect(reply).toStartWith("HTTP/1.1 4");
+	expect(grant.subject).toBe("subject-owner");
+});
+
+test("the listener closes after its one callback", async () => {
+	openai.state.exchangeDelay = 200;
+	let second: unknown;
+	await signIn(async (url) => {
+		const back = openai.approve(url);
+		await fetch(back);
+		second = await fetch(back).catch(() => "closed");
+	});
+	expect(second).toBe("closed");
+});
+
+test("a cancel during the exchange wins, and revokes what was issued", async () => {
+	openai.state.exchangeDelay = 100;
+	const cancel = new AbortController();
+	await expect(
+		signIn(
+			async (url) => {
+				await approve(url);
+				await Bun.sleep(30);
+				cancel.abort();
+			},
+			{ signal: cancel.signal },
+		),
+	).rejects.toThrow("cancelled");
+	expect(openai.state.revoked).toEqual([`refresh-${openai.state.issued}`]);
 });
 
 test("a refused, foreign-issuer or cancelled sign-in exchanges nothing", async () => {
@@ -162,6 +222,7 @@ test("a refused, foreign-issuer or cancelled sign-in exchanges nothing", async (
 test("missing ChatGPT plan permission stops the sign-in", async () => {
 	openai.state.scope = "openid profile email offline_access";
 	await expect(signIn(approve)).rejects.toThrow("ChatGPT plan");
+	expect(openai.state.revoked).toEqual([`refresh-${openai.state.issued}`]);
 	openai.state.scope =
 		"openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 });

@@ -21,6 +21,8 @@ export async function standInOpenAI() {
 		/** What a refresh answers instead of new tokens. */
 		refreshError: null as string | null,
 		refreshDelay: 0,
+		/** How long a code exchange takes. */
+		exchangeDelay: 0,
 		issued: 0,
 		tokenRequests: [] as URLSearchParams[],
 		revoked: [] as string[],
@@ -56,6 +58,7 @@ export async function standInOpenAI() {
 				)
 					return refused("invalid_grant");
 				nonce = asked.searchParams.get("nonce") ?? undefined;
+				await Bun.sleep(state.exchangeDelay);
 			} else {
 				await Bun.sleep(state.refreshDelay);
 				if (state.refreshError) return refused(state.refreshError);

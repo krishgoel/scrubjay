@@ -146,6 +146,13 @@ export function createOpenAI(provider: Provider) {
 	};
 }
 
+const cancelledError = () => new UserError("Sign-in was cancelled.");
+
+/** For after every wait in a sign-in: a cancelled one goes no further. */
+export function stillWanted(signal: AbortSignal) {
+	if (signal.aborted) throw cancelledError();
+}
+
 /** Listens on a free loopback port for the one callback carrying `state`. */
 async function listen(state: string, issuer: string, signal: AbortSignal) {
 	let settle: (result: URLSearchParams | Error) => void = () => {};
@@ -158,7 +165,8 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 
 	let host = "";
 	const server = createServer((request, response) => {
-		const url = new URL(request.url ?? "/", `http://${host}`);
+		// Null for a request target that isn't a URL; throwing here would reach main.
+		const url = URL.parse(request.url ?? "/", `http://${host}`);
 		const reply = (status: number, text: string) =>
 			response
 				.writeHead(status, {
@@ -170,7 +178,7 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 		if (
 			request.method !== "GET" ||
 			request.headers.host !== host ||
-			url.pathname !== "/auth/callback"
+			url?.pathname !== "/auth/callback"
 		)
 			reply(404, "Not found");
 		else if (url.searchParams.get("state") !== state)
@@ -183,6 +191,8 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 		reply: (status: number, text: string) => void,
 	) {
 		reply(200, "You can close this tab and go back to Scrubjay.");
+		// One callback with the right state is all it takes.
+		server.close();
 		const from = params.get("iss");
 		if (from && from !== issuer)
 			settle(new UserError("That sign-in came from somewhere else."));
@@ -195,7 +205,7 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 		server.listen(0, "127.0.0.1", resolve);
 	});
 	host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
-	const cancelled = () => settle(new UserError("Sign-in was cancelled."));
+	const cancelled = () => settle(cancelledError());
 	signal.addEventListener("abort", cancelled);
 	return {
 		redirectUri: `http://${host}/auth/callback`,
@@ -241,9 +251,10 @@ export async function authorize(
 			code_challenge_method: "S256",
 			code_challenge: sha256(verifier).digest("base64url"),
 		}).toString();
-		options.signal.throwIfAborted();
+		stillWanted(options.signal);
 		await options.openBrowser(url.href);
 		const params = await listener.callback;
+		stillWanted(options.signal);
 
 		const named = params.get("client_id");
 		if (options.clientId && named && named !== options.clientId)
@@ -258,25 +269,30 @@ export async function authorize(
 			code_verifier: verifier,
 			redirect_uri: listener.redirectUri,
 		});
-		const idToken = tokens.id_token ?? "";
-		const identity = await openai.verify(idToken, clientId, nonce);
-		const granted = (tokens.scope ?? "").split(" ");
-		if (!PLAN.every((scope) => granted.includes(scope))) {
+		// From here OpenAI has issued tokens, so giving up means revoking them.
+		try {
+			const idToken = tokens.id_token ?? "";
+			const identity = await openai.verify(idToken, clientId, nonce);
+			const granted = (tokens.scope ?? "").split(" ");
+			if (!PLAN.every((scope) => granted.includes(scope)))
+				throw new UserError(
+					"Scrubjay needs to use your ChatGPT plan. Sign in again and allow it.",
+				);
+			stillWanted(options.signal);
+			return {
+				clientId,
+				subject: identity.sub,
+				email: identity.email,
+				idToken,
+				rawNonce,
+				accessToken: tokens.access_token,
+				refreshToken: tokens.refresh_token,
+				expiresAt: Date.now() + tokens.expires_in * 1000,
+			};
+		} catch (error) {
 			await openai.revoke(clientId, tokens.refresh_token);
-			throw new UserError(
-				"Scrubjay needs to use your ChatGPT plan. Sign in again and allow it.",
-			);
+			throw error;
 		}
-		return {
-			clientId,
-			subject: identity.sub,
-			email: identity.email,
-			idToken,
-			rawNonce,
-			accessToken: tokens.access_token,
-			refreshToken: tokens.refresh_token,
-			expiresAt: Date.now() + tokens.expires_in * 1000,
-		};
 	} finally {
 		listener.close();
 	}
