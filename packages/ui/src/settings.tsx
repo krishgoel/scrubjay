@@ -33,7 +33,8 @@ export function Settings({ client }: { client: Client }) {
 		action.run(async () => {
 			try {
 				await client.call("settings.save", next);
-				setPressed(undefined);
+				// Only what was sent is done with: not a shortcut still waiting.
+				setPressed((now) => (now === next.searchShortcut ? undefined : now));
 			} catch (error) {
 				setRefusal((error as Error).message);
 				throw error;
