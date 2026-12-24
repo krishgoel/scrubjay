@@ -14,7 +14,7 @@ export const projectId = id<"ProjectId">("proj");
 export const sourceId = id<"SourceId">("src");
 export const partId = z
 	.string()
-	.regex(/^part_[1-9][0-9]*$/)
+	.regex(/^part_[1-9][0-9]{0,14}$/)
 	.brand<"PartId">();
 
 export type RecordId = z.infer<typeof recordId>;

@@ -14,8 +14,11 @@ import {
 } from "./memory.ts";
 import { note, noteBody, noteKind, noteTitle, noteVersion } from "./notes.ts";
 import {
+	httpUrl,
 	LIMITS,
+	pageCursor,
 	record,
+	recordPart,
 	recordWithParts,
 	sourceKind,
 	timestamp,
@@ -35,7 +38,7 @@ const searchResult = z.strictObject({
 	title: z.string().max(LIMITS.title),
 	date: isoTime,
 	passage: z.string().max(200),
-	url: z.url().nullable(),
+	url: httpUrl.nullable(),
 });
 
 export const memoryDetail = memory.extend({
@@ -49,17 +52,27 @@ export const noteDetail = note.extend({
 const item = z.discriminatedUnion("type", [
 	memoryDetail.extend({ type: z.literal("memory") }),
 	noteDetail.extend({ type: z.literal("note") }),
-	recordWithParts.extend({ type: z.literal("record") }),
+	recordWithParts.extend({
+		type: z.literal("record"),
+		parts: z.array(
+			recordPart.extend({
+				continues: z
+					.boolean()
+					.describe(
+						"True: the next page starts with the rest of this part; append it directly",
+					),
+			}),
+		),
+	}),
 ]);
 
-const evidenceList = z.array(evidenceInput).min(1);
+const evidenceList = z.array(evidenceInput).min(1).max(20);
+const inputBasis = z.enum(["stated", "observed", "inferred"]);
 
 const rememberShape = {
 	statement: statement.describe("One self-contained sentence"),
 	kind: memoryKind,
-	basis: z
-		.enum(["stated", "observed", "inferred"])
-		.describe("stated: the user said it"),
+	basis: inputBasis.describe("stated: the user said it"),
 	about: about.optional().describe("Who or what it concerns"),
 	project: projectRef.optional(),
 	applies_when: appliesWhen.optional().describe("When it is relevant"),
@@ -83,23 +96,41 @@ const reviseShape = {
 	id: memoryId,
 	version: version.describe("Version you last read"),
 	action: z.enum(["replace", "support", "withdraw", "restore"]),
-	statement: statement.optional().describe("New wording; replace only"),
+	statement: statement
+		.optional()
+		.describe("New wording; required for replace only"),
+	basis: inputBasis.optional().describe("Required for replace only"),
+	to_version: version.optional().describe("Required for restore only"),
 	reason: reason.optional(),
-	evidence: evidenceList.optional(),
+	evidence: evidenceList
+		.optional()
+		.describe("Needed to replace if observed or inferred"),
 };
 
-const statementFitsAction = (input: {
+type Revision = {
 	action: string;
 	statement?: string | undefined;
-}) => (input.action === "replace") === (input.statement !== undefined);
-const statementIssue = {
-	path: ["statement"],
-	error: "Send statement with replace, and with no other action.",
+	basis?: string | undefined;
+	to_version?: number | undefined;
+	evidence?: unknown;
 };
 
-const reviseInput = z
-	.strictObject(reviseShape)
-	.refine(statementFitsAction, statementIssue);
+/** The rules tying `action` to the other fields, in and out of a run. */
+const checkRevision = (input: Revision, context: z.RefinementCtx<Revision>) => {
+	const issue = (path: string, message: string) =>
+		context.addIssue({ code: "custom", path: [path], message });
+	const replace = input.action === "replace";
+	if (replace !== (input.statement !== undefined))
+		issue("statement", "Send statement with replace, and no other action.");
+	if (replace !== (input.basis !== undefined))
+		issue("basis", "Send basis with replace, and no other action.");
+	if ((input.action === "restore") !== (input.to_version !== undefined))
+		issue("to_version", "Send to_version with restore, and no other action.");
+	if (input.basis && input.basis !== "stated" && !input.evidence)
+		issue("evidence", "Add evidence, or use basis stated if the user said it.");
+};
+
+const reviseInput = z.strictObject(reviseShape).superRefine(checkRevision);
 
 export const writeNoteInput = z
 	.strictObject({
@@ -150,7 +181,7 @@ const operation = z.discriminatedUnion("op", [
 	}),
 	z
 		.strictObject({ op: z.literal("revise_memory"), ...reviseShape })
-		.refine(statementFitsAction, statementIssue)
+		.superRefine(checkRevision)
 		.refine(
 			(input) =>
 				(input.action !== "replace" && input.action !== "support") ||
@@ -180,7 +211,7 @@ export const tools = {
 			"Search memories, notes, meetings and AI chats. Use before answering about past work.",
 		input: z.strictObject({
 			query: z.string().min(1).max(200),
-			in: z.array(searchScope).min(1).default(searchScope.options),
+			in: z.array(searchScope).min(1).max(4).default(searchScope.options),
 			project: projectRef.optional(),
 			source: sourceKind.optional(),
 			since: isoTime.optional(),
@@ -194,9 +225,19 @@ export const tools = {
 		description: "Read one memory, note, meeting or chat in full, by id.",
 		input: z.strictObject({
 			id: z.union([memoryId, recordId, noteId]),
-			include: z.array(z.enum(["evidence", "history"])).default([]),
-			cursor: z.string().optional().describe("next_cursor from last call"),
-			max_chars: z.int().min(1000).max(40_000).default(12_000),
+			include: z
+				.array(z.enum(["evidence", "history"]))
+				.max(2)
+				.default([]),
+			cursor: pageCursor.optional().describe("next_cursor from last call"),
+			max_chars: z
+				.int()
+				.min(1000)
+				.max(40_000)
+				.default(12_000)
+				.describe(
+					"Counts returned text only (part text, note body), not names or ids; a long part is split",
+				),
 		}),
 		output: z.strictObject({ item, next_cursor: z.string().nullable() }),
 		readOnly: true,
@@ -239,7 +280,11 @@ export const tools = {
 		description: "Routine only: save what you learned in a run.",
 		input: z.strictObject({
 			run_id: runId,
-			operations: z.array(operation).max(50).default([]),
+			operations: z
+				.array(operation)
+				.max(50)
+				.default([])
+				.describe("replace and support need evidence, whatever the basis"),
 			notes: z.array(writeNoteInput).max(20).default([]),
 			done: z.boolean().describe("True when the run is finished"),
 		}),

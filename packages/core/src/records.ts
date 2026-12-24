@@ -8,6 +8,8 @@ export const LIMITS = {
 	partText: 1_000_000,
 	participants: 200,
 	projectName: 200,
+	folders: 50,
+	folder: 1000,
 } as const;
 
 export const sourceKind = z.enum([
@@ -24,6 +26,10 @@ export const recordKind = z.enum(["meeting", "conversation"]);
 export const origin = z.enum(["main", "routine", "meeting"]);
 export const partRole = z.enum(["user", "assistant", "speaker"]);
 export const timestamp = z.iso.datetime({ offset: true });
+/** Links are opened on click, so no `javascript:` or `file:`. */
+export const httpUrl = z.url({ protocol: /^https?$/ });
+export const pageCursor = z.string().max(500);
+const folder = z.string().max(LIMITS.folder);
 
 const externalId = z.string().min(1).max(LIMITS.externalId);
 const participants = z
@@ -45,7 +51,7 @@ export const importedRecord = z.strictObject({
 	kind: recordKind,
 	origin: origin.default("main"),
 	title: z.string().max(LIMITS.title),
-	url: z.url().optional(),
+	url: httpUrl.optional(),
 	participants: participants.default([]),
 	startedAt: timestamp,
 	endedAt: timestamp.optional(),
@@ -53,7 +59,7 @@ export const importedRecord = z.strictObject({
 		.strictObject({
 			externalId: externalId.optional(),
 			name: z.string().max(LIMITS.projectName).optional(),
-			folder: z.string().optional(),
+			folder: folder.optional(),
 		})
 		.optional(),
 	parts: z.array(importedPart),
@@ -62,7 +68,7 @@ export const importedRecord = z.strictObject({
 export const project = z.strictObject({
 	id: projectId,
 	name: z.string().min(1).max(LIMITS.projectName),
-	folders: z.array(z.string()),
+	folders: z.array(folder).max(LIMITS.folders),
 });
 
 export const record = z.strictObject({
@@ -72,7 +78,7 @@ export const record = z.strictObject({
 	origin,
 	title: z.string().max(LIMITS.title),
 	project_id: projectId.nullable(),
-	url: z.url().nullable(),
+	url: httpUrl.nullable(),
 	participants,
 	started_at: timestamp,
 	ended_at: timestamp.nullable(),

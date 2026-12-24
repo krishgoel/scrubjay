@@ -1,8 +1,10 @@
 import { z } from "zod";
+import type { ImportedNote } from "./notes.ts";
 import type { ImportedRecord, SourceKind } from "./records.ts";
 
 export type SourceEvent =
 	| { type: "record"; record: ImportedRecord }
+	| { type: "note"; note: ImportedNote }
 	/** A message type the parser does not recognise. */
 	| { type: "unknown"; what: string }
 	/** `reason` never includes content. */
@@ -26,9 +28,15 @@ export type Bookmark = Record<string, unknown> | null;
 
 export interface PollSource {
 	kind: SourceKind;
-	poll(client: ToolClient, bookmark: Bookmark): AsyncIterable<SourceEvent>;
-	/** The bookmark to store once `record` has been saved. */
-	advance(bookmark: Bookmark, record: ImportedRecord): Bookmark;
+	/**
+	 * Returns the bookmark to store once everything yielded has been saved. Not
+	 * sooner: the remote lists newest first, so moving it early could skip
+	 * meetings after an interruption.
+	 */
+	poll(
+		client: ToolClient,
+		bookmark: Bookmark,
+	): AsyncGenerator<SourceEvent, Bookmark>;
 }
 
 const count = z.int().min(0);
@@ -39,6 +47,7 @@ export const importReport = z.strictObject({
 	updated: count,
 	unchanged: count,
 	failed: count,
+	notes: count,
 	/** Occurrences of each unrecognised message type. */
 	unknown: z.record(z.string(), count),
 });
@@ -48,5 +57,8 @@ export function describeReport(report: ImportReport): string {
 	const n = (value: number) => value.toLocaleString("en-US");
 	const s = (value: number) => (value === 1 ? "" : "s");
 	const types = Object.keys(report.unknown).length;
-	return `${n(report.read)} chat${s(report.read)} read, ${n(report.added)} new, ${n(report.updated)} updated, ${n(report.failed)} failed, ${n(types)} unknown message type${s(types)}.`;
+	const notes = report.notes
+		? `, ${n(report.notes)} note${s(report.notes)}`
+		: "";
+	return `${n(report.read)} chat${s(report.read)} read, ${n(report.added)} new, ${n(report.updated)} updated, ${n(report.failed)} failed, ${n(types)} unknown message type${s(types)}${notes}.`;
 }

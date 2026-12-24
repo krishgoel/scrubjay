@@ -28,7 +28,12 @@ export const reason = z.string().max(500);
 export const writtenBy = z.string().max(200);
 export const version = z.int().min(1);
 
-const quote = z.string().min(1).max(1000).describe("Exact words from the part");
+const quote = z
+	.string()
+	.trim()
+	.min(8)
+	.max(1000)
+	.describe("Exact words from the part");
 
 export const evidenceInput = z.strictObject({
 	record_id: recordId,
