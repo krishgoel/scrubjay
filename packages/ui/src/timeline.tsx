@@ -93,6 +93,16 @@ export function Timeline({
 		if (behind && !notesFailed) more();
 	}, [behind, notesFailed, more, reached]);
 
+	// The list asks again only when this changes. A page of hidden rows changes no
+	// row, so what has loaded is part of it.
+	const loaded = pages.items?.length;
+	const noted = notes.items?.length;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: see above.
+	const end = useCallback(() => {
+		if (pages.hasMore) pages.more();
+		else if (!notesFailed) more();
+	}, [loaded, noted, pages.hasMore, pages.more, notesFailed, more]);
+
 	if (pages.failed && !pages.items?.length)
 		return <Notice onRetry={pages.retry}>Couldn't load your timeline.</Notice>;
 	if (!pages.items || (!notes.items && !notes.failed))
@@ -101,7 +111,7 @@ export function Timeline({
 		? pages.items.filter((record) => record.origin !== "routine")
 		: pages.items;
 	const items = byDay(records, notes.items ?? [], !pages.hasMore);
-	if (items.length === 0 && !pages.hasMore)
+	if (items.length === 0 && !pages.hasMore && !notes.hasMore && !notes.failed)
 		return (
 			<Notice>Nothing here yet. Meetings and chats appear as they sync.</Notice>
 		);
@@ -125,7 +135,7 @@ export function Timeline({
 							: item.record.id
 				}
 				estimate={33}
-				onEnd={pages.failed ? undefined : pages.more}
+				onEnd={pages.failed ? undefined : end}
 				render={(item) => {
 					// Under the "Today" title, a "Today" heading would only repeat it.
 					if (item.type === "day" && daily && item.day === dayKey(now))

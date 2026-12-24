@@ -9,7 +9,9 @@ import { SearchResults } from "./search.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** Views that open over the list the user was reading. */
-const isPage = (route: Route) => "id" in route && route.view !== "project";
+/** The places with a list of their own. Anything else opens over one. */
+const SECTIONS = ["today", "meetings", "conversations", "project"];
+const isPage = (route: Route) => !SECTIONS.includes(route.view);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
 	today: "Today",
