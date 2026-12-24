@@ -266,8 +266,13 @@ test.skipIf(!local)(
 		const db = fakeDatabase();
 		const differences: unknown[] = [];
 		const base = Math.floor(Math.random() * 1_000_000) * 1000;
-		for (let n = 1; n <= 400 && differences.length < 6; n++) {
-			const { id, steps } = history(base + n);
+		// The same histories every time, and new ones: each difference names its seed.
+		const seeds = [1000, base].flatMap((from) =>
+			Array.from({ length: 400 }, (_, n) => from + n + 1),
+		);
+		for (const seed of seeds) {
+			if (differences.length >= 6) break;
+			const { id, steps } = history(seed);
 			const done: unknown[] = [];
 			for (const step of steps) {
 				done.push(step);
@@ -282,7 +287,7 @@ test.skipIf(!local)(
 					await state(db.call, [id]),
 				];
 				if (json(theirs) === json(ours)) continue;
-				differences.push({ seed: base + n, done, theirs, ours });
+				differences.push({ seed, done, theirs, ours });
 				break;
 			}
 		}
@@ -310,5 +315,5 @@ test.skipIf(!local)(
 		for (const ids of [["a\0b"], ["a\ud800"]])
 			expect(await state(db.call, ids)).toEqual(await state(real, ids));
 	},
-	120_000,
+	240_000,
 );

@@ -199,7 +199,11 @@ export function fakeDatabase() {
 		const silent = !before.length && !parts.length;
 		if (
 			next.title &&
-			(!record.title || earlier < 0 || ((whole || silent) && !earlier))
+			(!record.title ||
+				earlier < 0 ||
+				((whole || silent) && !earlier) ||
+				// A meeting stored before its words has only a placeholder.
+				(meeting && !before.length))
 		)
 			record.title = next.title;
 		record.kind = next.kind;
