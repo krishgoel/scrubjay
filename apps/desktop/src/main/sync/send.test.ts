@@ -1092,3 +1092,20 @@ test("a record with two messages of one id is refused, not split", async () => {
 	expect(texts(db, "a")).toEqual([]);
 	expect(Object.keys(sent.memory.records)).toEqual(["b"]);
 });
+
+test("a long chat with two messages of one id is refused before it is cut", async () => {
+	const db = fakeDatabase();
+	const long = record("a", [...many(2500), part(0, "other")]);
+	const sent = await send(db.call, "codex", file(long));
+	expect(sent).toMatchObject({ refused: 1, later: 0, saved: false });
+	expect(db.calls).toEqual([]);
+});
+
+test("a long chat's fuller copy of a message goes once, in its first place", async () => {
+	const db = fakeDatabase();
+	const long = record("a", [...many(2500), part(0, "words 0 and more")]);
+	const sent = await send(db.call, "codex", file(long));
+	expect(sent.refused).toBe(0);
+	expect(texts(db, "a")).toEqual(ids(0, 2500));
+	expect(db.read("codex", "a")[0]?.text).toBe("words 0 and more");
+});
