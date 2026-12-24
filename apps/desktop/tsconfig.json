@@ -9,5 +9,5 @@
 		"allowImportingTsExtensions": true,
 		"types": ["bun", "vite/client"]
 	},
-	"include": ["src", "electron.vite.config.ts"]
+	"include": ["src", "demo", "electron.vite*.config.ts"]
 }

@@ -10,11 +10,13 @@ import {
 	importedNote,
 	importedRecord,
 } from "@scrubjay/core";
-import { type Call, Rejected } from "../call.ts";
+import { type Library, Rejected } from "../../library/database.ts";
 
 type Part = ImportedPart & { position: number; superseded: boolean };
 type Stored = Omit<ImportedRecord, "parts"> & { parts: Map<string, Part> };
 type Note = ImportedNote & { superseded: boolean };
+
+type Call = Library["call"];
 
 const refuse = (when: boolean) => {
 	if (when) throw new Rejected("refused");
@@ -208,8 +210,9 @@ export function fakeDatabase() {
 		}
 	}
 
-	const call: Call = async (name, args) => {
+	const call: Call = async (name, input) => {
 		if (state.down) throw new Error("unreachable");
+		const args = input as Record<string, unknown>;
 		const kind = args.source_kind as string;
 		refuse(unstorable(args));
 		if (name === "import_state")
