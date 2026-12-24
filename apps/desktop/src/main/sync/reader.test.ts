@@ -450,8 +450,14 @@ test("a split export is read as one", async () => {
 		zipOf("conversations.json", await fixture("claude", "v2.json")),
 	);
 	file("split/3.zip", zipOf("projects.json", "[]"));
+	file("split/4.zip", zipOf("memories/invented.json", "[]"));
 	const alone = records(await readParts("split/1.zip"));
-	const all = await readParts("split/3.zip", "split/1.zip", "split/2.zip");
+	const all = await readParts(
+		"split/3.zip",
+		"split/1.zip",
+		"split/2.zip",
+		"split/4.zip",
+	);
 	expect(all).toMatchObject({ kind: "claude" });
 	expect(records(all).length).toBeGreaterThan(alone.length);
 	expect(JSON.stringify(all)).toContain("skipped:unread-file:project");
