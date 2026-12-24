@@ -116,6 +116,11 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 			}),
 		"settings.get": () => settings,
 		"settings.save": (next) => {
+			// The app's own words for one of its refusals.
+			if (next.searchShortcut && next.searchShortcut.split("+").length < 3)
+				throw new Error(
+					"Use Command or Control with at least one more modifier.",
+				);
 			settings = next as typeof settings;
 			return settings;
 		},

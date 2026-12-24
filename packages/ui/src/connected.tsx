@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ConnectRequest } from "./approval.tsx";
 import { visible } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
@@ -25,6 +26,7 @@ export function ConnectedAI({
 	const { data, failed, retry } = useLoad(client, loadConnected);
 	const action = useAction();
 	const copy = useAction();
+	const [disconnected, setDisconnected] = useState(false);
 	if (!data)
 		return failed ? (
 			<Notice onRetry={retry}>Couldn't load connected AI.</Notice>
@@ -94,9 +96,12 @@ export function ConnectedAI({
 							className="button"
 							disabled={action.busy}
 							onClick={() =>
-								action.run(() =>
-									client.call("connect.revoke", { clientId: ai.clientId }),
-								)
+								action.run(async () => {
+									await client.call("connect.revoke", {
+										clientId: ai.clientId,
+									});
+									setDisconnected(true);
+								})
 							}
 						>
 							Disconnect
@@ -104,6 +109,13 @@ export function ConnectedAI({
 					</li>
 				))}
 			</ul>
+			{(disconnected || data.clients.length > 0) && (
+				<p role="status" className="px-3 pt-2 text-secondary">
+					{disconnected
+						? "Disconnected. Its access ends within 10 minutes."
+						: "After you disconnect an AI, its access ends within 10 minutes."}
+				</p>
+			)}
 		</>
 	);
 }
