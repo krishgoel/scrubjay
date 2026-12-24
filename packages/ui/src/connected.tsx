@@ -24,6 +24,7 @@ export function ConnectedAI({
 }) {
 	const { data, failed, retry } = useLoad(client, loadConnected);
 	const action = useAction();
+	const copy = useAction();
 	if (!data)
 		return failed ? (
 			<Notice onRetry={retry}>Couldn't load connected AI.</Notice>
@@ -40,11 +41,18 @@ export function ConnectedAI({
 				<button
 					type="button"
 					className="button"
-					onClick={() => void navigator.clipboard.writeText(data.serverUrl)}
+					onClick={() =>
+						copy.run(() => navigator.clipboard.writeText(data.serverUrl))
+					}
 				>
 					Copy
 				</button>
 			</div>
+			{copy.failed && (
+				<p role="alert" className="pb-3 text-danger-text">
+					Couldn't copy. Select the address and copy it yourself.
+				</p>
+			)}
 			{action.failed && (
 				<p role="alert" className="text-danger-text">
 					Couldn't disconnect it.
