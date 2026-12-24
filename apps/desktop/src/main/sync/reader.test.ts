@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+	fstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -74,10 +75,8 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const read = (
-	path: string,
-	source: "claude_code" | "codex" | "pocket" | "chatgpt" = "claude_code",
-) => reader.read({ source, root, path });
+const read = (path: string, source: Job["source"] = "claude_code") =>
+	reader.read({ source, root, path });
 const records = (result: Read) =>
 	"events" in result
 		? result.events.flatMap((e) => (e.type === "record" ? [e.record] : []))
@@ -122,7 +121,7 @@ test("opens nothing outside the source's folder, and no pipe or device", async (
 // The ZIP reader opens by path, so only the check before it stops a pipe.
 test("a pipe posing as an export is not waited on", async () => {
 	Bun.spawnSync(["mkfifo", join(root, "pipe.zip")]);
-	const result = await read(join(root, "pipe.zip"), "chatgpt");
+	const result = await read(join(root, "pipe.zip"), "export");
 	expect(result).toEqual({ error: "That is not a file." });
 });
 
@@ -158,7 +157,7 @@ const bomb = (count: number) => {
 };
 
 test("a ZIP that expands to millions of objects fails cleanly", async () => {
-	const result = await read(file("bomb.zip", bomb(30_000_000)), "chatgpt");
+	const result = await read(file("bomb.zip", bomb(30_000_000)), "export");
 	expect(JSON.stringify(result)).toMatch(/"failed"|"error"/);
 	expect(records(result)).toEqual([]);
 	expect(records(await read(file("s.jsonl", await session())))).toHaveLength(1);
@@ -167,7 +166,7 @@ test("a ZIP that expands to millions of objects fails cleanly", async () => {
 test("a parse that outgrows its memory limit is stopped", async () => {
 	const small = createReader({ spawn: real.start, maxMemory: 250_000_000 });
 	const path = file("big.zip", bomb(8_000_000));
-	const result = await small.read({ source: "chatgpt", root, path });
+	const result = await small.read({ source: "export", root, path });
 	expect(result).toEqual({
 		error: "This file needs too much memory to read.",
 	});
@@ -215,7 +214,7 @@ test("a folder swapped for a link after the check opens nothing", () => {
 test("an export is read through the file that was checked", async () => {
 	const chats = await fixture("chatgpt", "v1.json");
 	const zip = buildZip([{ name: "conversations.json", data: chats }]);
-	const result = await read(file("export.zip", zip), "chatgpt");
+	const result = await read(file("export.zip", zip), "export");
 	expect(records(result).length).toBeGreaterThan(0);
 });
 
@@ -387,7 +386,7 @@ test("an export swapped after the check is still the one checked", async () => {
 	);
 	const sent: Reply[] = [];
 	await handle(
-		{ id: 1, source: "chatgpt", root, path },
+		{ id: 1, source: "export", root, path },
 		(reply) => sent.push(reply),
 		(from, name) => {
 			const opened = openInside(from, name);
@@ -418,5 +417,106 @@ test.each([
 	expect("events" in result && result.events).toContainEqual({
 		type: "failed",
 		reason: `${name} could not be read.`,
+	});
+});
+
+const zipOf = (name: string, data: string) => buildZip([{ name, data }]);
+const chats = async (source: string) =>
+	zipOf(
+		source === "grok" ? "prod-grok-backend.json" : "conversations.json",
+		await fixture(source, "v1.json"),
+	);
+const readParts = (...names: string[]) => {
+	const [path = "", ...more] = names.map((name) => join(root, name));
+	return reader.read({ source: "export", root, path, more });
+};
+
+test.each(["chatgpt", "claude", "grok"])(
+	"finds that an export is %s's, and reads it",
+	async (kind) => {
+		file(`kind/${kind}.zip`, await chats(kind));
+		const result = await readParts(`kind/${kind}.zip`);
+		expect(result).toMatchObject({ kind });
+		expect(records(result).length).toBeGreaterThan(0);
+	},
+);
+
+test("a split export is read as one", async () => {
+	file("split/1.zip", await chats("claude"));
+	file(
+		"split/2.zip",
+		zipOf("conversations.json", await fixture("claude", "v2.json")),
+	);
+	file("split/3.zip", zipOf("projects.json", "[]"));
+	const alone = records(await readParts("split/1.zip"));
+	const all = await readParts("split/3.zip", "split/1.zip", "split/2.zip");
+	expect(all).toMatchObject({ kind: "claude" });
+	expect(records(all).length).toBeGreaterThan(alone.length);
+	expect(JSON.stringify(all)).toContain("skipped:unread-file:project");
+});
+
+test("a ZIP that is no export says so, without its name", async () => {
+	file("private-name.zip", zipOf("notes.txt", "private"));
+	expect(await readParts("private-name.zip")).toEqual({
+		error: "That is not a ChatGPT, Claude or Grok export.",
+	});
+});
+
+test("every part of a split export is checked like the first", async () => {
+	file("part/ok.zip", await chats("claude"));
+	const outside = join(dir, "outside.zip");
+	writeFileSync(outside, await chats("claude"));
+	symlinkSync(outside, join(root, "part/out.zip"));
+	Bun.spawnSync(["mkfifo", join(root, "part/pipe.zip")]);
+	expect(await readParts("part/ok.zip", "part/out.zip")).toEqual({
+		error: "The file points outside its folder.",
+	});
+	expect(await readParts("part/ok.zip", "part/pipe.zip")).toEqual({
+		error: "That is not a file.",
+	});
+});
+
+test("every part is read through the file that was checked, then closed", async () => {
+	const first = file("held/1.zip", await chats("claude"));
+	const second = file("held/2.zip", zipOf("projects.json", "[]"));
+	const other = file("held/other.zip", zipOf("notes.txt", "x"));
+	const open: number[] = [];
+	const sent: Reply[] = [];
+	await handle(
+		{ id: 1, source: "export", root, path: first, more: [second] },
+		(reply) => sent.push(reply),
+		(from, name) => {
+			const file = openInside(from, name);
+			open.push(file);
+			if (name === second) renameSync(other, second);
+			return file;
+		},
+	);
+	expect(sent.at(-1)).toEqual({ id: 1, done: true, kind: "claude" });
+	expect(JSON.stringify(sent)).toContain("skipped:unread-file:project");
+	expect(open).toHaveLength(2);
+	for (const file of open) expect(() => fstatSync(file)).toThrow();
+});
+
+test("a file already open is closed when a later part is refused", async () => {
+	const first = file("closed/1.zip", await chats("claude"));
+	const open: number[] = [];
+	await handle(
+		{ id: 1, source: "export", root, path: first, more: [join(root, "gone")] },
+		() => {},
+		(from, name) => {
+			const file = openInside(from, name);
+			open.push(file);
+			return file;
+		},
+	);
+	expect(open).toHaveLength(1);
+	expect(() => fstatSync(open[0] as number)).toThrow();
+});
+
+test("a kind main does not know is refused", async () => {
+	const lying = answering((sent) => ({ id: sent.id, done: true, kind: "x" }));
+	expect(await createReader({ spawn: lying.start }).read(job)).toEqual({
+		error: "The file could not be read.",
 	});
 });
