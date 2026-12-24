@@ -177,7 +177,8 @@ function handlers(
 		},
 		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
 		"memories.save": ({ id, version, statement }) => {
-			if (!id || find(id).version !== version) throw new Error("Changed");
+			if (!id || find(id).version !== version)
+				throw new Error("It changed since you opened it.");
 			return change(id, { statement });
 		},
 		"memories.forget": ({ id }) =>
@@ -186,7 +187,8 @@ function handlers(
 			}),
 		"notes.save": ({ id, version, title, body }) => {
 			const note = notes.find((note) => note.id === id);
-			if (!note || note.version !== version) throw new Error("Changed");
+			if (!note || note.version !== version)
+				throw new Error("It changed since you opened it.");
 			Object.assign(note, { title, body, written_by: "you" });
 			note.version += 1;
 			note.history.push({

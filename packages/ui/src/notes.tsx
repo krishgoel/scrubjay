@@ -88,7 +88,7 @@ export function NotePage({
 			{data && draft && (
 				<EditForm
 					busy={action.busy}
-					failed={action.failed}
+					error={action.error}
 					ready={draft.title.trim() !== ""}
 					changed={
 						draft.title !== draft.base.title || draft.body !== draft.base.body
@@ -148,7 +148,7 @@ export function NotePage({
 						</button>
 						{action.failed && (
 							<p role="alert" className="pt-2 text-danger-text">
-								That didn't work. It may have changed since you opened it.
+								{action.error}
 							</p>
 						)}
 					</div>
