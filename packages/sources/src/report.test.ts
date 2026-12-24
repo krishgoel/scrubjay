@@ -7,7 +7,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const transcript = await Bun.file(
 	`${import.meta.dir}/pocket/fixtures/transcript.json`,
@@ -72,5 +72,19 @@ test("only a recording's own transcript is counted", () => {
 		recording(root, "2026-03-01_09-00-00", "backup-transcript.json");
 		recording(root, "2026-03-01_09-00-00/backup");
 	});
+	expect(out).toMatch(/pocket \{\s*files: 1,/);
+});
+
+// Listed, then gone or closed to us: here a folder that can be read, not entered.
+test("a session file that cannot be looked at stops nothing", () => {
+	const { code, out } = report((root) => {
+		recording(root, "2026-03-01_09-00-00");
+		const project = join(dirname(root), ".claude/projects/p");
+		mkdirSync(project, { recursive: true });
+		writeFileSync(join(project, "s.jsonl"), "{}\n");
+		chmodSync(project, 0o400);
+	});
+	expect(code).toBe(0);
+	expect(out).toContain("A file could not be read.");
 	expect(out).toMatch(/pocket \{\s*files: 1,/);
 });

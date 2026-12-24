@@ -89,8 +89,15 @@ function* sessions(
 	}
 }
 
-// A link or a folder with a session's name is not opened.
-const isFile = (path: string) => lstatSync(path).isFile();
+// A link or a folder with a session's name is not opened. A file that cannot
+// be looked at is kept, so that reading it fails and is counted.
+function isFile(path: string): boolean {
+	try {
+		return lstatSync(path).isFile();
+	} catch {
+		return true;
+	}
+}
 
 const projects = join(home, ".claude/projects");
 const all = list(projects).filter((p) => p.endsWith(".jsonl"));
