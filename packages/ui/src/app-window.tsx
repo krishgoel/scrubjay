@@ -87,7 +87,7 @@ export function AppWindow({
 			onClick={() => open(to)}
 		>
 			<span className="min-w-0 flex-1 truncate">{label}</span>
-			{badge && <span className="text-accent tabular-nums">{badge} new</span>}
+			{badge && <span className="text-accent-text tabular-nums">{badge} new</span>}
 		</button>
 	);
 
