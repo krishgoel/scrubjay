@@ -16,8 +16,8 @@ export type Config = {
 	anonKey: string;
 };
 
-// Above the largest submit_run that core's limits allow.
-const MAX_BODY_BYTES = 2_000_000;
+// Above the largest submit_run that core's limits allow, at three UTF-8 bytes a character (about 4.4 MB).
+const MAX_BODY_BYTES = 5_000_000;
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const toolList = Object.entries(tools).map(([name, tool]) => {

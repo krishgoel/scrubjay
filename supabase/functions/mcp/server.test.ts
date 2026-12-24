@@ -265,8 +265,38 @@ test("a badly formed id says what an id looks like", async () => {
 	expect(text).toContain("rec_");
 });
 
+test("the largest batch core allows gets through, in any script", async () => {
+	// Three bytes a character in UTF-8, the most a string can cost per unit of its length.
+	const text = (length: number) => "क".repeat(length);
+	const quote = {
+		record_id: "rec_000000000001",
+		part_id: "part_1",
+		quote: text(1000),
+	};
+	const { isError } = await textOf(
+		await call("submit_run", {
+			run_id: "run_000000000001",
+			done: true,
+			operations: Array(50).fill({
+				op: "remember",
+				statement: text(300),
+				kind: "fact",
+				basis: "observed",
+				evidence: Array(20).fill(quote),
+			}),
+			notes: Array(20).fill({
+				kind: "note",
+				title: text(300),
+				body: text(20_000),
+			}),
+		}),
+	);
+	expect(isError).toBe(false);
+	expect(calls).toHaveLength(1);
+});
+
 test("an oversized request is refused", async () => {
-	const response = await post(" ".repeat(3_000_000), await sign());
+	const response = await post(" ".repeat(6_000_000), await sign());
 	expect(response.status).toBe(413);
 	expect(calls).toHaveLength(0);
 });

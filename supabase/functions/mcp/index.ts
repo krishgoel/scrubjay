@@ -1,3 +1,5 @@
+// Serving locally: put PUBLIC_SUPABASE_URL=http://127.0.0.1:<api port> in an env file, turn [edge_runtime] on in
+// config.toml, then run `supabase functions serve --env-file <file>`. Tools need their database functions.
 import { createHandler } from "./server.ts";
 
 declare const Deno: {
