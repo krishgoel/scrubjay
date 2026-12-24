@@ -69,6 +69,16 @@
     "site": {
       "name": "@scrubjay/site",
     },
+    "supabase/functions": {
+      "name": "@scrubjay/functions",
+      "dependencies": {
+        "jose": "6.3.1",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.20", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.20", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA=="],
@@ -212,6 +222,8 @@
     "@scrubjay/core": ["@scrubjay/core@workspace:packages/core"],
 
     "@scrubjay/desktop": ["@scrubjay/desktop@workspace:apps/desktop"],
+
+    "@scrubjay/functions": ["@scrubjay/functions@workspace:supabase/functions"],
 
     "@scrubjay/site": ["@scrubjay/site@workspace:site"],
 
