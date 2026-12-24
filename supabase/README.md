@@ -77,7 +77,7 @@ A call that lists one record twice is refused, so send each listing in its own c
 
 ## What an AI client may call
 
-A token with a `client_id` may only `POST` to the functions behind the MCP tools: no table, no other function, no GraphQL. `public.check_request` holds the one list, and PostgREST runs it before every request because the migration sets `pgrst.db_pre_request` on the `authenticator` role. A new tool needs adding to that list. It covers the Data API only, not Auth or Realtime.
+A token with a `client_id` may only `POST` to the functions behind the MCP tools: no table, no other function, no GraphQL. `public.check_request` holds the one list, and PostgREST runs it before every request because the migration sets `pgrst.db_pre_request` on the `authenticator` role. A new tool needs adding to that list. The token also works only while the owner's consent for that client stands (`auth.oauth_consents`, read by `public.is_connected`), so Disconnect takes effect on the next request. It covers the Data API only, not Auth or Realtime.
 
 After `db push` on the hosted project, check both halves in the SQL editor:
 

@@ -17,6 +17,7 @@ import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
+import { writes } from "./library/writes.ts";
 import { createSettings } from "./settings.ts";
 import { createSync } from "./sync/app.ts";
 import { spawnReader } from "./sync/electron.ts";
@@ -82,11 +83,12 @@ async function start() {
 		},
 	});
 	app.on("will-quit", account.cancel);
+	const library = database(account.send);
 	const sync = createSync({
 		home: app.getPath("home"),
 		data: app.getPath("userData"),
 		email: () => account.state().email,
-		call: database(account.send).call,
+		call: library.call,
 		emit: (name, value) => windows.emit(name, value),
 		reader: createReader({ spawn: spawnReader }),
 	});
@@ -114,7 +116,8 @@ async function start() {
 	});
 	const handlers: Handlers = {
 		...connect.handlers,
-		...reads(database(account.send)),
+		...reads(library),
+		...writes(library, () => windows.emit("data.changed", {})),
 		...sync.handlers,
 		...approval.handlers,
 		"auth.state": async () => account.state(),
