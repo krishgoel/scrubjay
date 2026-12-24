@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(30);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -130,9 +130,12 @@ select results_eq($$select v.body from public.note_versions v join public.notes 
     where n.external_id = 's1' order by v.version$$, array['short', 'longer'], 'and keeps both versions');
 select lives_ok($$select pg_temp.import('{}', array[pg_temp.note('s2', 'orphan', 'summary', 'later')])$$,
   'a summary whose record has not arrived is still saved');
-select pg_temp.import(array[pg_temp.rec('later', '{}')], array[pg_temp.note('s2', 'orphan', 'summary', 'later')]);
+select pg_temp.import(array[pg_temp.rec('later', '{}')]);
 select results_eq($$select kind, record_id is not null from public.notes where external_id = 's2'$$,
-  $$values ('summary', true)$$, 'and is linked when it does');
+  $$values ('summary', true)$$, 'and is linked when the record alone arrives');
+select pg_temp.import(array[pg_temp.rec('sp', array[pg_temp.part('p', 'hi') || '{"speaker":"Ada"}'])]);
+select is(pg_temp.import(array[pg_temp.rec('sp', array[pg_temp.part('p', 'hi') || '{"speaker":""}'])]) #>> '{records,0,result}',
+  'unchanged', 'an empty speaker does not erase a name');
 
 -- A second user with the same ids gets rows of their own.
 create temp table a_places as select pg_temp.places() as places;

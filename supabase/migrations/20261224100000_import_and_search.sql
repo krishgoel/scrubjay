@@ -1,6 +1,13 @@
 -- Imports (app only) and search (app and AI clients). Both bypass row level security, so every row they reach
 -- starts from a filter on the owner. A message raised as PT4xx is meant for the caller.
 
+-- An imported note whose record has not arrived yet names it here; importing that record links the two.
+alter table public.notes
+  add column record_external_id text check (char_length(record_external_id) between 1 and 300),
+  drop constraint notes_check3, -- a summary needed record_id
+  add constraint notes_summary_record_check
+    check (kind <> 'summary' or num_nonnulls(record_id, record_external_id) > 0);
+
 -- The signed-in owner, refusing AI clients where only the app may act.
 create function private.caller(app_only boolean) returns uuid
 language plpgsql stable set search_path = ''
@@ -66,6 +73,8 @@ begin
         (item ->> 'endedAt')::timestamptz)
       returning * into stored;
       result := 'added';
+      update public.notes n set record_id = stored.id, record_external_id = null
+        where n.owner_id = owner and n.source_id = source and n.record_external_id = stored.external_id;
     else
       result := 'unchanged';
     end if;
@@ -97,7 +106,7 @@ begin
       from jsonb_array_elements(item -> 'parts') with ordinality p
       order by p.value ->> 'externalId', p.ordinality desc
     ), matched as (
-      select i.external_id, i.position, i.role, coalesce(i.speaker, p.speaker) as speaker,
+      select i.external_id, i.position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
         coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
         p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
         p.said_at as old_said_at, p.text as old_text
@@ -142,22 +151,22 @@ begin
     select coalesce((select r.id from public.records r
       where r.source_id = source and r.external_id = item ->> 'recordExternalId'), stored_note.record_id)
       into next_note.record_id;
-    -- A summary waits as a plain note until its record has been imported.
-    next_note.kind := case when next_note.record_id is null and item ->> 'kind' = 'summary' then 'note'
-      else item ->> 'kind' end;
+    next_note.record_external_id :=
+      case when next_note.record_id is null then item ->> 'recordExternalId' end;
+    next_note.kind := item ->> 'kind';
 
     if stored_note.id is null then
-      insert into public.notes (owner_id, kind, title, body, record_id, source_id, external_id, written_by,
-        created_at, updated_at)
-      values (owner, next_note.kind, next_note.title, next_note.body, next_note.record_id, source,
-        item ->> 'externalId', 'import', (item ->> 'writtenAt')::timestamptz, (item ->> 'writtenAt')::timestamptz)
+      insert into public.notes (owner_id, kind, title, body, record_id, record_external_id, source_id, external_id,
+        written_by, created_at, updated_at)
+      values (owner, next_note.kind, next_note.title, next_note.body, next_note.record_id,
+        next_note.record_external_id, source, item ->> 'externalId', 'import', (item ->> 'writtenAt')::timestamptz, (item ->> 'writtenAt')::timestamptz)
       returning * into next_note;
       result := 'added';
     elsif stored_note.written_by <> 'import' then
       result := 'kept';
     elsif next_note is distinct from stored_note then
       update public.notes n set kind = next_note.kind, title = next_note.title, body = next_note.body,
-        record_id = next_note.record_id, version = n.version + 1, updated_at = now()
+        record_id = next_note.record_id, record_external_id = next_note.record_external_id, version = n.version + 1, updated_at = now()
       where n.id = stored_note.id
       returning * into next_note;
       result := 'updated';
