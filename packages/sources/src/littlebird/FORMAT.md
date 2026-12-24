@@ -32,9 +32,10 @@ Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<po
 - Attachments (`fileIds`) become a `[attachment]` marker.
 - `thinkingContent`, `hiddenContent` and `toolCalls` are never read.
 - Littlebird also writes hidden context into `content`, as raw tags. Only closed blocks in these places are removed:
-  - an assistant message that starts with `<lb_think>`: every such block;
-  - a routine chat's user message: a leading `<routine-preamble>`, and `<system>` or `<routine-preamble>` blocks that end it on their own line;
+  - an assistant message: `<lb_think>` blocks that open or end it;
+  - a routine chat's user message: a leading `<routine-preamble>`, and `<system>` or `<routine-preamble>` blocks that end it, follow a blank line and have the opening tag alone on its line;
   - any other user message: only when `<system>` and `<lb_msg_channel_system>` blocks are all of it.
+- A message with something removed is counted as `trimmed:hidden-text`.
 - Messages left out are counted: `skipped:message-without-text`, `-hidden-only`, `-without-thread`, `skipped:thread-without-messages`, `skipped:deleted-…`.
 - A message over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
 - `versionIds`, `replacesMessageId` and `replacedMessageIds` mark edits. They are almost always empty and older versions are not kept in the table, so every row is imported.
@@ -50,6 +51,6 @@ Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<po
 
 Threads with `lastImportedMessageId` were imported from ChatGPT. Littlebird gives them and their messages new version 5 UUIDs derived with an unknown namespace, so ids do not match the export. Message times keep microseconds, which points to the original times being preserved.
 
-`matchChats` counts, for each pair, the messages with the same side and words (ignoring spacing) within one second. A Littlebird chat goes with the ChatGPT chat sharing the most, if at least one of those is the user's. Each ChatGPT chat is matched once, and a tie is left unmatched. It returns the Littlebird message ids the ChatGPT copy lacks, such as ones added later.
+`matchChats` counts, for each pair, the messages with the same side and words (ignoring spacing and `[image]` or `[attachment]` markers) within one second, pairing each message once. A Littlebird chat goes with the ChatGPT chat sharing the most, if at least one of those is the user's. Each ChatGPT chat is matched once, and a tie is left unmatched. It returns the Littlebird message ids the ChatGPT copy lacks, such as ones added later.
 
 **Unconfirmed:** this has not been tried against a real ChatGPT export.

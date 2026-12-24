@@ -97,23 +97,36 @@ test("orders by time, then the remainder, with a question before its answer", ()
 
 const think = "<lb_think>\nsecret\n</lb_think>";
 const system = "<system>secret</system>";
+const block = "<system>\nsecret\n</system>";
 const preamble = "<routine-preamble>secret</routine-preamble>";
 
+// `null` means the words are kept exactly as they are.
 test.each([
 	["assistant", "t1", `${think}Yes.${think}`, "Yes."],
-	["assistant", "t1", `<lb_think>open ${think}Yes.`, "<lb_think>open Yes."],
+	["assistant", "t1", `Yes.${think}`, "Yes."],
+	["assistant", "t1", `<lb_think>open ${think}Yes.`, null],
 	["assistant", "t1", `Type <lb_think>x</lb_think> here.`, null],
+	[
+		"assistant",
+		"t1",
+		`${think}Use \`${think}\` tags.`,
+		`Use \`${think}\` tags.`,
+	],
+	["assistant", "t1", `\`\`\`\n${think}\n\`\`\``, null],
 	["user", "t1", `${system}${system}`, ""],
 	["user", "t1", `<lb_msg_channel_system>secret</lb_msg_channel_system>`, ""],
+	["user", "t1", `<system>never closed<system>x</system>`, null],
 	["user", "t1", `${system} is a tag I typed`, null],
 	["user", "t1", `what is\n${system}`, null],
 	[
 		"user",
 		"t2",
-		`${preamble}\n\nCheck the beans.\n${system}`,
+		`${preamble}\n\nCheck the beans.\n\n${block}`,
 		"Check the beans.",
 	],
-	["user", "t2", `${preamble}\n\nCheck.\n${preamble}`, "Check."],
+	["user", "t2", `${preamble}\n\nCheck.\n${block}`, `Check.\n${block}`],
+	["user", "t2", `How do I write this?\n<system>my example</system>`, null],
+	["user", "t2", `How do I write this?\n\n<system>my example</system>`, null],
 	["user", "t2", `Check <system>x</system>`, null],
 	["user", "t2", `<routine-preamble> never closed`, null],
 ])("hidden text: %s in %s, %j", (role, threadId, content, expected) => {
@@ -123,8 +136,43 @@ test.each([
 	if (expected === "") {
 		expect(counted(events)).toContain("skipped:message-hidden-only");
 		expect(records(events).map((r) => r.externalId)).not.toContain(threadId);
-	} else
-		expect(chatParts(events, threadId)).toEqual([["m", expected ?? content]]);
+		return;
+	}
+	expect(chatParts(events, threadId)).toEqual([["m", expected ?? content]]);
+	expect(counted(events).includes("trimmed:hidden-text")).toBe(
+		expected !== null,
+	);
+});
+
+test("very many hidden blocks are stripped quickly", () => {
+	const events = parse({
+		messages: [
+			said("u", "user", `Go.${`\n\n${block}`.repeat(40_000)}`, {
+				threadId: "t2",
+			}),
+			said(
+				"a",
+				"assistant",
+				`${think.repeat(40_000)}Ok.${think.repeat(40_000)}`,
+			),
+		],
+	});
+	expect(chatParts(events, "t2")).toEqual([["u", "Go."]]);
+	expect(chatParts(events)).toEqual([["a", "Ok."]]);
+}, 2000);
+
+test("a blank message is counted, and a character is never cut in half", () => {
+	const events = parse({
+		messages: [
+			said("blank", "user", " \n "),
+			said("big", "user", `${"x".repeat(999_999)}\u{1F600}y`),
+		],
+	});
+	expect(chatParts(events).map(([id, text]) => [id, text?.length])).toEqual([
+		["big", 999_999],
+		["big:1", 3],
+	]);
+	expect(counted(events)).toContain("skipped:message-without-text");
 });
 
 test("every row is imported or counted", () => {
@@ -337,5 +385,78 @@ test("other words, another time or only an answer is not the same chat", () => {
 	const late = chatOf("late", [["user", "Hi", 9]]);
 	expect(matchChats([chatOf("ours", [hi, reply])], [theirs, late]).size).toBe(
 		0,
+	);
+});
+
+test("each message is paired once, choosing pairs so that most match", () => {
+	const at = (id: string, lines: [string, string][]): ImportedRecord => ({
+		...chatOf(id, []),
+		parts: lines.map(([part, time]) => ({
+			externalId: part,
+			role: "user",
+			text: "Hi",
+			saidAt: `2026-03-04T09:00:${time}Z`,
+		})),
+	});
+	// Taking the later copy first would strand the second message.
+	expect(
+		matchChats(
+			[
+				at("ours", [
+					["a", "01.000"],
+					["b", "02.500"],
+				]),
+			],
+			[
+				at("theirs", [
+					["x", "01.750"],
+					["y", "00.250"],
+				]),
+			],
+		),
+	).toEqual(new Map([["ours", { chatgpt: "theirs", missing: [] }]]));
+	// Listed late message first, which would take the only copy of the early one.
+	expect(
+		matchChats(
+			[
+				at("ours", [
+					["p", "01.000"],
+					["q", "00.000"],
+				]),
+			],
+			[
+				at("theirs", [
+					["c", "00.500"],
+					["d", "01.500"],
+				]),
+			],
+		),
+	).toEqual(new Map([["ours", { chatgpt: "theirs", missing: [] }]]));
+	expect(
+		matchChats(
+			[
+				at("ours", [
+					["a", "01.000"],
+					["b", "01.100"],
+				]),
+			],
+			[at("theirs", [["x", "01.000"]])],
+		),
+	).toEqual(new Map([["ours", { chatgpt: "theirs", missing: ["b"] }]]));
+});
+
+test("the same words from the other side are not the same message", () => {
+	const theirs = chatOf("theirs", [
+		["assistant", "Hi"],
+		["user", "Hello.", 1],
+	]);
+	expect(matchChats([chatOf("ours", [hi, reply])], [theirs]).size).toBe(0);
+});
+
+test("attachment and image markers do not stop a match", () => {
+	const ours = chatOf("ours", [["user", "Look.\n[2 attachments]"]]);
+	const theirs = chatOf("theirs", [["user", "[image]\nLook."]]);
+	expect(matchChats([ours], [theirs])).toEqual(
+		new Map([["ours", { chatgpt: "theirs", missing: [] }]]),
 	);
 });

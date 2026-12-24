@@ -197,17 +197,18 @@ function* chats(
 		}
 		const files = m.fileIds?.length ?? 0;
 		const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
-		const text = [
-			visible(m.content, m.role, thread.origin === "routine"),
-			files ? marker : "",
-		]
+		const shown = visible(m.content, m.role, thread.origin === "routine");
+		const text = [shown.trim() ? shown : "", files ? marker : ""]
 			.filter(Boolean)
 			.join("\n");
 		if (!text) {
 			// Most of these only held reasoning or called a tool.
-			yield skipped(m.content ? "message-hidden-only" : "message-without-text");
+			yield skipped(
+				shown === m.content ? "message-without-text" : "message-hidden-only",
+			);
 			continue;
 		}
+		if (shown !== m.content) yield unknown("trimmed:hidden-text");
 		const list = said.get(m.threadId) ?? [];
 		said.set(m.threadId, list);
 		// `createdAtMicros` is only the part below the millisecond.

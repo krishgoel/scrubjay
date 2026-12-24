@@ -11,10 +11,15 @@ export interface ChatMatch {
 	missing: string[];
 }
 
+/** Stand-ins for files, which the two sources write differently. */
+const MARKERS = /\[(image|attachment|\d+ attachments)\]/g;
+
 function key(part: ImportedPart) {
-	const words = part.text.replace(/\s+/g, " ").trim();
+	const words = part.text.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
 	return words && part.saidAt ? `${part.role}\n${words}` : undefined;
 }
+
+const time = (part: ImportedPart) => Date.parse(part.saidAt ?? "");
 
 /** The entry with the highest score, or none if two share it. */
 function best<T>(entries: T[], score: (entry: T) => number): T | undefined {
@@ -40,11 +45,13 @@ export function matchChats(
 			const list = index.get(words) ?? [];
 			index.set(words, list);
 			list.push({
-				at: Date.parse(part.saidAt ?? ""),
+				at: time(part),
 				chat: record.externalId,
 				part: part.externalId,
 			});
 		}
+
+	for (const list of index.values()) list.sort((a, b) => a.at - b.at);
 
 	type Claim = { ours: string; chat: string; missing: string[]; score: number };
 	const claims = new Map<string, Claim[]>();
@@ -53,10 +60,11 @@ export function matchChats(
 			string,
 			{ ours: Set<string>; theirs: Set<string>; asked: boolean }
 		>();
-		for (const part of record.parts) {
+		// In time order, each taking the earliest copy still free, pairs the most.
+		for (const part of [...record.parts].sort((a, b) => time(a) - time(b))) {
 			const words = key(part);
 			if (!words) continue;
-			const at = Date.parse(part.saidAt ?? "");
+			const at = time(part);
 			for (const other of index.get(words) ?? []) {
 				if (Math.abs(other.at - at) > WINDOW_MS) continue;
 				const found = shared.get(other.chat) ?? {
