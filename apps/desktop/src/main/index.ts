@@ -10,6 +10,7 @@ import {
 	cutNetwork,
 	lockDown,
 	registerAppScheme,
+	spendInput,
 } from "./windows.ts";
 
 async function start() {
@@ -52,7 +53,11 @@ async function start() {
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
-		bridge(senderOf(event), name, input),
+		bridge(
+			{ ...senderOf(event), spendInput: () => spendInput(event.sender) },
+			name,
+			input,
+		),
 	);
 	const tray = createTray(windows, (name, input) =>
 		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
