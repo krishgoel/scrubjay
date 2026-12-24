@@ -776,6 +776,7 @@ test("a hashed id is not also counted as the node's key", () => {
 test.each([
 	['[{"mapping":{', "chatgpt"],
 	['[{"uuid":"c","messages":[', "claude"],
+	['[{"uuid":"c","messages":[{"input":{"mapping":{', "claude"],
 	['[{"uuid":"c","chat_messages":[', "claude"],
 	['{"conversations":[{"mapping" : {', "chatgpt"],
 	['[{"chat_messages":[{"input":{"mapping":{', "claude"],

@@ -74,10 +74,8 @@ const HEAD = 1_000_000;
 function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
 	try {
 		const head = file.read().subarray(0, HEAD).toString("latin1");
-		// The first of the two, as either may hold the other further in.
-		const key =
-			/"(mapping|chat_messages)"\s*:/.exec(head) ??
-			/"(messages)"\s*:/.exec(head);
+		// The first of them: a tool's input further in may use any of these names.
+		const key = /"(mapping|chat_messages|messages)"\s*:/.exec(head);
 		if (key) return key[1] === "mapping" ? "chatgpt" : "claude";
 	} catch {
 		// Unreadable: the parser that tries it will say so.
