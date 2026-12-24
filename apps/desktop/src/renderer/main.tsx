@@ -16,15 +16,6 @@ function App() {
 		<main className="p-6 font-sans">
 			<h1 className="text-2xl font-semibold">Scrubjay</h1>
 			<p className="mt-1 text-gray-500">The {view} screen isn't built yet.</p>
-			{view !== "window" && (
-				<button
-					type="button"
-					className="mt-4 rounded-md bg-blue-600 px-3 py-1.5 text-white"
-					onClick={() => window.scrubjay.call("app.openWindow", {})}
-				>
-					Open Scrubjay
-				</button>
-			)}
 		</main>
 	);
 }

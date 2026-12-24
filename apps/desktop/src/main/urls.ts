@@ -20,14 +20,18 @@ export function resolveAsset(root: string, url: string): string | null {
 
 /**
  * Opening a link sends its address out, so a script must not do it alone: each
- * real click or Enter, seen by main, is good for one link within a second.
+ * real click or Enter, seen by main, is good for one link within a second. A
+ * click counts when released, so a slow one works; a held key counts once.
  */
 export function inputGate(now = Date.now) {
 	let at = Number.NEGATIVE_INFINITY;
 	return {
-		saw(input: { type: string; key?: string }) {
+		saw(input: { type: string; key?: string; modifiers?: string[] }) {
 			const key = input.type === "keyDown" || input.type === "rawKeyDown";
-			if (input.type === "mouseDown" || (key && input.key === "Enter"))
+			const repeat = input.modifiers?.some(
+				(modifier) => modifier.toLowerCase() === "isautorepeat",
+			);
+			if (input.type === "mouseUp" || (key && input.key === "Enter" && !repeat))
 				at = now();
 		},
 		spend() {
@@ -43,7 +47,7 @@ export function externalUrl(url: string): string | null {
 	try {
 		const { protocol, username, password, href } = new URL(url);
 		const web = protocol === "https:" || protocol === "http:";
-		return web && !username && !password ? href : null;
+		return web && !username && !password && href.length <= 2048 ? href : null;
 	} catch {
 		return null;
 	}

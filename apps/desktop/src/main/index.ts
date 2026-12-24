@@ -22,12 +22,7 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
-	const handlers: Handlers = {
-		"app.openWindow": async () => {
-			windows.open();
-			return {};
-		},
-	};
+	const handlers: Handlers = {};
 	const bridge = createBridge({
 		handlers,
 		describe: {},

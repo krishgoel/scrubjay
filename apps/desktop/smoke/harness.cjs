@@ -1,18 +1,49 @@
 // Starts the built app inside a probe and prints what a page can and can't do.
 // Only what a test run can't have is replaced: the browser, and visible windows.
 const electron = require("electron");
-const { app, BrowserWindow, session, shell } = electron;
+const { app, BrowserWindow, dialog, session, shell } = electron;
 const dgram = require("node:dgram");
 const http = require("node:http");
 const net = require("node:net");
+const { join } = require("node:path");
+
+// Nothing may reach the screen, even when the app under test is broken.
+const fail = (error) => {
+	console.error(error);
+	app.exit(1);
+};
+process.on("uncaughtException", fail);
+dialog.showErrorBox = () => {};
+dialog.showMessageBox = async () => ({ response: 0 });
+const hidden = { show: false };
+app.on("web-contents-created", (_, contents) => {
+	const set = contents.setWindowOpenHandler.bind(contents);
+	set(() => ({ action: "allow", overrideBrowserWindowOptions: hidden }));
+	contents.setWindowOpenHandler = (handler) =>
+		set((details) => {
+			const reply = handler(details);
+			return reply.action === "allow"
+				? { ...reply, overrideBrowserWindowOptions: hidden }
+				: reply;
+		});
+});
+let created = 0;
+let ours = false;
+app.on("browser-window-created", (_, window) => {
+	if (++created > 1 && !ours) setImmediate(() => window.destroy());
+});
 
 const opened = [];
 shell.openExternal = async (url) => void opened.push(url);
 app.focus = () => {};
 if (app.dock) app.dock.show = async () => {};
 BrowserWindow.prototype.show = () => {};
-BrowserWindow.prototype.isVisible = () => true;
-BrowserWindow.prototype.isFocused = () => true;
+BrowserWindow.prototype.showInactive = () => {};
+BrowserWindow.prototype.focus = () => {};
+let visible = true;
+let focused = true;
+BrowserWindow.prototype.isVisible = () => visible;
+BrowserWindow.prototype.isFocused = () => focused;
 
 require("../out/main/index.js");
 
@@ -52,34 +83,74 @@ async function probe() {
 			fetch("https://example.invalid").catch(() => setTimeout(() => done("by the network"), 300));
 		}),
 		notify: await Notification.requestPermission(),
+		permissions: [Notification.permission, (await navigator.permissions.query({ name: "geolocation" })).state],
+		openWindow: await window.scrubjay.call("app.openWindow", {}).then(() => "ran", (e) => e.message),
 	}`);
 
-	const windows = BrowserWindow.getAllWindows().length;
+	const before = created;
 	await js(`window.open("app://scrubjay/index.html"); window.open("https://example.invalid/scripted");
 		const a = document.createElement("a"); a.href = "https://example.invalid/clicked"; a.target = "_blank"; document.body.append(a); a.click();
 		location.href = "app://scrubjay/index.html?again"`);
 	await sleep(500);
 	result.scripted = {
 		opened: opened.splice(0),
-		newWindows: BrowserWindow.getAllWindows().length - windows,
+		newWindows: created - before,
 		url: page.getURL(),
 	};
 
-	// A real click, then a real Enter, each asking for five links.
+	// A slow click, then a held Enter, each asking for five links.
 	const at = await js(`const b = document.createElement("button");
 		b.id = "probe"; b.textContent = "open"; b.style.cssText = "position:fixed;left:10px;top:200px;width:100px;height:40px;-webkit-app-region:no-drag";
 		b.onclick = () => { for (let i = 0; i < 5; i++) window.open("https://example.invalid/" + i) };
 		document.body.append(b); return { x: 40, y: 220 }`);
 	const mouse = { ...at, button: "left", clickCount: 1 };
-	page.sendInputEvent({ type: "mouseDown", ...mouse });
-	page.sendInputEvent({ type: "mouseUp", ...mouse });
-	await sleep(500);
-	result.click = opened.splice(0);
+	const click = async (held = 0) => {
+		page.sendInputEvent({ type: "mouseDown", ...mouse });
+		await sleep(held);
+		page.sendInputEvent({ type: "mouseUp", ...mouse });
+		await sleep(500);
+		return opened.splice(0);
+	};
+	result.click = await click(1500);
+	visible = false;
+	result.unseen = await click();
+	visible = true;
+	focused = false;
+	result.unfocused = await click();
+	focused = true;
 	await js(`document.getElementById("probe").focus()`);
-	for (const type of ["keyDown", "char", "keyUp"])
-		page.sendInputEvent({ type, keyCode: type === "char" ? "\r" : "Enter" });
+	const key = (type, modifiers = []) =>
+		page.sendInputEvent({
+			type,
+			keyCode: type === "char" ? "\r" : "Enter",
+			modifiers,
+		});
+	key("keyDown");
+	key("char");
+	for (let i = 0; i < 5; i++) {
+		await sleep(100);
+		key("keyDown", ["isautorepeat"]);
+		key("char", ["isautorepeat"]);
+	}
+	key("keyUp");
 	await sleep(500);
 	result.enter = opened.splice(0);
+
+	// A page that isn't the app's, holding the same bridge.
+	ours = true;
+	const other = new BrowserWindow({
+		show: false,
+		webPreferences: {
+			preload: join(__dirname, "../out/preload/index.cjs"),
+			sandbox: true,
+		},
+	});
+	ours = false;
+	await other.loadURL("data:text/html,other");
+	result.foreign = await other.webContents.executeJavaScript(
+		`window.scrubjay.call("auth.state", {}).then(() => "ran", (e) => e.message)`,
+	);
+	other.destroy();
 
 	const udp = dgram.createSocket("udp4");
 	const tcp = net.createServer((socket) => socket.destroy());
@@ -136,14 +207,6 @@ async function probe() {
 	return result;
 }
 
-probe().then(
-	(result) => {
-		process.stdout.write(`SMOKE ${JSON.stringify(result)}\n`, () =>
-			app.exit(0),
-		);
-	},
-	(error) => {
-		console.error(error);
-		app.exit(1);
-	},
-);
+probe().then((result) => {
+	process.stdout.write(`SMOKE ${JSON.stringify(result)}\n`, () => app.exit(0));
+}, fail);
