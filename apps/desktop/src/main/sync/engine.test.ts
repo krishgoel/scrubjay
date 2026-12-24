@@ -735,3 +735,23 @@ test("nothing runs until turning a source on has been saved", async () => {
 	expect(reads).toEqual([]);
 	await turning;
 });
+
+test("a source that could not be saved as on is not left on by an earlier write", async () => {
+	const kept = openState(join(tmpdir(), "scrubjay-never-written", "sync.json"));
+	const source = kept.source("a@example.com", "codex");
+	let disk = source.paused;
+	let writes = 0;
+	const state = {
+		...kept,
+		// The first was already waiting when the source was turned on.
+		save: async () => {
+			if (++writes === 1) throw new Error("full");
+			disk = source.paused;
+		},
+	};
+	const { engine } = setup(["a"], { state, account: () => "a@example.com" });
+	const turning = engine.pause("codex", false);
+	disk = source.paused;
+	await expect(turning).rejects.toThrow("full");
+	expect([source.paused, disk]).toEqual([true, true]);
+});

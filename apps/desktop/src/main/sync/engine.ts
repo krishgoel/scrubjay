@@ -336,6 +336,8 @@ export function createEngine({
 			} catch (error) {
 				// What could not be saved as on stays off.
 				source.paused = true;
+				// An earlier write may have put it on the disk as on.
+				await state.save().catch(() => {});
 				throw error;
 			} finally {
 				enabling.delete(watched);

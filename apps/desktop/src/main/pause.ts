@@ -27,11 +27,14 @@ export async function setPaused(call: Call, paused: boolean) {
 		kinds = (list.value as DesktopOutput<"sources.list">).sources
 			.filter((source) => source.lastSyncedAt !== null)
 			.map((source) => source.kind);
+	if (!kinds.length)
+		return { checked: true, error: "Turn a source on in the window first." };
 	for (const kind of kinds) {
 		const reply = await call("sources.pause", { kind, paused });
 		if (reply.ok) continue;
-		error = reply.error;
-		break;
+		error ??= reply.error;
+		// One that can't be paused must not leave the rest running.
+		if (!paused) break;
 	}
 	// Without a list, a failure halfway means not everything is paused.
 	const checked = (await allPaused(call)) ?? (error ? false : paused);

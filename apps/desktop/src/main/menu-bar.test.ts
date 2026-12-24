@@ -341,3 +341,24 @@ test("resuming without a list turns nothing on", async () => {
 	expect(result).toEqual({ checked: true, error: "no list" });
 	expect(asked).toEqual(["sources.list"]);
 });
+
+test("one pause that fails doesn't leave the other sources on", async () => {
+	const asked: unknown[] = [];
+	const result = await setPaused(async (name, input) => {
+		if (name !== "sources.pause") return { ok: false, error: "no list" };
+		asked.push(input);
+		return { ok: false, error: `failed ${asked.length}` };
+	}, true);
+	expect(asked).toEqual(
+		sourceKind.options.map((kind) => ({ kind, paused: true })),
+	);
+	expect(result).toEqual({ checked: false, error: "failed 1" });
+});
+
+test("resuming when nothing has synced yet says why nothing happens", async () => {
+	const result = await setPaused(
+		async () => ({ ok: true, value: { sources: [] } }),
+		false,
+	);
+	expect(result.error).toContain("Turn a source on");
+});
