@@ -1,0 +1,297 @@
+-- Imports (app only) and search (app and AI clients). Both bypass row level security, so every row they reach
+-- starts from a filter on the owner. A message raised as PT4xx is meant for the caller.
+
+-- The signed-in owner, refusing AI clients where only the app may act.
+create function private.caller(app_only boolean) returns uuid
+language plpgsql stable set search_path = ''
+as $$
+begin
+  if auth.uid() is null or (app_only and private.is_ai_client()) then
+    raise sqlstate 'PT403' using message = 'This session may not do that.';
+  end if;
+  return auth.uid();
+end;
+$$;
+
+-- `records` and `notes` are arrays of core's importedRecord and importedNote. A part's position is its index,
+-- unless it sends `position` (a record too big for one batch). Importing only adds and changes: nothing is
+-- removed, an empty value never replaces a full one, and an unchanged row is not rewritten.
+create function public.import_records(source_kind text, records jsonb default '[]', notes jsonb default '[]')
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner uuid := private.caller(true);
+  source text;
+  item jsonb;
+  stored public.records;
+  next public.records;
+  stored_note public.notes;
+  next_note public.notes;
+  people text[];
+  project text;
+  added int;
+  updated int;
+  unchanged int;
+  content_changed boolean;
+  result text;
+  record_results jsonb := '[]';
+  note_results jsonb := '[]';
+begin
+  if jsonb_array_length(records) > 100 or jsonb_array_length(notes) > 100
+    or (select sum(jsonb_array_length(r -> 'parts')) from jsonb_array_elements(records) r) > 2000
+    or octet_length(records::text) + octet_length(notes::text) > 8000000 then
+    raise sqlstate 'PT400' using message = 'Batch too large: at most 100 records, 100 notes, 2000 parts and 8 MB.';
+  end if;
+
+  insert into public.sources (owner_id, kind) values (owner, source_kind) on conflict (owner_id, kind) do nothing;
+  -- One import per source at a time, so two batches cannot both add the same record.
+  select s.id into source from public.sources s
+    where s.owner_id = owner and s.kind = source_kind for no key update;
+
+  for item in select value from jsonb_array_elements(records) loop
+    select * into stored from public.records r where r.source_id = source and r.external_id = item ->> 'externalId';
+    select p.id into project from public.projects p
+      cross join lateral (select exists (
+        select 1 from unnest(p.folders) f where f <> '' and (item #>> '{projectHint,folder}' = f
+          or starts_with(item #>> '{projectHint,folder}', rtrim(f, '/') || '/'))) as in_folder) m
+      where p.owner_id = owner and (m.in_folder or lower(p.name) = lower(item #>> '{projectHint,name}'))
+      order by m.in_folder desc, p.created_at, p.id limit 1;
+
+    if stored.id is null then
+      insert into public.records (owner_id, source_id, external_id, kind, origin, title, project_id, url,
+        started_at, ended_at)
+      values (owner, source, item ->> 'externalId', item ->> 'kind', coalesce(item ->> 'origin', 'main'),
+        coalesce(item ->> 'title', ''), project, item ->> 'url', (item ->> 'startedAt')::timestamptz,
+        (item ->> 'endedAt')::timestamptz)
+      returning * into stored;
+      result := 'added';
+    else
+      result := 'unchanged';
+    end if;
+
+    -- One conversation can arrive from two files, so the record is merged, not replaced. The title is the one
+    -- from the earliest start, whichever file comes first.
+    next := stored;
+    next.kind := item ->> 'kind';
+    next.origin := coalesce(nullif(item ->> 'origin', 'main'), stored.origin);
+    if item ->> 'title' <> '' and (stored.title = '' or (item ->> 'startedAt')::timestamptz <= stored.started_at) then
+      next.title := item ->> 'title';
+    end if;
+    next.project_id := coalesce(stored.project_id, project);
+    next.url := coalesce(item ->> 'url', stored.url);
+    select coalesce(array_agg(distinct v order by v), '{}') into people
+      from jsonb_array_elements_text(coalesce(item -> 'participants', '[]')) v where v <> all (stored.participants);
+    next.participants := stored.participants || people;
+    next.started_at := least(stored.started_at, (item ->> 'startedAt')::timestamptz);
+    next.ended_at := greatest(stored.ended_at, (item ->> 'endedAt')::timestamptz);
+
+    with incoming as (
+      select distinct on (p.value ->> 'externalId')
+        p.value ->> 'externalId' as external_id,
+        coalesce((p.value ->> 'position')::int, p.ordinality - 1) as position,
+        p.value ->> 'role' as role,
+        p.value ->> 'speaker' as speaker,
+        (p.value ->> 'saidAt')::timestamptz as said_at,
+        p.value ->> 'text' as text
+      from jsonb_array_elements(item -> 'parts') with ordinality p
+      order by p.value ->> 'externalId', p.ordinality desc
+    ), matched as (
+      select i.external_id, i.position, i.role, coalesce(i.speaker, p.speaker) as speaker,
+        coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
+        p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
+        p.said_at as old_said_at, p.text as old_text
+      from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
+    ), diff as (
+      select *, is_new or (role, speaker, said_at, text) is distinct from (old_role, old_speaker, old_said_at, old_text)
+        as content, position is distinct from old_position as moved
+      from matched
+    ), written as (
+      -- An upsert, so a changed part keeps its id and the evidence that quotes it.
+      insert into public.parts (owner_id, record_id, external_id, position, role, speaker, said_at, text)
+      select owner, stored.id, external_id, position, role, speaker, said_at, text from diff where content or moved
+      on conflict (record_id, external_id) do update set position = excluded.position, role = excluded.role,
+        speaker = excluded.speaker, said_at = excluded.said_at, text = excluded.text
+    )
+    select count(*) filter (where is_new), count(*) filter (where not is_new and (content or moved)),
+      count(*) filter (where not (content or moved)), coalesce(bool_or(content), false)
+    into added, updated, unchanged, content_changed from diff;
+
+    if next is distinct from stored or added + updated > 0 then
+      update public.records r set kind = next.kind, origin = next.origin, title = next.title,
+        project_id = next.project_id, url = next.url, participants = next.participants, started_at = next.started_at,
+        ended_at = next.ended_at, updated_at = now(),
+        content_changed_at = case when content_changed then now() else r.content_changed_at end
+      where r.id = stored.id;
+      if result = 'unchanged' then
+        result := 'updated';
+      end if;
+    end if;
+
+    record_results := record_results || jsonb_build_object('externalId', stored.external_id, 'id', stored.id,
+      'result', result, 'parts', jsonb_build_object('added', added, 'updated', updated, 'unchanged', unchanged));
+  end loop;
+
+  -- Imported notes are written by 'import'. Once anyone else has written one, the source no longer changes it.
+  for item in select value from jsonb_array_elements(notes) loop
+    select * into stored_note from public.notes n
+      where n.source_id = source and n.external_id = item ->> 'externalId';
+    next_note := stored_note;
+    next_note.title := item ->> 'title';
+    next_note.body := coalesce(nullif(item ->> 'body', ''), stored_note.body, '');
+    select coalesce((select r.id from public.records r
+      where r.source_id = source and r.external_id = item ->> 'recordExternalId'), stored_note.record_id)
+      into next_note.record_id;
+    -- A summary waits as a plain note until its record has been imported.
+    next_note.kind := case when next_note.record_id is null and item ->> 'kind' = 'summary' then 'note'
+      else item ->> 'kind' end;
+
+    if stored_note.id is null then
+      insert into public.notes (owner_id, kind, title, body, record_id, source_id, external_id, written_by,
+        created_at, updated_at)
+      values (owner, next_note.kind, next_note.title, next_note.body, next_note.record_id, source,
+        item ->> 'externalId', 'import', (item ->> 'writtenAt')::timestamptz, (item ->> 'writtenAt')::timestamptz)
+      returning * into next_note;
+      result := 'added';
+    elsif stored_note.written_by <> 'import' then
+      result := 'kept';
+    elsif next_note is distinct from stored_note then
+      update public.notes n set kind = next_note.kind, title = next_note.title, body = next_note.body,
+        record_id = next_note.record_id, version = n.version + 1, updated_at = now()
+      where n.id = stored_note.id
+      returning * into next_note;
+      result := 'updated';
+    else
+      result := 'unchanged';
+    end if;
+
+    if result in ('added', 'updated') then
+      insert into public.note_versions (owner_id, note_id, version, title, body, written_by)
+      values (owner, next_note.id, next_note.version, next_note.title, next_note.body, 'import');
+    end if;
+    note_results := note_results || jsonb_build_object('externalId', item ->> 'externalId',
+      'id', coalesce(stored_note.id, next_note.id), 'result', result);
+  end loop;
+
+  return jsonb_build_object('records', record_results, 'notes', note_results);
+end;
+$$;
+
+-- What the app can skip sending: the parts it has, by the SHA-256 of their text. Runs as the caller, and only
+-- the app can read sources, so an AI client gets nothing.
+create function public.import_state(source_kind text, external_ids text[]) returns jsonb
+language sql stable set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('externalId', r.external_id, 'id', r.id, 'parts', (
+    select coalesce(jsonb_object_agg(p.external_id, encode(p.content_hash, 'hex')), '{}')
+    from public.parts p where p.record_id = r.id))), '[]')
+  from public.sources s join public.records r on r.source_id = s.id
+  where s.kind = source_kind and r.external_id = any (external_ids)
+$$;
+
+-- core's `search` tool. Security definer because under row level security Postgres cannot use the search
+-- indexes (`@@` is not leakproof). Ranks the newest 500 matching messages, which bounds a common word.
+create function public.search(input jsonb) returns jsonb
+language plpgsql stable security definer set search_path = ''
+set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off
+as $$
+declare
+  owner uuid := private.caller(false);
+  query tsquery := websearch_to_tsquery('simple', left(input ->> 'query', 200));
+  scopes jsonb := coalesce(input -> 'in', '["memory", "notes", "meetings", "conversations"]');
+  kinds text[] := array_remove(array[case when scopes ? 'meetings' then 'meeting' end,
+    case when scopes ? 'conversations' then 'conversation' end], null);
+  wanted text := input ->> 'project';
+  project text;
+  wanted_source text := input ->> 'source';
+  since timestamptz := (input ->> 'since')::timestamptz;
+  -- Exclusive. A date includes its whole day.
+  before timestamptz := (input ->> 'until')::timestamptz
+    + case when length(input ->> 'until') = 10 then interval '1 day' else interval '1 microsecond' end;
+  results jsonb;
+begin
+  if wanted is not null then
+    select p.id into project from public.projects p
+      where p.owner_id = owner and (p.id = wanted or lower(p.name) = lower(wanted))
+      order by p.id = wanted desc, p.created_at, p.id limit 1;
+    if project is null then
+      raise sqlstate 'PT400' using message = 'No project with that name or id. Leave project out to search everything.';
+    end if;
+  end if;
+  -- Only exclusions ('-word') would match nearly every row and could not use an index.
+  if query is null or querytree(query) in ('', 'T') then
+    return '{"results": []}';
+  end if;
+
+  with eligible as (
+    select r.id, r.kind, r.origin, r.title, r.url, r.started_at
+    from public.records r left join public.sources s on s.id = r.source_id
+    where r.owner_id = owner and r.kind = any (kinds)
+      and (project is null or r.project_id = project)
+      and (wanted_source is null or s.kind = wanted_source)
+      and (since is null or r.started_at >= since) and (before is null or r.started_at < before)
+  ), matched as materialized (
+    -- On its own and materialized so the index answers it. Scanning rows and rebuilding each one's words to
+    -- test them takes seconds over long messages.
+    select p.id, p.record_id from public.parts p
+    where p.owner_id = owner and to_tsvector('simple', left(p.text, 100000)) @@ query
+  ), newest as (
+    select p.id, p.record_id, p.text
+    from (select m.id from matched m join eligible e on e.id = m.record_id order by m.id desc limit 500) m
+      join public.parts p on p.id = m.id
+  ), best as (
+    select distinct on (record_id) record_id, text,
+      ts_rank(to_tsvector('simple', left(text, 10000)), query, 1) as rank
+    from newest order by record_id, rank desc, id
+  ), titled as (
+    select r.id as record_id, ts_rank(to_tsvector('simple', r.title), query, 1) as rank
+    from public.records r join eligible e on e.id = r.id
+    where to_tsvector('simple', r.title) @@ query
+  ), hits (id, type, title, at, body, url, score) as (
+    select e.id, e.kind, e.title, e.started_at,
+      coalesce(b.text, (select p.text from public.parts p where p.record_id = e.id order by p.position, p.id limit 1),
+        e.title),
+      e.url,
+      (coalesce(b.rank, 0) + 2 * coalesce(t.rank, 0)) * case when e.origin = 'routine' then 0.3 else 1 end
+    from best b full join titled t using (record_id) join eligible e on e.id = record_id
+    union all
+    select n.id, 'note', n.title, coalesce(n.day, n.updated_at), n.title || ' ' || n.body, null,
+      ts_rank(to_tsvector('simple', n.title || ' ' || n.body), query, 1)
+    from public.notes n
+      left join public.records r on r.id = n.record_id
+      left join public.sources s on s.id = coalesce(n.source_id, r.source_id)
+    where scopes ? 'notes' and n.owner_id = owner
+      and to_tsvector('simple', n.title || ' ' || n.body) @@ query
+      and (project is null or coalesce(n.project_id, r.project_id) = project)
+      and (wanted_source is null or s.kind = wanted_source)
+      and (since is null or coalesce(n.day, n.updated_at) >= since)
+      and (before is null or coalesce(n.day, n.updated_at) < before)
+    union all
+    -- Active only: a proposed instruction must not reach an AI this way.
+    select m.id, 'memory', m.statement, coalesce(m.valid_from, m.updated_at), m.statement, null,
+      ts_rank(to_tsvector('simple', m.statement), query, 1)
+    from public.memories m
+    where scopes ? 'memory' and m.owner_id = owner and m.status = 'active'
+      and to_tsvector('simple', m.statement) @@ query
+      and (project is null or m.project_id = project)
+      and (wanted_source is null or exists (
+        select 1 from public.memory_evidence v
+        join public.records r on r.id = v.record_id join public.sources s on s.id = r.source_id
+        where v.memory_id = m.id and v.version = m.version and s.kind = wanted_source))
+      and (since is null or coalesce(m.valid_from, m.updated_at) >= since)
+      and (before is null or coalesce(m.valid_from, m.updated_at) < before)
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'type', type, 'title', title, 'date', at,
+      'passage', left(ts_headline('simple', left(body, 100000), query,
+        'StartSel="", StopSel="", MaxWords=30, MinWords=12'), 200),
+      'url', url) order by score desc, at desc, id), '[]')
+    into results
+  from (select * from hits order by score desc, at desc, id
+    limit least(greatest(coalesce((input ->> 'limit')::int, 8), 1), 20)) top;
+
+  return jsonb_build_object('results', results);
+end;
+$$;
+
+grant execute on function public.import_records(text, jsonb, jsonb), public.import_state(text, text[]),
+  public.search(jsonb) to authenticated;
