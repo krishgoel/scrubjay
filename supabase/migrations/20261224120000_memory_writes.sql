@@ -5,6 +5,18 @@
 create index operations_actor_idx on public.operations (actor, created_at);
 
 -- Who is writing, from the token alone. A client id can never pass for the owner, an import or the routine.
+-- What waits for the owner's approval may be planted, so no AI reads it: not the memory, any version of it or
+-- its quotes. Each policy reads the one above it, so hiding the memory hides the rest.
+alter policy owner_reads on public.memories
+  using (owner_id = (select auth.uid()) and (status <> 'proposed' or not (select private.is_ai_client())));
+alter policy owner_reads on public.memory_versions
+  using (owner_id = (select auth.uid()) and (not (select private.is_ai_client())
+    or (status <> 'proposed' and exists (select 1 from public.memories m where m.id = memory_id))));
+alter policy owner_reads on public.memory_evidence
+  using (owner_id = (select auth.uid()) and (not (select private.is_ai_client())
+    or exists (select 1 from public.memory_versions v
+      where v.memory_id = memory_evidence.memory_id and v.version = memory_evidence.version)));
+
 create function private.writer() returns text
 language sql stable set search_path = ''
 as $$
@@ -157,7 +169,8 @@ begin
     from public.memories m
     cross join lateral (select count(*) as shared from unnest(private.words(m.statement)) w
       where w = any (private.words(wanted))) c
-    where m.owner_id = owner and m.status in ('active', 'proposed') and shared > 0
+    where m.owner_id = owner and (m.status = 'active' or (m.status = 'proposed' and not private.is_ai_client()))
+      and shared > 0
       and not coalesce(input -> 'distinct_from', '[]') ? m.id
     order by score desc limit 5
   ) s where s.score >= 0.5;
@@ -197,6 +210,9 @@ begin
     raise sqlstate 'PT404' using message = 'No memory with that id.';
   end if;
   if stored.version is distinct from (input ->> 'version')::int then
+    if stored.status = 'proposed' and private.is_ai_client() then
+      raise sqlstate 'PT409' using message = 'That memory changed. It waits for the owner, so it is not shown.';
+    end if;
     return jsonb_build_object('result', 'conflict', 'current', to_jsonb(stored) - 'owner_id');
   end if;
   if jsonb_array_length(evidence) = 0 then
