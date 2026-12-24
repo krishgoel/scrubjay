@@ -60,7 +60,8 @@ select is_empty(
 select is_empty(
   $$select f.name from functions f join pg_proc p on p.oid = f.oid
     where p.prosecdef and f.name <> all (array['import_records(text,jsonb,jsonb)', 'search(jsonb)', 'remember(jsonb)',
-      'revise_memory(jsonb)', 'write_note(jsonb)'])
+      'revise_memory(jsonb)', 'write_note(jsonb)',
+      'get_pending(jsonb)', 'submit_run(jsonb)'])
       and (has_function_privilege('anon', f.oid, 'EXECUTE') or has_function_privilege('authenticated', f.oid, 'EXECUTE'))$$,
   'sessions call no unlisted security definer function');
 select is_empty(
