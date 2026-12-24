@@ -5,13 +5,44 @@
 create index operations_actor_idx on public.operations (actor, created_at);
 
 -- Who is writing, from the token alone. A client id can never pass for the owner, an import or the routine.
--- What waits for the owner's approval may be planted, so no AI reads it: not the memory, any version of it or
--- its quotes. Each policy reads the one above it, so hiding the memory hides the rest.
+-- What the owner has not approved may be planted, so no AI reads it, before or after it is rejected. A version
+-- is approved if it is active or repeats wording that was. Only this trigger records it.
+alter table public.memory_versions add column approved boolean not null default false;
+update public.memory_versions v set approved = true where exists (
+  select 1 from public.memory_versions a where a.memory_id = v.memory_id and a.version <= v.version
+    and a.status = 'active' and (a.statement, a.about, a.applies_when) is not distinct from
+      (v.statement, v.about, v.applies_when));
+
+create function private.mark_approved() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  new.approved := new.approved or new.status = 'active' or exists (
+    select 1 from public.memory_versions a where a.memory_id = new.memory_id and a.approved
+      and (a.statement, a.about, a.applies_when) is not distinct from (new.statement, new.about, new.applies_when));
+  return new;
+end;
+$$;
+create trigger mark_approved before insert on public.memory_versions
+  for each row execute function private.mark_approved();
+
+-- The one rule: an AI reads a memory only while its current wording is approved and not waiting. Security
+-- definer so the access rules below can ask without reading through each other.
+create function private.ai_can_read(memory_id text) returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (
+    select 1 from public.memories m
+    join public.memory_versions v on v.memory_id = m.id and v.version = m.version
+    where m.id = ai_can_read.memory_id and m.owner_id = auth.uid() and m.status <> 'proposed' and v.approved)
+$$;
+grant execute on function private.ai_can_read(text) to authenticated;
+
 alter policy owner_reads on public.memories
-  using (owner_id = (select auth.uid()) and (status <> 'proposed' or not (select private.is_ai_client())));
+  using (owner_id = (select auth.uid()) and (not (select private.is_ai_client()) or private.ai_can_read(id)));
 alter policy owner_reads on public.memory_versions
   using (owner_id = (select auth.uid()) and (not (select private.is_ai_client())
-    or (status <> 'proposed' and exists (select 1 from public.memories m where m.id = memory_id))));
+    or (approved and status <> 'proposed' and private.ai_can_read(memory_id))));
 alter policy owner_reads on public.memory_evidence
   using (owner_id = (select auth.uid()) and (not (select private.is_ai_client())
     or exists (select 1 from public.memory_versions v
@@ -154,6 +185,7 @@ begin
     where m.owner_id = owner and m.status in ('active', 'proposed')
       and lower(regexp_replace(m.statement, '\s+', ' ', 'g')) = lower(wanted)
       and m.project_id is not distinct from private.project_id(owner, input ->> 'project')
+      and (not private.is_ai_client() or private.ai_can_read(m.id))
     order by m.created_at limit 1;
   if memory.id is not null then
     return jsonb_build_object('result', 'already_known', 'id', memory.id, 'version', memory.version);
@@ -169,8 +201,8 @@ begin
     from public.memories m
     cross join lateral (select count(*) as shared from unnest(private.words(m.statement)) w
       where w = any (private.words(wanted))) c
-    where m.owner_id = owner and (m.status = 'active' or (m.status = 'proposed' and not private.is_ai_client()))
-      and shared > 0
+    where m.owner_id = owner and m.status in ('active', 'proposed') and shared > 0
+      and (not private.is_ai_client() or private.ai_can_read(m.id))
       and not coalesce(input -> 'distinct_from', '[]') ? m.id
     order by score desc limit 5
   ) s where s.score >= 0.5;
@@ -206,13 +238,11 @@ declare
   quotes_from int;
 begin
   select * into stored from public.memories m where m.owner_id = owner and m.id = input ->> 'id' for update;
-  if stored.id is null then
+  -- A memory an AI cannot read does not exist for it.
+  if stored.id is null or (private.is_ai_client() and not private.ai_can_read(stored.id)) then
     raise sqlstate 'PT404' using message = 'No memory with that id.';
   end if;
   if stored.version is distinct from (input ->> 'version')::int then
-    if stored.status = 'proposed' and private.is_ai_client() then
-      raise sqlstate 'PT409' using message = 'That memory changed. It waits for the owner, so it is not shown.';
-    end if;
     return jsonb_build_object('result', 'conflict', 'current', to_jsonb(stored) - 'owner_id');
   end if;
   if jsonb_array_length(evidence) = 0 then
@@ -235,7 +265,8 @@ begin
     next.status := 'withdrawn';
   elsif action = 'restore' then
     select * into earlier from public.memory_versions v
-      where v.owner_id = owner and v.memory_id = stored.id and v.version = (input ->> 'to_version')::int;
+      where v.owner_id = owner and v.memory_id = stored.id and v.version = (input ->> 'to_version')::int
+        and (not private.is_ai_client() or (v.approved and v.status <> 'proposed'));
     if earlier.memory_id is null then
       raise sqlstate 'PT400' using message = 'No such earlier version. Fetch the history and pick one.';
     end if;
