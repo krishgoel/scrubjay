@@ -7,6 +7,8 @@ import type {
 } from "@scrubjay/core";
 import { useCallback } from "react";
 import { type Client, useLoad } from "./client.ts";
+import { EditForm, useDraft } from "./editor.tsx";
+import { memoryEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
 import { Notice, Page, Row } from "./parts.tsx";
@@ -91,19 +93,21 @@ export function MemoryList({
 	);
 }
 
-/** One memory: why it is believed, how it changed, and how to take that back. */
+/** One memory: why it is believed, how it changed, and how to change it. */
 export function MemoryPage({
 	client,
 	id,
 	now,
 	onOpen,
 	onBack,
+	onForgotten,
 }: {
 	client: Client;
 	id: MemoryId;
 	now: Date;
 	onOpen: (route: Route) => void;
 	onBack: () => void;
+	onForgotten: () => void;
 }) {
 	const load = useCallback(
 		(client: Client) => client.call("memories.get", { id }),
@@ -111,6 +115,11 @@ export function MemoryPage({
 	);
 	const { data, failed, retry } = useLoad(client, load);
 	const action = useAction();
+	// The version the edit started from, so a newer one is never overwritten.
+	const [draft, setDraft, edited] = useDraft<{
+		base: Memory;
+		statement: string;
+	}>(id);
 	const day = (time: string) => dayName(dayKey(new Date(time)), now);
 
 	if (!data)
@@ -137,6 +146,18 @@ export function MemoryPage({
 	);
 	const restore = (toVersion: number) => () =>
 		client.call("memories.restore", { ...ref, toVersion });
+	const current = memory.status === "proposed" || memory.status === "active";
+	// The app asks before it forgets; saying no there is not a failure.
+	const forget = async () => {
+		try {
+			await client.call("memories.forget", ref);
+		} catch (error) {
+			if ((error as Error).message === "Cancelled.") return;
+			throw error;
+		}
+		setDraft(undefined);
+		onForgotten();
+	};
 	// A quote backs the wording of its own version, which may not be today's.
 	const earlier = (version: number) => {
 		const then = memory.history.find((old) => old.version === version);
@@ -163,24 +184,72 @@ export function MemoryPage({
 
 	return (
 		<Page onBack={onBack}>
-			<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
-				{memory.statement}
-			</h1>
-			<p className="text-secondary capitalize">
-				{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
-			</p>
-			<div className="flex gap-2 pt-3">
-				{memory.status === "proposed" &&
-					act("Keep", () => client.call("memories.approve", ref))}
-				{(memory.status === "proposed" || memory.status === "active") &&
-					act("Withdraw", () => client.call("memories.withdraw", ref))}
-				{memory.version > 1 &&
-					act("Undo last change", restore(memory.version - 1))}
-			</div>
-			{action.failed && (
-				<p role="alert" className="pt-2 text-danger-text">
-					That didn't work. It may have changed since you opened it.
-				</p>
+			{draft ? (
+				<EditForm
+					busy={action.busy}
+					failed={action.failed}
+					ready={draft.statement.trim() !== ""}
+					changed={draft.statement !== draft.base.statement}
+					onSave={() =>
+						action.run(async () => {
+							await client.call(
+								"memories.save",
+								memoryEdit(draft.base, draft.statement),
+							);
+							setDraft(undefined);
+						})
+					}
+					onCancel={() => setDraft(undefined)}
+				>
+					<textarea
+						className="field h-auto! py-2"
+						aria-label="Memory"
+						rows={3}
+						maxLength={300}
+						// biome-ignore lint/a11y/noAutofocus: Edit was just pressed.
+						autoFocus
+						value={draft.statement}
+						onChange={(event) =>
+							setDraft({ ...draft, statement: event.target.value })
+						}
+					/>
+				</EditForm>
+			) : (
+				<>
+					<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
+						{memory.statement}
+					</h1>
+					<p className="text-secondary capitalize">
+						{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
+					</p>
+					<div className="flex gap-2 pt-3">
+						{memory.status === "proposed" &&
+							act("Keep", () => client.call("memories.approve", ref))}
+						{current && (
+							<button
+								type="button"
+								className="button"
+								// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
+								autoFocus={edited}
+								onClick={() =>
+									setDraft({ base: memory, statement: memory.statement })
+								}
+							>
+								Edit
+							</button>
+						)}
+						{current &&
+							act("Withdraw", () => client.call("memories.withdraw", ref))}
+						{memory.version > 1 &&
+							act("Undo last change", restore(memory.version - 1))}
+						{act("Forget…", forget)}
+					</div>
+					{action.failed && (
+						<p role="alert" className="pt-2 text-danger-text">
+							That didn't work. It may have changed since you opened it.
+						</p>
+					)}
+				</>
 			)}
 			<h2 className="label px-0">Evidence</h2>
 			{memory.evidence.length === 0 && (
@@ -220,7 +289,8 @@ export function MemoryPage({
 									.join(" · ")}
 							</span>
 						</span>
-						{old.version < memory.version &&
+						{!draft &&
+							old.version < memory.version &&
 							act("Restore", restore(old.version))}
 					</li>
 				))}

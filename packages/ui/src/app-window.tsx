@@ -188,6 +188,7 @@ export function AppWindow({
 					<div className="mt-auto pt-4">
 						{nav({ view: "sources" }, "Sources")}
 						{nav({ view: "connected" }, "Connected AI")}
+						{nav({ view: "settings" }, "Settings")}
 					</div>
 				</nav>
 			</div>
@@ -296,6 +297,11 @@ export function AppWindow({
 									now={now}
 									onOpen={open}
 									onBack={() => onRoute(list)}
+									onForgotten={() => {
+										// Its row is about to go, so it can't take focus back.
+										opener.current = search.current;
+										onRoute(list);
+									}}
 								/>
 							) : null}
 						</div>

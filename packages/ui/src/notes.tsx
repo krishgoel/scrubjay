@@ -1,11 +1,14 @@
-import type { NoteId } from "@scrubjay/core";
+import type { Note, NoteId } from "@scrubjay/core";
 import { useCallback } from "react";
 import { type Client, useLoad } from "./client.ts";
+import { EditForm, useDraft } from "./editor.tsx";
+import { noteEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { SafeMarkdown } from "./markdown.tsx";
 import { usePages } from "./pages.ts";
 import { Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
+import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
 const KINDS = { daily: "Daily note", summary: "Summary", note: "Note" };
@@ -66,23 +69,120 @@ export function NotePage({
 		[id],
 	);
 	const { data, failed, retry } = useLoad(client, load);
+	const action = useAction();
+	// The version the edit started from, so a newer one is never overwritten.
+	const [draft, setDraft, edited] = useDraft<{
+		base: Note;
+		title: string;
+		body: string;
+	}>(id);
+	const day = (time: string) => dayName(dayKey(new Date(time)), now);
+	const save = async (base: Note, text: { title: string; body: string }) => {
+		await client.call("notes.save", noteEdit(base, text));
+		setDraft(undefined);
+	};
 	return (
 		<Page onBack={onBack}>
 			{!data && failed && (
 				<Notice onRetry={retry}>Couldn't open this note.</Notice>
 			)}
 			{!data && !failed && <Notice>Loading…</Notice>}
-			{data && (
+			{data && draft && (
+				<EditForm
+					busy={action.busy}
+					failed={action.failed}
+					ready={draft.title.trim() !== ""}
+					changed={
+						draft.title !== draft.base.title || draft.body !== draft.base.body
+					}
+					onSave={() => action.run(() => save(draft.base, draft))}
+					onCancel={() => setDraft(undefined)}
+				>
+					<input
+						className="field"
+						aria-label="Title"
+						maxLength={300}
+						// biome-ignore lint/a11y/noAutofocus: Edit was just pressed.
+						autoFocus
+						value={draft.title}
+						onChange={(event) =>
+							setDraft({ ...draft, title: event.target.value })
+						}
+					/>
+					<textarea
+						className="field h-auto! py-2"
+						aria-label="Text"
+						rows={14}
+						maxLength={20_000}
+						value={draft.body}
+						onChange={(event) =>
+							setDraft({ ...draft, body: event.target.value })
+						}
+					/>
+				</EditForm>
+			)}
+			{data && !draft && (
 				<>
-					<h1 className="font-bold text-[26px] tracking-tight">
+					<h1 className="selectable font-bold text-[26px] tracking-tight">
 						{data.note.title}
 					</h1>
-					<p className="pb-4 text-secondary">
+					<p className="text-secondary">
 						{KINDS[data.note.kind]} · written by{" "}
-						{writerName(data.note.written_by)} ·{" "}
-						{dayName(dayKey(new Date(data.note.updated_at)), now)}
+						{writerName(data.note.written_by)} · {day(data.note.updated_at)}
 					</p>
+					<div className="pt-3 pb-4">
+						<button
+							type="button"
+							className="button"
+							// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
+							autoFocus={edited}
+							onClick={() => {
+								const { history: _, ...base } = data.note;
+								setDraft({ base, title: base.title, body: base.body });
+							}}
+						>
+							Edit
+						</button>
+						{action.failed && (
+							<p role="alert" className="pt-2 text-danger-text">
+								That didn't work. It may have changed since you opened it.
+							</p>
+						)}
+					</div>
 					<SafeMarkdown text={data.note.body} />
+					{data.note.history.length > 1 && (
+						<>
+							<h2 className="label px-0">Earlier versions</h2>
+							<ol>
+								{[...data.note.history]
+									.reverse()
+									.filter((old) => old.version < data.note.version)
+									.map((old) => (
+										<li key={old.version} className="py-1.5">
+											<details>
+												<summary>
+													{old.title}
+													<span className="pl-2 text-tertiary">
+														{writerName(old.written_by)} · {day(old.created_at)}
+													</span>
+												</summary>
+												<p className="selectable whitespace-pre-wrap py-2 text-secondary">
+													{old.body}
+												</p>
+												<button
+													type="button"
+													className="button"
+													disabled={action.busy}
+													onClick={() => action.run(() => save(data.note, old))}
+												>
+													Restore this version
+												</button>
+											</details>
+										</li>
+									))}
+							</ol>
+						</>
+					)}
 				</>
 			)}
 		</Page>
