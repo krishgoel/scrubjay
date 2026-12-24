@@ -1,8 +1,13 @@
 import { join } from "node:path";
 import { app, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
-import { createBridge, type Handlers } from "./bridge.ts";
-import { createWindows, lockDown, registerAppScheme } from "./windows.ts";
+import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import {
+	createWindows,
+	cutNetwork,
+	lockDown,
+	registerAppScheme,
+} from "./windows.ts";
 
 async function start() {
 	await app.whenReady();
@@ -29,14 +34,7 @@ async function start() {
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
-		bridge(
-			{
-				url: event.senderFrame?.url ?? "",
-				isMainFrame: event.senderFrame === event.sender.mainFrame,
-			},
-			name,
-			input,
-		),
+		bridge(senderOf(event), name, input),
 	);
 
 	windows.open();
@@ -45,6 +43,7 @@ async function start() {
 }
 
 registerAppScheme();
+cutNetwork();
 // Closing the window leaves the app running, as Mac apps do.
 app.on("window-all-closed", () => {});
 if (app.requestSingleInstanceLock()) void start();

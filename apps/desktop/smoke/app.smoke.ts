@@ -1,0 +1,55 @@
+// Runs the built app, so it needs a Mac: `bun run --filter @scrubjay/desktop smoke`.
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("the built app keeps its page boxed in", async () => {
+	const profile = await mkdtemp(join(tmpdir(), "scrubjay-smoke-"));
+	const run = Bun.spawn(
+		[
+			join(import.meta.dirname, "../node_modules/.bin/electron"),
+			join(import.meta.dirname, "harness.cjs"),
+			`--user-data-dir=${profile}`,
+		],
+		{ stdout: "pipe", stderr: "pipe", timeout: 60_000 },
+	);
+	const [output, errors] = await Promise.all([
+		new Response(run.stdout).text(),
+		new Response(run.stderr).text(),
+	]);
+	await run.exited;
+	await rm(profile, { recursive: true, force: true });
+	const line = output.split("\n").find((l) => l.startsWith("SMOKE "));
+	if (!line) throw new Error(`No result (exit ${run.exitCode}): ${errors}`);
+
+	expect(JSON.parse(line.slice("SMOKE ".length))).toEqual({
+		process: {
+			sandboxed: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+			disableDialogs: true,
+		},
+		page: {
+			require: "undefined",
+			process: "undefined",
+			bridge: ["call", "on"],
+			inline: "blocked",
+			fetchSelf: "blocked",
+			refused: "connect-src",
+			notify: "denied",
+		},
+		scripted: {
+			opened: [],
+			newWindows: 0,
+			url: "app://scrubjay/index.html#window",
+		},
+		click: ["https://example.invalid/0"],
+		enter: ["https://example.invalid/0"],
+		webrtc: { udp: 0, tcp: 0 },
+		network: { main: 200, chromium: "no name lookup" },
+		webviewPrevented: true,
+		downloadPrevented: true,
+		closedDespitePage: true,
+	});
+}, 90_000);
