@@ -12,6 +12,7 @@ const job = {
 	root,
 	path: join(root, "s.jsonl"),
 };
+const built = () => spawnReader(process.env.SCRUBJAY_READER);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const readers = () =>
 	app.getAppMetrics().filter((m) => m.name === "Scrubjay reader").length;
@@ -31,13 +32,13 @@ const names = () =>
 	});
 
 async function run() {
-	const reader = createReader({ spawn: spawnReader });
+	const reader = createReader({ spawn: built });
 	const read = await reader.read(job);
 	const running = readers();
 	reader.close();
 
 	for (const delay of [0, 1, 2, 5, 10, 20, 50, 100]) {
-		const early = createReader({ spawn: spawnReader });
+		const early = createReader({ spawn: built });
 		const reading = early.read(job);
 		setTimeout(() => early.close(), delay);
 		await reading;

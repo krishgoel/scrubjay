@@ -1,6 +1,6 @@
 // Needs a Mac: `bun run --filter @scrubjay/desktop smoke`.
 import { expect, test } from "bun:test";
-import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,14 +8,13 @@ test("the reader in real Electron", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "scrubjay-reader-"));
 	const at = (name: string) => join(import.meta.dirname, name);
 	const built = await Bun.build({
-		entrypoints: ["testing/electron.ts", "testing/env.ts", "worker.ts"].map(at),
+		entrypoints: ["testing/electron.ts", "testing/env.ts"].map(at),
 		outdir: dir,
 		naming: "[name].js",
 		target: "node",
 		external: ["electron"],
 	});
 	expect(built.success).toBe(true);
-	await rename(join(dir, "worker.js"), join(dir, "reader.js"));
 	await writeFile(join(dir, "package.json"), '{"type":"module"}');
 	await copyFile(
 		at(
@@ -31,7 +30,13 @@ test("the reader in real Electron", async () => {
 			`--user-data-dir=${join(dir, "profile")}`,
 		],
 		{
-			env: { ...process.env, SCRUBJAY_ROOT: dir, SCRUBJAY_PLANTED: "planted" },
+			env: {
+				...process.env,
+				SCRUBJAY_ROOT: dir,
+				// The reader the app ships, as `electron-vite build` left it.
+				SCRUBJAY_READER: at("../../../out/main/reader.js"),
+				SCRUBJAY_PLANTED: "planted",
+			},
 			stdout: "pipe",
 			stderr: "pipe",
 			timeout: 60_000,
