@@ -86,8 +86,8 @@ test("counts an export by kind, role, date and reason, naming nothing", () => {
 		expect.arrayContaining([
 			"export: chatgpt",
 			"4\tchats: conversation",
-			"4\tmessages: user",
-			"3\tmessages: assistant",
+			"4\tmessage parts: user",
+			"3\tmessage parts: assistant",
 			"2\tchats with no text",
 			"1\tunrecognised types",
 			"1\tchats with no message times",
@@ -151,7 +151,7 @@ test("reads a Grok export, and a folder holding a split export", () => {
 		],
 	});
 	expect(run(grok).lines).toEqual(
-		expect.arrayContaining(["export: grok", "1\tmessages: user"]),
+		expect.arrayContaining(["export: grok", "1\tmessage parts: user"]),
 	);
 	const folder = join(directory, "secret-folder");
 	mkdirSync(folder);

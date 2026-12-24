@@ -3,6 +3,8 @@
  * paths or ids, and writes nothing:
  * `bun packages/sources/src/dry-run.ts <export.zip or folder> [<second export>]`
  * A folder stands for a split export. Two exports also show the ids they share.
+ * A message part is one message, but a pasted attachment is a part of its own
+ * and a very long message is several.
  */
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -71,7 +73,7 @@ function read(path: string) {
 			if (record.parts.every((part) => !part.saidAt))
 				count("chats with no message times");
 			for (const part of record.parts) {
-				count(`messages: ${part.role}`);
+				count(`message parts: ${part.role}`);
 				see(messages, part.externalId);
 				if (MADE.test(part.externalId)) count("message ids made up");
 				if (part.saidAt) date(part.saidAt);
