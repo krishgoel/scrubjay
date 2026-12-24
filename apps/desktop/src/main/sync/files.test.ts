@@ -43,6 +43,14 @@ test("lists each source's own files, and enters no linked folder", async () => {
 		unreadable: 1,
 	});
 	chmodSync(join(at.claude_code, "proj"), 0o700);
+	// A recording that cannot be looked into is not an empty one.
+	const recording = join(at.pocket, "20260301090000");
+	chmodSync(recording, 0o000);
+	expect(await list("pocket", at.pocket)).toEqual({
+		items: [],
+		unreadable: 1,
+	});
+	chmodSync(recording, 0o700);
 	expect(await list("codex", join(home, "none"))).toEqual({
 		items: [],
 		unreadable: 0,
