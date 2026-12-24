@@ -1,4 +1,5 @@
 /** What the two coding-agent sources share: they read logs of the same shape. */
+import { createHash } from "node:crypto";
 import {
 	importedRecord,
 	LIMITS,
@@ -129,6 +130,15 @@ export const cut = (text: string, max: number) =>
 export const storable = (text: string) =>
 	text.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD");
 
+/** Cleaning alone could turn two ids into one, so a changed id is marked. */
+const storableId = (id: string) => {
+	const clean = storable(id);
+	if (clean === id) return id;
+	// `JSON.stringify` spells out what was removed or replaced.
+	const mark = createHash("sha256").update(JSON.stringify(id)).digest("hex");
+	return `${cut(clean, 200)}~${mark.slice(0, 16)}`;
+};
+
 /** Long text becomes several parts, never cutting a surrogate pair. */
 export function split(text: string): string[] {
 	const pieces = [];
@@ -188,7 +198,8 @@ export function* session(input: {
 }): Iterable<SourceEvent> {
 	// Resumed and compacted sessions can repeat a message.
 	const unique = new Map<string, Message>();
-	for (const message of input.messages) {
+	for (const raw of input.messages) {
+		const message = { ...raw, id: storableId(raw.id) };
 		const kept = unique.get(message.id);
 		if (!kept) unique.set(message.id, message);
 		else if (kept.text === message.text) yield skipped("repeat");
@@ -210,7 +221,7 @@ export function* session(input: {
 	const opening = messages.find((m) => m.role === "user") ?? first;
 	const title = input.title || opening.text.split("\n", 1)[0] || "";
 	const record = importedRecord.safeParse({
-		externalId: input.id,
+		externalId: storableId(input.id),
 		kind: "conversation",
 		origin: input.origin,
 		title: cut(redact(storable(title)), LIMITS.title),
