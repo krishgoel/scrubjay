@@ -2,6 +2,7 @@
 import {
 	importedRecord,
 	LIMITS,
+	ROUTINE_MARKER,
 	type SourceEvent,
 	timestamp,
 } from "@scrubjay/core";
@@ -139,11 +140,50 @@ export function split(text: string): string[] {
 	return pieces;
 }
 
+/** The routine's first call. Only a call counts, so pasting its prompt does not. */
+export const MCP_ROUTINE_TOOL = /^mcp__[\w-]+__get_pending$/;
+
+/** The prompt's line, whole: a scheduler may put its own text around it. */
+const ROUTINE = new RegExp(
+	`^[ \\t]*${ROUTINE_MARKER.replace(/[[\]]/g, "\\$&")}[ \\t\\r]*$`,
+	"m",
+);
+
+/**
+ * Whether a session is the daily routine's: the line, in anything sent to the
+ * model up to the person's first words, and a call to fetch the work.
+ */
+export function routineRun() {
+	let prompted = false;
+	let spoken = false;
+	let called = false;
+	return {
+		/** Raw text, including any that is not imported. */
+		heard(body: z.infer<typeof content>) {
+			if (spoken) return;
+			const texts =
+				typeof body === "string" ? [body] : body.map((block) => block.text);
+			prompted ||= texts.some(
+				(text) => typeof text === "string" && ROUTINE.test(text),
+			);
+		},
+		/** The person's first words are in. */
+		spoke() {
+			spoken = true;
+		},
+		fetched() {
+			called = true;
+		},
+		origin: () => (prompted && called ? "routine" : "main"),
+	} as const;
+}
+
 /** One session as a record: in time order, the file's where equal, redacted. */
 export function* session(input: {
 	id: string;
 	title: string | undefined;
 	folder: string | undefined;
+	origin: "main" | "routine";
 	messages: Message[];
 }): Iterable<SourceEvent> {
 	// Resumed and compacted sessions can repeat a message.
@@ -172,6 +212,7 @@ export function* session(input: {
 	const record = importedRecord.safeParse({
 		externalId: input.id,
 		kind: "conversation",
+		origin: input.origin,
 		title: cut(redact(storable(title)), LIMITS.title),
 		startedAt: first.at,
 		endedAt: messages.at(-1)?.at,
