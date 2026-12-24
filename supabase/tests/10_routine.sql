@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(46);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -283,6 +283,15 @@ select ok((select r -> 'related_memories' from second)::text !~ 'Mallory', 'get_
 select is((select pg_temp.submit(r, jsonb_build_object('operations', jsonb_build_array(jsonb_build_object(
     'op', 'revise_memory', 'id', (select id from rejected), 'version', 2, 'action', 'withdraw')))) -> 'operations' -> 0
   from second), '{"status":"rejected","reason":"No memory with that id."}'::jsonb, 'and submit_run finds no such memory');
+
+-- The routine's calls answer a bad argument the same way, so no value reaches the log.
+select pg_temp.as_user('d');
+select pg_temp.import(array[pg_temp.rec('odd', now() + interval '1 minute', array[pg_temp.part('p', 'x', now())])]);
+select pg_temp.as_user('d', 'client-1');
+select throws_ok(q, 'PT400', 'Check the arguments against the tool''s input schema.', 'refused plainly: ' || q)
+from unnest(array[$$select public.get_pending('{"limit":"ZEBRA"}')$$,
+  format($$select public.submit_run('{"run_id":"%s","operations":"ZEBRA"}')$$, pg_temp.pending() ->> 'run_id'),
+  format($$select public.submit_run('{"run_id":"%s","done":"ZEBRA"}')$$, pg_temp.pending() ->> 'run_id')]) q;
 
 select * from finish();
 rollback;

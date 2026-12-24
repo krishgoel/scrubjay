@@ -125,6 +125,8 @@ begin
 
   return jsonb_build_object('run_id', run, 'records', records, 'related_memories', related,
     'remaining', total - cardinality(ids));
+exception when data_exception or integrity_constraint_violation or program_limit_exceeded then
+  raise sqlstate 'PT400' using message = 'Check the arguments against the tool''s input schema.';
 end;
 $$;
 
@@ -220,6 +222,8 @@ begin
     update public.runs r set status = 'done', finished_at = now() where r.id = run;
   end if;
   return jsonb_build_object('operations', operations, 'notes', notes);
+exception when data_exception or integrity_constraint_violation or program_limit_exceeded then
+  raise sqlstate 'PT400' using message = 'Check the arguments against the tool''s input schema.';
 end;
 $$;
 
