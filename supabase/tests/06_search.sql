@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(31);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -68,12 +68,52 @@ select is(pg_temp.found('{"query":"-zebra"}'), '{}', 'a query of only exclusions
 -- Another owner finds nothing, whatever they name.
 select pg_temp.as_user('b');
 select is(pg_temp.found('{"query":"cedar"}'), '{}', 'a second user finds nothing');
+-- A word only in a title, only in a note and only in a memory.
+select is(pg_temp.found(jsonb_build_object('query', q)), '{}', 'nor by ' || q) from unnest(array['fence', 'timber', 'pine']) q;
 select throws_ok($$select public.search('{"query":"cedar","project":"proj_000000000001"}')$$, 'PT400', null,
   'nor can they name the first user''s project');
 select pg_temp.as_user('b', 'example-client');
 select is(pg_temp.found('{"query":"cedar","source":"claude"}'), '{}', 'nor can their AI client');
 select set_config('request.jwt.claims', '{"role":"authenticated"}', true);
 select throws_ok($$select public.search('{"query":"cedar"}')$$, 'PT403', null, 'a token with no user cannot search');
+
+-- Phrases are checked, and negated ones only exclude what holds them.
+reset role;
+select pg_temp.as_user('a');
+insert into public.records (id, source_id, external_id, kind, origin, started_at) values
+  ('rec_00000000000a', 'src_000000000001', 'old', 'conversation', 'main', '2025-01-01'),
+  ('rec_00000000000b', 'src_000000000001', 'main', 'conversation', 'main', '2025-06-01'),
+  ('rec_00000000000c', 'src_000000000001', 'chores', 'conversation', 'routine', '2026-06-01');
+insert into public.parts (record_id, external_id, position, role, text) values
+  ('rec_00000000000a', 'near', 0, 'user', 'a follow-up about the heart of the oak'),
+  ('rec_00000000000a', 'apart', 1, 'user', 'of all the things, follow me up'),
+  ('rec_00000000000b', 'p', 0, 'user', 'walnut walnut');
+insert into public.parts (record_id, external_id, position, role, text)
+  select 'rec_00000000000c', 'w' || i, i, 'user', 'walnut' from generate_series(1, 500) i;
+set local role authenticated;
+select results_eq($$select r ->> 'passage' ~ 'heart of the oak' from jsonb_array_elements(
+  public.search('{"query":"\"of the\""}') -> 'results') r$$, array[true], 'a phrase matches only adjacent words');
+select is(pg_temp.found('{"query":"follow-up"}'), array['rec_00000000000a'], 'a hyphenated word matches');
+select is(pg_temp.found('{"query":"things -\"of the\""}'), array['rec_00000000000a'],
+  'a negated phrase keeps messages with the words apart');
+select is(pg_temp.found('{"query":"heart -\"of the\""}'), '{}', 'and drops those with the phrase');
+select ok('rec_00000000000b' = any(pg_temp.found('{"query":"walnut"}')),
+  'routine threads do not push the main conversation out of the newest matches');
+select is(jsonb_array_length(public.search('{"query":"walnut","limit":500}') -> 'results'), 2, 'one result per record');
+reset role;
+insert into public.memories (kind, statement, basis, status, written_by)
+  select 'fact', 'maple ' || i, 'stated', 'active', 'owner' from generate_series(1, 25) i;
+-- Long messages that hold the words but not the phrase. Checking every one takes far longer than the limit.
+insert into public.parts (record_id, external_id, position, role, text)
+  select 'rec_00000000000a', 'long' || i, i, 'user', 'birch ' || repeat('of x the y ', 9000)
+  from generate_series(1, 300) i;
+insert into public.parts (record_id, external_id, position, role, text)
+  select 'rec_00000000000b', 'short' || i, i, 'user', 'birch of x the y' from generate_series(1, 500) i;
+set local role authenticated;
+select is(jsonb_array_length(public.search('{"query":"maple","limit":500}') -> 'results'), 20, 'at most 20 results');
+set local statement_timeout = '1500ms';
+select is(pg_temp.found('{"query":"birch \"of the\""}'), '{}', 'a phrase search checks only the newest matches');
+set local statement_timeout = 0;
 
 select * from finish();
 rollback;

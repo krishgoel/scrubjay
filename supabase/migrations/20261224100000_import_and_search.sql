@@ -21,8 +21,9 @@ end;
 $$;
 
 -- `records` and `notes` are arrays of core's importedRecord and importedNote. A part's position is its index,
--- unless it sends `position` (a record too big for one batch). Importing only adds and changes: nothing is
--- removed, an empty value never replaces a full one, and an unchanged row is not rewritten.
+-- and a batch holding every part already stored sets the order; otherwise new parts go after the stored ones,
+-- which is how a record too big for one batch arrives. Importing only adds and changes: nothing is removed, an
+-- empty value never replaces a full one, and an unchanged row is not rewritten.
 create function public.import_records(source_kind text, records jsonb default '[]', notes jsonb default '[]')
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -37,6 +38,9 @@ declare
   next_note public.notes;
   people text[];
   project text;
+  complete boolean; -- the batch holds every part already stored for this record
+  whole boolean; -- and there is at least one, so this is a full export rather than a piece
+  last_position int;
   added int;
   updated int;
   unchanged int;
@@ -59,11 +63,12 @@ begin
   for item in select value from jsonb_array_elements(records) loop
     select * into stored from public.records r where r.source_id = source and r.external_id = item ->> 'externalId';
     select p.id into project from public.projects p
-      cross join lateral (select exists (
-        select 1 from unnest(p.folders) f where f <> '' and (item #>> '{projectHint,folder}' = f
-          or starts_with(item #>> '{projectHint,folder}', rtrim(f, '/') || '/'))) as in_folder) m
-      where p.owner_id = owner and (m.in_folder or lower(p.name) = lower(item #>> '{projectHint,name}'))
-      order by m.in_folder desc, p.created_at, p.id limit 1;
+      cross join lateral (
+        select max(length(rtrim(f, '/'))) as depth from unnest(p.folders) f
+        where f <> '' and (item #>> '{projectHint,folder}' = f
+          or starts_with(item #>> '{projectHint,folder}', rtrim(f, '/') || '/'))) m
+      where p.owner_id = owner and (m.depth is not null or lower(p.name) = lower(item #>> '{projectHint,name}'))
+      order by m.depth desc nulls last, p.created_at, p.id limit 1;
 
     if stored.id is null then
       insert into public.records (owner_id, source_id, external_id, kind, origin, title, project_id, url,
@@ -79,26 +84,39 @@ begin
       result := 'unchanged';
     end if;
 
-    -- One conversation can arrive from two files, so the record is merged, not replaced. The title is the one
-    -- from the earliest start, whichever file comes first.
+    select not exists (
+        select 1 from public.parts p where p.record_id = stored.id and p.external_id not in (
+          select v ->> 'externalId' from jsonb_array_elements(item -> 'parts') v)),
+      coalesce(max(p.position), -1), count(*) > 0
+      into complete, last_position, whole
+      from public.parts p where p.record_id = stored.id;
+    whole := whole and complete;
+
+    -- One conversation can arrive from two files, so the record is merged, not replaced. Where the files
+    -- disagree the answer must not depend on which came last, or every re-import would change it again.
     next := stored;
     next.kind := item ->> 'kind';
-    next.origin := coalesce(nullif(item ->> 'origin', 'main'), stored.origin);
-    if item ->> 'title' <> '' and (stored.title = '' or (item ->> 'startedAt')::timestamptz <= stored.started_at) then
+    if stored.origin = 'main' then
+      next.origin := coalesce(item ->> 'origin', 'main');
+    end if;
+    if item ->> 'title' <> '' and (stored.title = '' or (item ->> 'startedAt')::timestamptz < stored.started_at
+      or ((item ->> 'startedAt')::timestamptz = stored.started_at
+        and (whole or item ->> 'title' > stored.title collate "C"))) then
       next.title := item ->> 'title';
     end if;
     next.project_id := coalesce(stored.project_id, project);
-    next.url := coalesce(item ->> 'url', stored.url);
+    next.url := case when whole then coalesce(item ->> 'url', stored.url)
+      else greatest(stored.url collate "C", item ->> 'url') end;
     select coalesce(array_agg(distinct v order by v), '{}') into people
       from jsonb_array_elements_text(coalesce(item -> 'participants', '[]')) v where v <> all (stored.participants);
-    next.participants := stored.participants || people;
+    next.participants := (stored.participants || people)[1:200];
     next.started_at := least(stored.started_at, (item ->> 'startedAt')::timestamptz);
     next.ended_at := greatest(stored.ended_at, (item ->> 'endedAt')::timestamptz);
 
     with incoming as (
       select distinct on (p.value ->> 'externalId')
         p.value ->> 'externalId' as external_id,
-        coalesce((p.value ->> 'position')::int, p.ordinality - 1) as position,
+        p.ordinality - 1 as batch_position,
         p.value ->> 'role' as role,
         p.value ->> 'speaker' as speaker,
         (p.value ->> 'saidAt')::timestamptz as said_at,
@@ -106,15 +124,21 @@ begin
       from jsonb_array_elements(item -> 'parts') with ordinality p
       order by p.value ->> 'externalId', p.ordinality desc
     ), matched as (
-      select i.external_id, i.position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
+      select i.external_id, i.batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
         coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
         p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
         p.said_at as old_said_at, p.text as old_text
       from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
+    ), placed as (
+      select *, case
+        when complete then batch_position
+        when is_new then last_position + row_number() over (partition by is_new order by batch_position)
+        else old_position end as position
+      from matched
     ), diff as (
       select *, is_new or (role, speaker, said_at, text) is distinct from (old_role, old_speaker, old_said_at, old_text)
         as content, position is distinct from old_position as moved
-      from matched
+      from placed
     ), written as (
       -- An upsert, so a changed part keeps its id and the evidence that quotes it.
       insert into public.parts (owner_id, record_id, external_id, position, role, speaker, said_at, text)
@@ -142,9 +166,16 @@ begin
   end loop;
 
   -- Imported notes are written by 'import'. Once anyone else has written one, the source no longer changes it.
-  for item in select value from jsonb_array_elements(notes) loop
+  -- The last copy of a repeated note counts. The row is locked so an edit cannot commit between read and write.
+  for item in
+    select latest.value from (
+      select distinct on (n.value ->> 'externalId') n.value, n.ordinality
+      from jsonb_array_elements(notes) with ordinality n
+      order by n.value ->> 'externalId', n.ordinality desc
+    ) latest order by latest.ordinality
+  loop
     select * into stored_note from public.notes n
-      where n.source_id = source and n.external_id = item ->> 'externalId';
+      where n.source_id = source and n.external_id = item ->> 'externalId' for update;
     next_note := stored_note;
     next_note.title := item ->> 'title';
     next_note.body := coalesce(nullif(item ->> 'body', ''), stored_note.body, '');
@@ -184,6 +215,9 @@ begin
   end loop;
 
   return jsonb_build_object('records', record_results, 'notes', note_results);
+exception when data_exception or integrity_constraint_violation or program_limit_exceeded then
+  raise sqlstate 'PT400'
+    using message = 'A record or note in this batch is invalid. Send them one at a time to find it.';
 end;
 $$;
 
@@ -200,7 +234,8 @@ as $$
 $$;
 
 -- core's `search` tool. Security definer because under row level security Postgres cannot use the search
--- indexes (`@@` is not leakproof). Ranks the newest 500 matching messages, which bounds a common word.
+-- indexes (`@@` is not leakproof). Ranks 500 matching messages, the newest outside routine threads first,
+-- which bounds a common word.
 create function public.search(input jsonb) returns jsonb
 language plpgsql stable security definer set search_path = ''
 set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off
@@ -218,8 +253,17 @@ declare
   -- Exclusive. A date includes its whole day.
   before timestamptz := (input ->> 'until')::timestamptz
     + case when length(input ->> 'until') = 10 then interval '1 day' else interval '1 microsecond' end;
+  -- The index cannot answer a phrase without rebuilding every candidate's words, which times out. So it
+  -- matches the words alone, and the phrase is checked on the 500 only. A negated phrase cannot be loosened
+  -- that way without losing results, so it is left to that check too.
+  loose tsquery;
   results jsonb;
 begin
+  select string_agg(case when token[1] like '!(%' then '!'' ''' when token[1] like '<%' then '&' else token[1] end,
+      '' order by n)::tsquery into loose
+    from regexp_matches(query::text,
+      $re$(!\((?:'(?:[^']|'')*'|[^')])*\)|'(?:[^']|'')*'|<(?:-|[0-9]+)>|.)$re$, 'g') with ordinality as t(token, n);
+
   if wanted is not null then
     select p.id into project from public.projects p
       where p.owner_id = owner and (p.id = wanted or lower(p.name) = lower(wanted))
@@ -241,18 +285,23 @@ begin
       and (wanted_source is null or s.kind = wanted_source)
       and (since is null or r.started_at >= since) and (before is null or r.started_at < before)
   ), matched as materialized (
-    -- On its own and materialized so the index answers it. Scanning rows and rebuilding each one's words to
-    -- test them takes seconds over long messages.
+    -- On its own and materialized so only the search index can answer it: given any other condition, the
+    -- planner may prefer another index and rebuild every message's words to test them, which takes seconds.
+    -- The owner is checked by the joins to `eligible` below, and nothing else leaves this step.
     select p.id, p.record_id from public.parts p
-    where p.owner_id = owner and to_tsvector('simple', left(p.text, 100000)) @@ query
+    where to_tsvector('simple', left(p.text, 100000)) @@ loose
   ), newest as (
     select p.id, p.record_id, p.text
-    from (select m.id from matched m join eligible e on e.id = m.record_id order by m.id desc limit 500) m
-      join public.parts p on p.id = m.id
+    from (
+      select m.id from matched m join eligible e on e.id = m.record_id
+      order by e.origin = 'routine', e.started_at desc, m.id desc limit 500
+    ) m join public.parts p on p.id = m.id
   ), best as (
     select distinct on (record_id) record_id, text,
       ts_rank(to_tsvector('simple', left(text, 10000)), query, 1) as rank
-    from newest order by record_id, rank desc, id
+    from newest
+    where loose = query or to_tsvector('simple', left(text, 100000)) @@ query
+    order by record_id, rank desc, id
   ), titled as (
     select r.id as record_id, ts_rank(to_tsvector('simple', r.title), query, 1) as rank
     from public.records r join eligible e on e.id = r.id
@@ -261,7 +310,7 @@ begin
     select e.id, e.kind, e.title, e.started_at,
       coalesce(b.text, (select p.text from public.parts p where p.record_id = e.id order by p.position, p.id limit 1),
         e.title),
-      e.url,
+      case when length(e.url) <= 2000 then e.url end,
       (coalesce(b.rank, 0) + 2 * coalesce(t.rank, 0)) * case when e.origin = 'routine' then 0.3 else 1 end
     from best b full join titled t using (record_id) join eligible e on e.id = record_id
     union all

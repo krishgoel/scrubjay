@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(53);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -138,14 +138,100 @@ select pg_temp.import(array[pg_temp.rec('sp', array[pg_temp.part('p', 'hi') || '
 select is(pg_temp.import(array[pg_temp.rec('sp', array[pg_temp.part('p', 'hi') || '{"speaker":""}'])]) #>> '{records,0,result}',
   'unchanged', 'an empty speaker does not erase a name');
 
+-- A shorter re-import keeps what it does not carry.
+select pg_temp.import(array[pg_temp.rec('keep', array[pg_temp.part('p', 'hi', '2026-01-02T10:00:00Z')],
+  '{"url":"https://example.com/k","endedAt":"2026-01-02T11:00:00Z","origin":"routine"}')]);
+select is(pg_temp.import(array[pg_temp.rec('keep', array[pg_temp.part('p', 'hi')])]) #>> '{records,0,result}', 'unchanged',
+  'a re-import without url, end, time or origin changes nothing');
+select results_eq($$select url is not null, ended_at is not null, origin, p.said_at is not null
+  from public.records r join public.parts p on p.record_id = r.id where r.external_id = 'keep'$$,
+  $$values (true, true, 'routine', true)$$, 'and they stay');
+
+-- Positions: a batch with every stored message sets the order; a partial one only appends.
+create function pg_temp.order_after(record text, ids text[]) returns text language plpgsql as $$
+begin
+  perform pg_temp.import(array[pg_temp.rec(record, array(select pg_temp.part(i, i) from unnest(ids) i))]);
+  return pg_temp.transcript(record);
+end $$;
+select is(pg_temp.order_after('o1', '{1,3}'), '1 3', 'a new record keeps batch order');
+select is(pg_temp.order_after('o1', '{1,2,3}'), '1 2 3', 'a full batch places a message in the middle');
+select is(pg_temp.order_after('o1', '{3,4}'), '1 2 3 4', 'a partial batch appends');
+select is(pg_temp.order_after('o1', '{5,2}'), '1 2 3 4 5', 'and moves nothing already stored');
+select pg_temp.order_after('o2', '{a,b,s}'), pg_temp.order_after('o2', '{s,c}');
+create temp table again as select
+  pg_temp.import(array[pg_temp.rec('o2', array(select pg_temp.part(i, i) from unnest('{a,b,s}'::text[]) i))]) as first_half;
+grant select on again to authenticated;
+select is((select first_half #>> '{records,0,result}' from again), 'unchanged', 'an overlapping half settles');
+select is(pg_temp.import(array[pg_temp.rec('o2', array[pg_temp.part('s', 's'), pg_temp.part('c', 'c')])])
+  #>> '{records,0,result}', 'unchanged', 'and so does the other');
+
+-- Other repeats settle too.
+create function pg_temp.titled(record text, part text, title text) returns jsonb language sql as $$
+  select pg_temp.rec(record, array[pg_temp.part(part, part)],
+    jsonb_build_object('title', title, 'url', 'https://example.com/' || title))
+$$;
+create function pg_temp.alternate(record text, first text, second text) returns text language plpgsql as $$
+declare
+  results text := '';
+begin
+  for i in 1..2 loop
+    results := concat_ws(' ', results,
+      pg_temp.import(array[pg_temp.titled(record, first, first)]) #>> '{records,0,result}',
+      pg_temp.import(array[pg_temp.titled(record, second, second)]) #>> '{records,0,result}');
+  end loop;
+  return (select concat_ws(' ', title, url, split_part(trim(results), ' ', 3), split_part(trim(results), ' ', 4))
+    from public.records where external_id = record);
+end $$;
+select is(pg_temp.alternate('t1', 'Alpha', 'Beta'), 'Beta https://example.com/Beta unchanged unchanged',
+  'two titles with one start time settle');
+select is(pg_temp.alternate('t2', 'Beta', 'Alpha'), 'Beta https://example.com/Beta unchanged unchanged', 'in either order');
+select is(pg_temp.import(array[pg_temp.rec('t1', array[pg_temp.part('Alpha', 'Alpha'), pg_temp.part('Beta', 'Beta')],
+  '{"title":"Arch"}')]) #>> '{records,0,result}', 'updated', 'a full export can still rename');
+select is((select title from public.records where external_id = 't1'), 'Arch', 'to anything');
+create temp table twice as select array[pg_temp.note('r1', 'first'), pg_temp.note('r1', 'last')] as notes;
+grant select on twice to authenticated;
+select is((select jsonb_array_length(pg_temp.import('{}', notes) -> 'notes') from twice), 1, 'a repeated note is one note');
+select is((select pg_temp.import('{}', notes) #>> '{notes,0,result}' from twice), 'unchanged', 'and settles');
+select is((select body from public.notes where external_id = 'r1'), 'last', 'on its last copy');
+
+-- Project hints, limits and bad records.
+reset role;
+insert into public.projects (id, owner_id, name, folders) values ('proj_00000000000a', auth.uid(), 'Home', '{/work/home}'),
+  ('proj_00000000000b', auth.uid(), 'Shed', '{/work/home/shed/}'), ('proj_00000000000c', auth.uid(), 'Named', '{}');
+set local role authenticated;
+select pg_temp.import(array[
+  pg_temp.rec('h-deep', '{}', '{"projectHint":{"folder":"/work/home/shed/roof"}}'),
+  pg_temp.rec('h-top', '{}', '{"projectHint":{"folder":"/work/home/shedding"}}'),
+  pg_temp.rec('h-name', '{}', '{"projectHint":{"name":"named"}}')]);
+select results_eq($$select external_id, project_id from public.records where external_id like 'h-%' order by 1$$,
+  $$values ('h-deep', 'proj_00000000000b'), ('h-name', 'proj_00000000000c'), ('h-top', 'proj_00000000000a')$$,
+  'a folder goes to the project with the longest matching path');
+create temp table crowd as select pg_temp.rec('crowd', '{}', jsonb_build_object('participants',
+  (select jsonb_agg('p' || i) from generate_series(1, 200) i))) as first,
+  pg_temp.rec('crowd', '{}', '{"participants":["extra"]}') as second;
+grant select on crowd to authenticated;
+select pg_temp.import(array[first]), pg_temp.import(array[second]) from crowd;
+select is((select cardinality(participants) from public.records where external_id = 'crowd'), 200, 'participants are capped');
+select throws_ok(format('select pg_temp.import(array[%L::jsonb])', bad), 'PT400',
+  'A record or note in this batch is invalid. Send them one at a time to find it.', 'a bad record is refused plainly')
+from unnest(array[pg_temp.rec('bad', '{}', '{"kind":"banana"}'), pg_temp.rec('bad', '{}') - 'startedAt',
+  pg_temp.rec('bad', '{}', '{"parts":"none"}')]) bad;
+select throws_ok($$select pg_temp.import('{}', array[pg_temp.note('bad', 'x') - 'title'])$$, 'PT400', null,
+  'and so is a bad note');
+
 -- A second user with the same ids gets rows of their own.
+select pg_temp.import('{}', array[pg_temp.note('w', 'waiting', 'summary', 'w-record')]);
 create temp table a_places as select pg_temp.places() as places;
 select pg_temp.as_user('b');
 select is(public.import_state('codex', array['x1']), '[]'::jsonb, 'a second user cannot probe the first user''s records');
 select is(pg_temp.import(array[pg_temp.rec('x1', array[pg_temp.part('p1', 'theirs')])], array[pg_temp.note('n1', 'theirs')])
   #>> '{records,0,result}', 'added', 'the same external id is a new record for them');
+select is(pg_temp.import(array[pg_temp.rec('w-record', '{}', '{"projectHint":{"name":"Home"}}')]) #>> '{records,0,result}',
+  'added', 'nor file into the first user''s projects');
 select pg_temp.as_user('a');
 select is(pg_temp.places(), (select places from a_places), 'and the first user''s rows are untouched');
+select public.import_records('claude', jsonb_build_array(pg_temp.rec('w-record', '{}')));
+select is((select record_id from public.notes where external_id = 'w'), null, 'nor does another source''s record link a note');
 
 select * from finish();
 rollback;
