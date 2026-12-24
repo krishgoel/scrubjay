@@ -6,7 +6,7 @@ import { chatgpt } from "@scrubjay/sources/chatgpt";
 import { claude } from "@scrubjay/sources/claude";
 import { claudeCode } from "@scrubjay/sources/claude_code";
 import { codex } from "@scrubjay/sources/codex";
-import { exportKind } from "@scrubjay/sources/detect";
+import { exportFile, exportKind } from "@scrubjay/sources/detect";
 import { grok } from "@scrubjay/sources/grok";
 import { pocket } from "@scrubjay/sources/pocket";
 import { listZip } from "@scrubjay/sources/zip";
@@ -24,18 +24,25 @@ function* exported(
 	{ root, path, more = [] }: Job,
 	open: typeof openInside,
 	found: (kind: Kind) => void,
-) {
+): Generator<SourceEvent> {
 	const files: number[] = [];
 	try {
 		for (const part of [path, ...more]) files.push(open(root, part));
-		const entries = files.flatMap((file) => listZip(`/dev/fd/${file}`));
-		const kind =
-			exportKind(entries) ??
-			// Until `exportKind` names Grok itself.
-			(grok.detect(entries.map((entry) => entry.name)) ? "grok" : undefined);
+		const zips = files.map((file) => listZip(`/dev/fd/${file}`));
+		const entries = zips.flat();
+		const each = new Set(zips.flatMap((zip) => exportKind(zip) ?? []));
+		if (each.size > 1)
+			throw new Refused("These files are from different services.");
+		// A part of a split export may be named only by the others.
+		const [kind = exportKind(entries)] = each;
 		if (!kind)
 			throw new Refused("That is not a ChatGPT, Claude or Grok export.");
 		found(kind);
+		if (!zips.every((zip) => zip.some(exportFile)))
+			yield {
+				type: "failed",
+				reason: "One of the ZIPs holds nothing that can be imported.",
+			};
 		yield* EXPORTS[kind].parse(entries) as Iterable<SourceEvent>;
 	} finally {
 		for (const file of files) closeSync(file);

@@ -153,7 +153,9 @@ const bomb = (count: number) => {
 		JSON.stringify(crypto.getRandomValues(new Uint8Array(48)).join("")),
 	);
 	const body = noise.map((n) => `${n},${"{},".repeat(999)}{}`).join(",");
-	return buildZip([{ name: "conversations.json", data: `[${body}]` }]);
+	// A real chat first, so that the parser is the one that meets the rest.
+	const data = `[{"mapping":{}},${body}]`;
+	return buildZip([{ name: "conversations.json", data }]);
 };
 
 test("a ZIP that expands to millions of objects fails cleanly", async () => {
@@ -453,6 +455,16 @@ test("a split export is read as one", async () => {
 	expect(all).toMatchObject({ kind: "claude" });
 	expect(records(all).length).toBeGreaterThan(alone.length);
 	expect(JSON.stringify(all)).toContain("skipped:unread-file:project");
+	expect(JSON.stringify(all)).not.toContain("nothing that can be");
+});
+
+test("parts that only together say whose they are, are read", async () => {
+	file("named/1.zip", zipOf("conversations.json", "[]"));
+	file("named/2.zip", zipOf("users.json", "[]"));
+	expect(await readParts("named/1.zip", "named/2.zip")).toEqual({
+		events: [],
+		kind: "claude",
+	});
 });
 
 test("a ZIP that is no export says so, without its name", async () => {
@@ -517,6 +529,60 @@ test("a file already open is closed when a later part is refused", async () => {
 test("a kind main does not know is refused", async () => {
 	const lying = answering((sent) => ({ id: sent.id, done: true, kind: "x" }));
 	expect(await createReader({ spawn: lying.start }).read(job)).toEqual({
+		error: "The file could not be read.",
+	});
+});
+
+test.each(["chatgpt", "grok"])(
+	"claude's and %s's ZIPs together are refused, neither dropped",
+	async (other) => {
+		file("mixed/1.zip", await chats("claude"));
+		file("mixed/2.zip", await chats(other));
+		for (const names of [
+			["mixed/1.zip", "mixed/2.zip"],
+			["mixed/2.zip", "mixed/1.zip"],
+		])
+			expect(await readParts(...names)).toEqual({
+				error: "These files are from different services.",
+			});
+	},
+);
+
+test("a later ZIP that is no export is mentioned", async () => {
+	file("stray/1.zip", await chats("claude"));
+	file("stray/2.zip", zipOf("private-name.txt", "private"));
+	const result = await readParts("stray/1.zip", "stray/2.zip");
+	expect(result).toMatchObject({ kind: "claude" });
+	expect("events" in result && result.events).toContainEqual({
+		type: "failed",
+		reason: "One of the ZIPs holds nothing that can be imported.",
+	});
+	expect(JSON.stringify(result)).not.toContain("private");
+});
+
+test.each(["{{{", '[{"chat_messages":['])(
+	"a damaged part (%s) is reported and the good one read",
+	async (damaged) => {
+		file("damaged/1.zip", zipOf("conversations.json", damaged));
+		file("damaged/2.zip", await chats("claude"));
+		const result = await readParts("damaged/1.zip", "damaged/2.zip");
+		expect(records(result).length).toBeGreaterThan(0);
+		expect("events" in result && result.events).toContainEqual({
+			type: "failed",
+			reason: "not valid JSON",
+		});
+		expect(JSON.stringify(result)).not.toContain("nothing that can be");
+	},
+);
+
+test.each([
+	["an export without a kind", "export" as const, {}],
+	["another file with one", "codex" as const, { kind: "claude" }],
+	["a field main does not know", "codex" as const, { more: 1 }],
+])("a reply for %s is refused", async (_, source, extra) => {
+	const lying = answering((sent) => ({ id: sent.id, done: true, ...extra }));
+	const reader = createReader({ spawn: lying.start });
+	expect(await reader.read({ ...job, source })).toEqual({
 		error: "The file could not be read.",
 	});
 });

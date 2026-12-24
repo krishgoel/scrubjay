@@ -771,3 +771,18 @@ test("a hashed id is not also counted as the node's key", () => {
 	const events = parse(chat({ "": user(null, "odd") }, { current_node: "" }));
 	expect(events.filter((event) => event.type === "unknown")).toEqual([]);
 });
+
+// A whole large file parsed only to name it needs as much memory again.
+test.each([
+	['[{"mapping":{', "chatgpt"],
+	['[{"uuid":"c","messages":[', "claude"],
+	['[{"uuid":"c","chat_messages":[', "claude"],
+	['{"conversations":[{"mapping" : {', "chatgpt"],
+	['[{"chat_messages":[{"input":{"mapping":{', "claude"],
+	['[{"mapping":{"n":{"chat_messages":[', "chatgpt"],
+	['[{"title":"mapping","chat_messages":[', "claude"],
+])("an export is named from the start of its file: %s", (start, kind) => {
+	expect(exportKind([entry("conversations.json", start)])).toBe(
+		kind as "claude",
+	);
+});

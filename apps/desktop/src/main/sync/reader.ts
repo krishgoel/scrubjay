@@ -100,6 +100,9 @@ export function createReader({
 						return fail("The file could not be read.");
 					if ("done" in parsed.data) {
 						const { kind } = parsed.data;
+						// An export's reply names its kind, and no other does.
+						if (!kind === (job.source === "export"))
+							return fail("The file could not be read.");
 						return end({ events, ...(kind && { kind }) });
 					}
 					if ("error" in parsed.data) return end({ error: parsed.data.error });
