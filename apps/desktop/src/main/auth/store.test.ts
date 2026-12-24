@@ -102,13 +102,42 @@ test("finishing one sign-out doesn't discard a later one", async () => {
 	expect(store.leftover()?.secrets?.email).toBe("later@example.com");
 });
 
-test("retiring says when the secrets couldn't be moved or removed", async () => {
+test("secrets that can't be moved or removed are emptied", async () => {
 	const at = await folder();
 	const store = createStore(at, cipher);
 	store.save(signedIn);
 	await chmod(at, 0o500);
 	try {
+		expect(store.retire()).toBe(true);
+		expect(store.load()).toBeNull();
+		expect(await readFile(join(at, "account"), "utf8")).toBe("");
+	} finally {
+		await chmod(at, 0o700);
+	}
+});
+
+test("retiring says when nothing could be done", async () => {
+	const at = await folder();
+	const store = createStore(at, cipher);
+	store.save(signedIn);
+	await chmod(join(at, "account"), 0o400);
+	await chmod(at, 0o500);
+	try {
 		expect(store.retire()).toBe(false);
+	} finally {
+		await chmod(at, 0o700);
+	}
+});
+
+test("a leftover that can't be deleted stays for later", async () => {
+	const at = await folder();
+	const store = createStore(at, cipher);
+	store.save(signedIn);
+	store.retire();
+	await chmod(at, 0o500);
+	try {
+		expect(() => store.leftover()?.discard()).not.toThrow();
+		expect(store.leftover()?.secrets).toEqual(signedIn);
 	} finally {
 		await chmod(at, 0o700);
 	}

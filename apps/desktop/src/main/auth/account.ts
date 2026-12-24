@@ -28,7 +28,8 @@ export function readConfig(url: unknown, key: unknown): Config | null {
 			key: z.string().startsWith("sb_publishable_"),
 		})
 		.safeParse({ url, key });
-	return config.success ? config.data : null;
+	if (!config.success) return null;
+	return { ...config.data, url: new URL(config.data.url).origin };
 }
 
 type State = DesktopOutput<"auth.state">;
@@ -93,7 +94,8 @@ export function createAccount(options: {
 		const aside = store.leftover();
 		changed();
 		const revoked = (async () => {
-			const confirmed = !session || (await revoke(session));
+			// A file that couldn't be opened stays, to be revoked at a later start.
+			const confirmed = session ? await revoke(session) : !aside;
 			if (confirmed) aside?.discard();
 			return confirmed;
 		})();
