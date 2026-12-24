@@ -1,0 +1,123 @@
+import { randomUUID } from "node:crypto";
+import { type Handlers, UserError } from "../bridge.ts";
+import { Conflict, type Library, type Row, type Table } from "./database.ts";
+import { MEMORY, NOTE } from "./reads.ts";
+
+const CHANGED = "It changed since you opened it.";
+/** What a restore copies from the earlier version. */
+const RESTORED = [
+	"kind",
+	"statement",
+	"about",
+	"project_id",
+	"applies_when",
+	"basis",
+	"status",
+	"valid_from",
+];
+
+/** `changed` is called only once the database has confirmed a change. */
+export function writes(library: Library, changed: () => void): Handlers {
+	// The request id of each save still waiting for an answer, so that saving the
+	// same thing again is recognised as the same save.
+	const unanswered = new Map<string, string>();
+	async function once<Result>(
+		name: string,
+		input: object,
+		work: (requestId: string) => Promise<Result>,
+	) {
+		const key = JSON.stringify([name, input]);
+		const requestId = unanswered.get(key) ?? randomUUID();
+		unanswered.set(key, requestId);
+		const result = await work(requestId);
+		unanswered.delete(key);
+		return result;
+	}
+
+	async function save(
+		name: string,
+		input: { id?: string | undefined; [field: string]: unknown },
+	) {
+		try {
+			const saved = (await library.call(name, { input })) as { id: string };
+			changed();
+			return saved.id;
+		} catch (error) {
+			if (input.id && error instanceof Conflict) throw new UserError(CHANGED);
+			throw error;
+		}
+	}
+
+	async function row(table: Table, params: Record<string, string>) {
+		const [found] = await library.select(table, params);
+		if (!found) throw new UserError("That isn't in your library.");
+		return found;
+	}
+	const memory = (id: string) =>
+		row("memories", { select: MEMORY, id: `eq.${id}` });
+
+	/** Whether the change that was refused as stale is the one already made. */
+	async function alreadyDone(
+		current: Row,
+		input: { id: string; version: number; toVersion?: number },
+	) {
+		if (current.version !== input.version + 1) return false;
+		if (input.toVersion === undefined) return current.status === "withdrawn";
+		const earlier = await row("memory_versions", {
+			select: RESTORED.join(),
+			memory_id: `eq.${input.id}`,
+			version: `eq.${input.toVersion}`,
+		});
+		return RESTORED.every((column) => current[column] === earlier[column]);
+	}
+
+	async function revise(
+		action: "withdraw" | "restore",
+		input: { id: string; version: number; toVersion?: number },
+	) {
+		const { id, version, toVersion } = input;
+		const answer = (await library.call("revise_memory", {
+			input: { id, version, action, to_version: toVersion },
+		})) as { result: string; current: Row };
+		if (
+			answer.result === "conflict" &&
+			!(await alreadyDone(answer.current, input))
+		)
+			throw new UserError(CHANGED);
+		changed();
+		return { memory: await memory(id) };
+	}
+
+	const handlers = {
+		"memories.save": (input) =>
+			once("memory", input, async (request_id) => {
+				const { appliesWhen, validFrom, ...rest } = input;
+				const id = await save("save_memory", {
+					...rest,
+					request_id,
+					applies_when: appliesWhen,
+					valid_from: validFrom,
+				});
+				return { memory: await memory(id) };
+			}),
+		"notes.save": (input) =>
+			once("note", input, async (request_id) => {
+				const id = await save("save_note", { ...input, request_id });
+				const note = await row("notes", { select: NOTE, id: `eq.${id}` });
+				return { note };
+			}),
+		"projects.save": (input) =>
+			once("project", input, async (request_id) => {
+				const id = await save("save_project", { ...input, request_id });
+				return { project: { ...input, id } };
+			}),
+		"memories.withdraw": (input) => revise("withdraw", input),
+		"memories.restore": (input) => revise("restore", input),
+	} satisfies {
+		[Name in keyof Handlers]: (
+			input: Parameters<NonNullable<Handlers[Name]>>[0],
+		) => unknown;
+	};
+	// The rows are unchecked here; the bridge checks every answer against core.
+	return handlers as unknown as Handlers;
+}

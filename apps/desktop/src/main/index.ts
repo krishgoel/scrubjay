@@ -6,6 +6,7 @@ import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
+import { writes } from "./library/writes.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -51,6 +52,7 @@ async function start() {
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
+		...writes(library, () => windows.emit("data.changed", {})),
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
