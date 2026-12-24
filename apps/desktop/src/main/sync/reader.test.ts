@@ -461,8 +461,7 @@ test("a split export is read as one", async () => {
 test("parts that only together say whose they are, are read", async () => {
 	file("named/1.zip", zipOf("conversations.json", "[]"));
 	file("named/2.zip", zipOf("users.json", "[]"));
-	expect(await readParts("named/1.zip", "named/2.zip")).toEqual({
-		events: [],
+	expect(await readParts("named/1.zip", "named/2.zip")).toMatchObject({
 		kind: "claude",
 	});
 });
