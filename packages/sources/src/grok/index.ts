@@ -44,7 +44,7 @@ interface Timed {
 
 /**
  * By time. At a shared time, answers listed before their question are put after
- * it, unless a question of that time already came before them.
+ * it, unless a question of that time, or one still unanswered, came before.
  */
 function inOrder(messages: Timed[]): ImportedPart[] {
 	messages.sort((a, b) => a.at - b.at);
@@ -56,7 +56,14 @@ function inOrder(messages: Timed[]): ImportedPart[] {
 			const other = messages[index]?.part;
 			return other?.role === role && other.saidAt === part.saidAt;
 		};
-		if (part.role === "assistant" && part.saidAt && part.saidAt !== askedAt) {
+		// An answer right after a question is that question's, so it stays.
+		const open = ordered.at(-1)?.role === "user";
+		if (
+			part.role === "assistant" &&
+			part.saidAt &&
+			part.saidAt !== askedAt &&
+			!open
+		) {
 			// Taken as one run, so it is only walked once.
 			let end = i + 1;
 			while (tied("assistant", end)) end++;

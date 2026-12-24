@@ -21,7 +21,7 @@ A ZIP from grok.com data export, holding `prod-grok-backend.json` several folder
 ## Quirks
 
 - `<grok:render>` citation and file card markup is removed from replies and counted, so cited links are not kept. What the user typed is left alone.
-- Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it. At a shared time a question goes before its answer.
+- Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it. At a shared time a question goes before its answer, unless an unanswered question already comes before the answer. A chat that opens with a greeting and has one time throughout can still come out in the wrong order.
 - `modify_time` can lag, so a chat ends at the later of it and its newest message.
 - Images Grok made (`generated_image_urls`) are `[image]`; the pictures are not imported.
 - Reasoning (`thinking_trace`, `agent_thinking_traces`), tool `steps` and `web_search_results` are counted, never imported.
