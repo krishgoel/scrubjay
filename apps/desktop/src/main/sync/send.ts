@@ -92,6 +92,21 @@ function copies(parts: Part[]) {
 	return byId;
 }
 
+/**
+ * Whether one id names two different messages. Copies of one are alike in role,
+ * and each is the longest one's beginning, give or take how it ends.
+ */
+function conflicting(parts: Part[]) {
+	const fullest = copies(parts);
+	return parts.some((part) => {
+		const best = fullest.get(part.externalId) as Part;
+		return (
+			part.role !== best.role ||
+			!best.text.startsWith(part.text.replace(/[\s.\u2026]+$/, ""))
+		);
+	});
+}
+
 /** A meeting listed twice, as one: a copy sent alone would hide the other's. */
 function merged(records: ImportedRecord[]) {
 	const meetings = new Map<string, ImportedRecord[]>();
@@ -408,6 +423,11 @@ export async function send(
 			refused++;
 			continue;
 		}
+		// The database sees this itself, but not once the pieces are apart.
+		if (!whole && listed.some((each) => conflicting(each.parts))) {
+			refused++;
+			continue;
+		}
 		if (!whole) {
 			// New parts are appended: nothing puts one before those stored.
 			const stored = [...ours.values()].map(has);
@@ -425,7 +445,8 @@ export async function send(
 				units.push(each);
 				continue;
 			}
-			const changed = each.parts.filter(
+			// One copy of each message, so that no two pieces hold the same one.
+			const changed = [...copies(each.parts).values()].filter(
 				(part) =>
 					// Of a message in two listings, only the fuller copy is compared.
 					(listed.length === 1 || ours.get(part.externalId) === part) &&
