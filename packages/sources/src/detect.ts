@@ -35,10 +35,34 @@ export const claudeNames = (names: string[]) =>
 const MEMORY = /(^|\/)(memories\.json|memories\/[^/]+\.json)$/;
 const GROK = "prod-grok-backend.json";
 
+const base = (path: string) => path.split("/").at(-1) ?? "";
+const hasMemory = (paths: string[]) =>
+	paths.some((path) => MEMORY.test(path)) && !holds(paths.map(base));
+
 /** Claude's memory export, on its own: nothing in it is imported yet. */
 export const memoryOnly = (paths: string[]) =>
-	paths.some((path) => MEMORY.test(path)) &&
-	!holds(paths.map((path) => path.split("/").at(-1) ?? ""));
+	hasMemory(paths) &&
+	paths.every(
+		(path) =>
+			!path.endsWith(".json") ||
+			MEMORY.test(path) ||
+			base(path) === "users.json",
+	);
+
+const conversations = (name: string) =>
+	name === "conversations.json" || numbered(name);
+
+/** True when a conversations file is there and cannot be read. */
+export const damaged = (entries: ZipEntry[]) =>
+	entries.some((file) => {
+		if (!conversations(file.name)) return false;
+		try {
+			parseJson(file.read());
+			return false;
+		} catch {
+			return true;
+		}
+	});
 
 /** The export a conversations file belongs to, going by what is in it. */
 function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
@@ -66,7 +90,7 @@ export function exportKind(
 	entries: ZipEntry[],
 ): "chatgpt" | "claude" | "grok" | undefined {
 	for (const file of entries) {
-		if (file.name !== "conversations.json" && !numbered(file.name)) continue;
+		if (!conversations(file.name)) continue;
 		const kind = contentOf(file);
 		if (kind) return kind;
 	}
@@ -74,7 +98,7 @@ export function exportKind(
 	if (names.includes(GROK)) return "grok";
 	if (chatgptNames(names)) return "chatgpt";
 	const claude = names.some((name) => CLAUDE.has(name)) && claudeNames(names);
-	return claude || memoryOnly(entries.map((entry) => entry.path))
+	return claude || hasMemory(entries.map((entry) => entry.path))
 		? "claude"
 		: undefined;
 }

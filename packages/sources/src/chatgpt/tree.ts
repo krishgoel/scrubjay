@@ -58,7 +58,8 @@ function anchors(tree: Map<string, Node>) {
 		const walked = new Set<string>();
 		let id = start;
 		let end = known.get(id);
-		while (!end) {
+		// Not `!end`: a key may be the empty string.
+		while (end === undefined) {
 			walked.add(id);
 			const parent = parentOf(tree.get(id));
 			// A missing parent ends the next round, under its own id.
@@ -99,7 +100,7 @@ function everything(tree: Map<string, Node>, time: (id: string) => number) {
 	for (const { id: start } of byTime) {
 		const above: string[] = [];
 		let id: string | undefined = start;
-		while (id && tree.has(id) && !done.has(id)) {
+		while (id !== undefined && tree.has(id) && !done.has(id)) {
 			done.add(id);
 			above.push(id);
 			id = parentOf(tree.get(id));

@@ -87,6 +87,7 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		// A repeated message id gives way to the node's, which cannot repeat.
 		let id = stableId([message.data.id, node], node);
 		if (used.has(id)) id = stableId([node], node);
+		if (!cleanId(message.data.id)) yield unknown("made-id:from-node");
 		used.add(id);
 		spoken.push({
 			externalId: id,

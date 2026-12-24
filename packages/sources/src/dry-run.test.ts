@@ -92,7 +92,8 @@ test("counts an export by kind, role, date and reason, naming nothing", () => {
 			"1\tunrecognised types",
 			"1\tchats with no message times",
 			"1\tchat ids that repeat",
-			"2\tmessage ids that repeat",
+			"0\tmessage ids repeated within one chat (a problem)",
+			"0\tmessage ids found in more than one chat (not a problem)",
 			"2\tskipped:thread-without-messages",
 			"0\tbroken-branch:all-imported",
 			"1\tfailed: mapping: custom",
@@ -188,4 +189,164 @@ test("what cannot be read is said without its name, and nothing is written", () 
 	expect(run(good, other).code).toBe(1);
 	expect(run(good, good, good).code).toBe(1);
 	expect(readdirSync(directory).sort()).toEqual(before.sort());
+});
+
+const claudeChat = (
+	uuid: string | undefined,
+	id: string | undefined,
+	day = 4,
+) => ({
+	uuid,
+	created_at: `2026-03-0${day}T09:00:00Z`,
+	chat_messages: [
+		{
+			uuid: id,
+			sender: "human",
+			created_at: `2026-03-0${day}T09:00:00Z`,
+			content: [{ type: "text", text: "secret" }, { type: "secret-block" }],
+		},
+	],
+});
+
+test("a type name from the file is never printed", () => {
+	const claude = zip("conversations.json", [claudeChat("c", "m")]);
+	const gptPart = zip("conversations.json", [
+		gpt(
+			"c",
+			{
+				b: {
+					parent: null,
+					message: {
+						id: "m",
+						author: { role: "user" },
+						content: {
+							content_type: "text",
+							parts: ["hi", { content_type: "secret-part" }],
+						},
+					},
+				},
+			},
+			{ create_time: T },
+		),
+	]);
+	for (const path of [claude, gptPart])
+		expect(run(path).lines).toContain("1\tunrecognised types");
+});
+
+// Each date is the only one of its kind that reaches that far.
+test.each([
+	["the chat's own start and end", [1, 9], [5], "01", "09"],
+	["its message times", [5, 6], [8, 2], "02", "08"],
+])("dates come from %s", (_, [created, updated], said, earliest, latest) => {
+	const at = (day = 0) => `2026-03-0${day}T09:00:00Z`;
+	const path = zip("conversations.json", [
+		{
+			uuid: "c",
+			created_at: at(created),
+			updated_at: at(updated),
+			chat_messages: said.map((day) => ({
+				uuid: `m${day}`,
+				sender: "human",
+				created_at: at(day),
+				content: [{ type: "text", text: "secret" }],
+			})),
+		},
+	]);
+	expect(run(path).lines).toEqual(
+		expect.arrayContaining([
+			`earliest: 2026-03-${earliest}`,
+			`latest: 2026-03-${latest}`,
+		]),
+	);
+});
+
+// The first ZIP by name says what a folder of them holds.
+test("a folder's ZIPs are read in order of their names", () => {
+	const folder = join(directory, "secret-ordered");
+	mkdirSync(folder);
+	for (const name of ["h", "g", "f", "e", "d", "c", "b", "a"]) {
+		const chats = name === "a" ? [claudeChat("c", "m")] : [gpt("c", pair("m"))];
+		writeFileSync(
+			join(folder, `${name}.zip`),
+			buildZip([{ name: "conversations.json", data: JSON.stringify(chats) }]),
+		);
+	}
+	expect(run(folder).lines[0]).toBe("export: claude");
+});
+
+test("an id in two chats is told apart from one repeated in a chat", () => {
+	const path = zip("conversations.json", [
+		claudeChat("a", "same"),
+		claudeChat("b", "same"),
+	]);
+	expect(run(path).lines).toEqual(
+		expect.arrayContaining([
+			"0\tmessage ids repeated within one chat (a problem)",
+			"1\tmessage ids found in more than one chat (not a problem)",
+		]),
+	);
+});
+
+test("made-up ids are counted, and the shared counts say so", () => {
+	const made = zip("conversations.json", [claudeChat(undefined, undefined)]);
+	const { lines } = run(made, made);
+	expect(lines).toEqual(
+		expect.arrayContaining([
+			"1\tchat ids made up",
+			"1\tmessage ids made up",
+			"1\tchat ids, of 1 and 1 (some ids are made up: proves nothing)",
+			"1\tmessage ids, of 1 and 1 (some ids are made up: proves nothing)",
+		]),
+	);
+	const noId = zip("conversations.json", [
+		gpt("c", { b: node("", null, "user", "secret") }),
+	]);
+	expect(run(noId).lines).toContain("1\tmessage ids made up");
+});
+
+test("a folder's ZIPs are read in any case, and what is skipped is said", () => {
+	const folder = join(directory, "secret-mixed");
+	mkdirSync(folder);
+	mkdirSync(join(folder, "secret-inner"));
+	writeFileSync(
+		join(folder, "a.ZIP"),
+		buildZip([{ name: "conversations.json", data: "[]" }]),
+	);
+	writeFileSync(
+		join(folder, "B.zip"),
+		buildZip([
+			{
+				name: "conversations.json",
+				data: JSON.stringify([claudeChat("c", "m")]),
+			},
+		]),
+	);
+	writeFileSync(join(folder, "secret.txt"), "secret");
+	const { lines } = run(folder);
+	expect(lines).toEqual(
+		expect.arrayContaining([
+			"export: claude",
+			"ZIP files read: 2",
+			"folders inside were not read",
+			"1\tchats: conversation",
+		]),
+	);
+});
+
+test("an unzipped export, and a damaged file, are said to be that", () => {
+	const folder = join(directory, "secret-unzipped");
+	mkdirSync(folder);
+	writeFileSync(join(folder, "conversations.json"), "[]");
+	for (const path of [folder, join(folder, "conversations.json")])
+		expect(run(path).lines).toEqual([
+			"That export is already unzipped. Give the ZIP, or a folder of ZIPs.",
+		]);
+	const damaged = join(directory, "secret-damaged.zip");
+	writeFileSync(
+		damaged,
+		buildZip([{ name: "conversations.json", data: "[{secret" }]),
+	);
+	expect(run(damaged).lines).toEqual([
+		"The conversations file in that export is damaged.",
+	]);
 });

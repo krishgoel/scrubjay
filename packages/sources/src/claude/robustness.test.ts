@@ -679,3 +679,10 @@ test.each([
 		expect(exportKind(entries)).toBe(kind as "grok");
 	},
 );
+
+test("memory beside projects is not memory alone", () => {
+	const entries = [entry("memories.json", []), entry("projects.json", [])];
+	expect(exportKind(entries)).toBe("claude");
+	const events = [...(claude.parse(entries) as Iterable<SourceEvent>)];
+	expect(reasons(events)).toEqual(["no conversations file in this export"]);
+});

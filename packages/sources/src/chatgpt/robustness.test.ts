@@ -41,8 +41,11 @@ const records = (events: SourceEvent[]) =>
 	events.flatMap((e) => (e.type === "record" ? [e.record] : []));
 const texts = (events: SourceEvent[]) =>
 	records(events).flatMap((r) => r.parts.map((p) => p.text));
+// These messages carry no id of their own, which is counted and tested apart.
 const counted = (events: SourceEvent[]) =>
-	events.flatMap((e) => (e.type === "unknown" ? [e.what] : []));
+	events.flatMap((e) =>
+		e.type === "unknown" && e.what !== "made-id:from-node" ? [e.what] : [],
+	);
 const reasons = (events: SourceEvent[]) =>
 	events.flatMap((e) => (e.type === "failed" ? [e.reason] : []));
 
@@ -732,4 +735,33 @@ test.each([
 	expect(
 		[chatgpt.detect(names), claudeNames(names)].filter(Boolean).length,
 	).toBeLessThan(2);
+});
+
+test("a message under an empty key neither hangs nor is lost", () => {
+	const events = parse(
+		chat({ "": user(null, "odd"), u: user(null, "Q"), n: bot("u", "A") }),
+	);
+	expect(texts(events).sort()).toEqual(["A", "Q", "odd"]);
+});
+
+test("taking everything takes a shared ancestor once", () => {
+	const events = parse(
+		chat({
+			u: user(null, "Q"),
+			a: bot("u", "A"),
+			n: bot("u", "B"),
+			x: user("gone", "stray"),
+		}),
+	);
+	expect(reasons(events)).toEqual([]);
+	expect(texts(events).sort()).toEqual(["A", "B", "Q", "stray"]);
+});
+
+test("a message known by its node's key is counted", () => {
+	const events = parse(
+		chat({ u: user(null, "Q"), n: bot("u", "A", { id: "m" }) }),
+	);
+	expect(events.filter((event) => event.type === "unknown")).toEqual([
+		{ type: "unknown", what: "made-id:from-node" },
+	]);
 });
