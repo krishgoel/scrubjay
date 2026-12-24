@@ -15,7 +15,8 @@ permissions:
 concurrency:
   # Pull requests cancel their superseded runs; each push to main gets its own run.
   group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  # Editing only the title or description queues a run instead of cancelling one, which would report a false failure.
+  cancel-in-progress: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
 
 jobs:
   changes:
