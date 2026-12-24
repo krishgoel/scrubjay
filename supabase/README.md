@@ -28,6 +28,16 @@ Do this in order. The login provider comes last, because until the guards exist 
 5. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
 6. Register a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, the client id OpenAI issues on the first sign-in, and any placeholder as the secret.
 
+## Before connecting an AI
+
+An AI you approve holds a token for your account, so check all of these first:
+
+- The Auth version is at least 2.198.0 (`GET /auth/v1/health`, with the publishable key as `apikey`). Older ones let that token change your account and approve other apps. The app won't approve without it.
+- `select * from pg_publication_tables where pubname = 'supabase_realtime';` returns nothing.
+- `select * from pg_policies where schemaname in ('storage', 'realtime');` returns nothing.
+- Only the `public` schema is exposed.
+- MFA factors, manual linking and every other sign-in provider are off.
+
 ## Remove someone's access
 
 Taking a subject off the list only stops new accounts. Also delete their sign-in and sessions:

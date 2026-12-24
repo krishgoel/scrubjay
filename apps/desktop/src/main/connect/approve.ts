@@ -1,0 +1,289 @@
+// Approving an AI, and listing the ones let in. Anyone can send a link or name an app, so
+// nothing is approved without main's own question, and only an address shown there is opened.
+import { randomUUID } from "node:crypto";
+import type { DesktopEvent } from "@scrubjay/core";
+import { z } from "zod";
+import type { createAccount } from "../auth/account.ts";
+import { SignedOut } from "../auth/signed-out.ts";
+import { type Describers, type Handlers, UserError } from "../bridge.ts";
+
+const LINK =
+	/^scrubjay:\/\/oauth\/approve\?authorization_id=([a-z2-7]{32})(?![\s\S])/;
+/** As long as Supabase keeps a request. */
+const LIFETIME = 10 * 60_000;
+const GONE =
+	"That request has expired or isn't known. Start connecting again from the AI.";
+const LOCAL = ["localhost", "127.0.0.1", "[::1]"];
+const APPS = ["cursor:", "vscode:", "vscode-insiders:"];
+/** What the auth server adds to the address the app registered. */
+const ADDED = ["code", "state", "iss"];
+
+type AuthPath = Parameters<ReturnType<typeof createAccount>["auth"]>[0];
+
+const client = z.object({ id: z.string(), name: z.string().default("") });
+const details = z.union([
+	z.object({ redirect_url: z.string() }),
+	z.object({ redirect_uri: z.string(), client }),
+]);
+const consented = z.object({ redirect_url: z.string() });
+const grants = z.array(z.object({ client }));
+const health = z.object({ version: z.string() });
+
+/**
+ * Before 2.198.0 the Auth server let an approved AI's token change the owner's account
+ * and approve other apps.
+ */
+function guarded(version: string) {
+	const [, major, minor, early] =
+		/^v?(\d+)\.(\d+)\.\d+(-.+)?$/.exec(version) ?? [];
+	const at = Number(major) * 1000 + Number(minor);
+	return at > 2198 || (at === 2198 && !early);
+}
+
+/** An address worth asking about: the web, this Mac, or a known editor. */
+function address(text: string) {
+	const url = URL.parse(text);
+	if (!url || url.username || url.password || url.hash || text.length > 500)
+		return null;
+	const local = url.protocol === "http:" && LOCAL.includes(url.hostname);
+	return url.protocol === "https:" || local || APPS.includes(url.protocol)
+		? url
+		: null;
+}
+
+/** Whether `returned` is `shown` with only the auth server's answer added. */
+function leadsTo(shown: URL, returned: string) {
+	const url = URL.parse(returned);
+	if (!url || url.hash) return false;
+	const where = ({ protocol, username, password, host, pathname }: URL) =>
+		JSON.stringify([protocol, username, password, host, pathname]);
+	if (where(url) !== where(shown)) return false;
+	const extra = [...url.searchParams].map((pair) => JSON.stringify(pair));
+	for (const pair of shown.searchParams) {
+		const at = extra.indexOf(JSON.stringify(pair));
+		if (at < 0) return false;
+		extra.splice(at, 1);
+	}
+	return extra.every((pair) => ADDED.includes(JSON.parse(pair)[0]));
+}
+
+/** A name on one line, with nothing hidden in it and no room to say much. */
+function named(name: string) {
+	const clean = [
+		...name
+			.replace(/[\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}]+/gu, " ")
+			.trim(),
+	];
+	if (clean.length > 60) return `${clean.slice(0, 60).join("")}…`;
+	return clean.join("") || "Unnamed app";
+}
+
+type Pending = {
+	request: DesktopEvent<"connect.requested">;
+	authorizationId: string;
+	to: URL;
+	/** Set when the person had let this app in before: there is nothing to consent to. */
+	answer?: string;
+	since: number;
+};
+
+export function createApproval(options: {
+	serverUrl: string | null;
+	account: {
+		state(): { signedIn: boolean };
+		/** Asks the auth server, as the signed-in person. */
+		auth(path: AuthPath, init?: RequestInit): Promise<Response>;
+	};
+	openBrowser: (url: string) => Promise<void>;
+	show: (request: Pending["request"]) => void;
+	changed: () => void;
+	/** For what a link has no window to say in. */
+	tell: (message: string) => void;
+	now?: () => number;
+}) {
+	const { account, now = Date.now } = options;
+	/** One request at a time. */
+	let pending: Pending | null = null;
+	let fetching = false;
+	/** Ids already fetched, so none is offered twice. */
+	const seen = new Set<string>();
+	const current = () => {
+		if (pending && now() - pending.since >= LIFETIME) pending = null;
+		return pending;
+	};
+
+	function take(requestId: string) {
+		const found = current();
+		if (found?.request.requestId !== requestId) throw new UserError(GONE);
+		pending = null;
+		return found;
+	}
+
+	/** The answer to an auth call, or the reason there is none. */
+	async function ask<T>(
+		schema: z.ZodType<T>,
+		path: AuthPath,
+		init?: RequestInit,
+	) {
+		const response = await account.auth(path, init);
+		if ([400, 404].includes(response.status)) throw new UserError(GONE);
+		const body = schema.safeParse(await response.json().catch(() => null));
+		if (!response.ok || !body.success)
+			throw new UserError("Couldn't reach your server. Try again.");
+		return body.data;
+	}
+
+	async function checkServer() {
+		const response = await account.auth("health");
+		const body = health.safeParse(await response.json().catch(() => null));
+		if (response.ok && body.success && guarded(body.data.version)) return;
+		const message =
+			"Your server's Auth version must be 2.198.0 or newer before you connect an AI.";
+		// The sheet only says that it failed.
+		options.tell(message);
+		throw new UserError(message);
+	}
+
+	const consent = (id: string, action: "approve" | "deny") =>
+		ask(consented, `oauth/authorizations/${id}/consent`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ action }),
+		});
+
+	async function fetchRequest(authorizationId: string) {
+		const found = await ask(details, `oauth/authorizations/${authorizationId}`);
+		seen.add(authorizationId);
+		let to: URL | null;
+		let name = "An app you let in before";
+		let answer: string | undefined;
+		if ("redirect_url" in found) {
+			answer = found.redirect_url;
+			const url = URL.parse(answer);
+			for (const key of ADDED) url?.searchParams.delete(key);
+			to = url && address(url.href);
+		} else {
+			to = address(found.redirect_uri);
+			name = found.client.name;
+		}
+		if (!to)
+			throw new UserError(
+				"That app wants to be sent somewhere Scrubjay won't open, so it wasn't offered.",
+			);
+		const request = {
+			requestId: randomUUID(),
+			clientName: name,
+			redirectTo: to.href,
+		};
+		pending = { request, authorizationId, to, since: now() };
+		if (answer) pending.answer = answer;
+		options.show(request);
+	}
+
+	/** A link the Mac handed to the app. Any other shape is ignored. */
+	async function open(link: string) {
+		const id = LINK.exec(link)?.[1];
+		if (!id || seen.has(id)) return;
+		if (!account.state().signedIn)
+			return options.tell(
+				"Sign in to Scrubjay first, then connect the AI again.",
+			);
+		if (fetching || current())
+			return options.tell(
+				"Scrubjay handles one AI at a time. Answer the open request first.",
+			);
+		fetching = true;
+		try {
+			await fetchRequest(id);
+		} catch (error) {
+			// The id is never logged, and neither is what the server said.
+			options.tell(
+				error instanceof UserError ? error.message : "Something went wrong.",
+			);
+		} finally {
+			fetching = false;
+		}
+	}
+
+	const handlers: Handlers = {
+		"connect.info": async () => {
+			if (!options.serverUrl)
+				throw new UserError("This build has no server configured.");
+			return { serverUrl: options.serverUrl };
+		},
+		"connect.list": async () => {
+			if (!account.state().signedIn) {
+				pending = null;
+				return { requests: [], clients: [] };
+			}
+			const waiting = current();
+			const list = await ask(grants, "user/oauth/grants");
+			return {
+				requests: waiting ? [waiting.request] : [],
+				// Nothing records an AI's calls yet, so there are no times to give.
+				clients: list.map(({ client }) => ({
+					clientId: client.id,
+					name: client.name,
+					firstCallAt: null,
+					lastCallAt: null,
+				})),
+			};
+		},
+		"connect.approve": async ({ requestId }) => {
+			const { authorizationId, to, answer } = take(requestId);
+			try {
+				const url =
+					answer ?? (await consent(authorizationId, "approve")).redirect_url;
+				if (!leadsTo(to, url))
+					throw new UserError(
+						"Your server answered with a different address, so Scrubjay didn't open it. Disconnect the app below.",
+					);
+				await options.openBrowser(url);
+			} finally {
+				options.changed();
+			}
+			return {};
+		},
+		"connect.deny": async ({ requestId }) => {
+			const { authorizationId, answer } = take(requestId);
+			// Its address isn't opened: the person said no to being sent there.
+			try {
+				if (!answer) await consent(authorizationId, "deny");
+			} finally {
+				options.changed();
+			}
+			return {};
+		},
+		"connect.revoke": async ({ clientId }) => {
+			const query = new URLSearchParams({ client_id: clientId });
+			const response = await account.auth(`user/oauth/grants?${query}`, {
+				method: "DELETE",
+			});
+			// 404: it was already disconnected.
+			if (!response.ok && response.status !== 404)
+				throw new UserError("Couldn't reach your server. Try again.");
+			options.changed();
+			return {};
+		},
+	};
+
+	const describe: Describers = {
+		"connect.approve": async ({ requestId }) => {
+			const found = current();
+			if (found?.request.requestId !== requestId) {
+				if (!account.state().signedIn) throw new SignedOut();
+				throw new UserError(GONE);
+			}
+			await checkServer();
+			return {
+				message: found.answer
+					? "Let an app you approved before use Scrubjay again?"
+					: `Let “${named(found.request.clientName)}” use Scrubjay?`,
+				detail: `${found.answer ? "" : "That is the name it gives itself. It is not verified.\n\n"}Approving sends you to:\n${found.to.href}\n\nIt will be able to read and add to your meetings, chats, notes and memories.`,
+				action: "Approve",
+			};
+		},
+	};
+
+	return { handlers, describe, open };
+}

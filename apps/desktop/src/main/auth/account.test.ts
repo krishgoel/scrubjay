@@ -569,6 +569,18 @@ test("send refuses other paths and redirects before a token goes anywhere", asyn
 	await expect(account.send("/rest/v1/elsewhere")).rejects.toThrow();
 });
 
+test("auth calls go to the auth server with the person's token, and none signed out", async () => {
+	const { account } = await setUp();
+	await expect(account.auth("user/oauth/grants")).rejects.toThrow(SignedOut);
+	await account.signIn();
+	supabase.state.requests = [];
+	await account.auth("user/oauth/grants");
+	const [sent] = requests("/auth/v1/user/oauth/grants");
+	expect(sent?.headers.get("authorization")).toStartWith(
+		"Bearer server-access-",
+	);
+});
+
 test("a 401 renews once for every caller and repeats once", async () => {
 	const { account } = await setUp();
 	await account.signIn();
