@@ -1,4 +1,6 @@
 // Counts only, never content: bun packages/sources/src/littlebird/report.ts <file>
+// For a closed copy: `immutable` ignores a write-ahead log, so rows Littlebird
+// has not checkpointed yet would be missed.
 import { constants, Database } from "bun:sqlite";
 import { pathToFileURL } from "node:url";
 import type { SourceEvent } from "@scrubjay/core";

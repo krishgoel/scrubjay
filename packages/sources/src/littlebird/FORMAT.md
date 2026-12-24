@@ -1,6 +1,6 @@
 # Littlebird
 
-A local SQLite database, `littlebird.sqlite`. Each table holds one JSON object per row in `data`. Open it read-only; the parser takes the rows, not the file.
+A local SQLite database, `littlebird.sqlite`. Each table holds one JSON object per row in `data`. Open it read-only; the parser takes the rows, not the file. A live database keeps recent rows in its write-ahead log, so `immutable` is only for a closed copy.
 
 Learned from one real database (keys, types and counts only). Last checked 2026-12-24. Littlebird does not document it.
 

@@ -74,6 +74,8 @@ function docText(node: schema.DocNode): string {
 		"blockquote",
 	].includes(node.type);
 	const inner = children.map(docText).join(blocks ? "\n" : "");
+	// A marker with nothing after it would pass for text.
+	if (!inner.trim()) return "";
 	if (node.type === "listItem") return `- ${inner.replace(/\n/g, "\n  ")}`;
 	if (node.type === "heading") return `## ${inner}`;
 	return inner;
@@ -220,8 +222,7 @@ export const littlebird: FileSource<LittlebirdRows> = {
 	detect: (names) => names.includes("littlebird.sqlite"),
 	*parse(rows) {
 		const names = new Map<string, string>();
-		for (const row of rows.projects) {
-			const read = decode(row, schema.project);
+		for (const read of live(rows.projects, schema.project)) {
 			if ("event" in read) yield read.event;
 			else names.set(read.value.id, read.value.name);
 		}

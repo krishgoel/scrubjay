@@ -32,7 +32,12 @@ const docNode: z.ZodType<DocNode> = z.lazy(() =>
 	}),
 );
 
-export const project = z.object({ id: z.string().min(1), name: z.string() });
+export const project = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	deletedAt: text,
+	deleted_at: text,
+});
 
 export const meeting = z.object({
 	...row,
