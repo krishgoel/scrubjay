@@ -100,15 +100,16 @@ export function createAccount(options: {
 	const changed = () => options.onChange(state());
 
 	/**
-	 * Forgets both halves and returns the OpenAI grant left to revoke. Only
-	 * from inside a turn. Signing out also drops the hint for the next sign-in.
+	 * Forgets both halves. Returns the OpenAI grant left to revoke, and whether
+	 * the disk forgot too. Only from inside a turn. Signing out also drops the
+	 * hint for the next sign-in.
 	 */
 	async function end(dropHint = false) {
 		const { tokens, registration } = store.read();
 		// Offline, this still drops the local session.
 		if (hasSession())
 			await supabase?.auth.signOut({ scope: "local" }).catch(() => {});
-		await store
+		const removed = await store
 			.update(({ tokens: _, ...saved }) => {
 				const { idToken, ...kept } = saved.registration ?? { clientId: "" };
 				return {
@@ -118,25 +119,31 @@ export function createAccount(options: {
 				};
 			}, true)
 			// Memory has forgotten. The disk mustn't remember for the next start.
-			.catch(() => store.erase().catch(() => {}));
-		return tokens && registration
-			? { clientId: registration.clientId, refreshToken: tokens.refreshToken }
-			: null;
+			.catch(() => store.erase())
+			.then(
+				() => true,
+				() => false,
+			);
+		const grant =
+			tokens && registration
+				? { clientId: registration.clientId, refreshToken: tokens.refreshToken }
+				: null;
+		return { grant, removed };
 	}
 	/** False if OpenAI never confirmed it. */
-	const revoke = async (grant: Awaited<ReturnType<typeof end>>) =>
-		!grant || openai.revoke(grant.clientId, grant.refreshToken);
+	const revoke = async (
+		grant: Awaited<ReturnType<typeof end>>["grant"] | undefined,
+	) => !grant || openai.revoke(grant.clientId, grant.refreshToken);
 
 	// Supabase ends a session it can no longer renew. It holds its own lock while
 	// saying so, hence the timeout; it also says so when `end` signs it out.
 	supabase?.auth.onAuthStateChange((event) => {
 		if (event !== "SIGNED_OUT") return;
 		setTimeout(async () => {
-			await revoke(
-				await turn(async () =>
-					hasSession() || !store.read().tokens ? null : end(),
-				),
+			const ended = await turn(async () =>
+				hasSession() || !store.read().tokens ? null : end(),
 			);
+			await revoke(ended?.grant);
 			changed();
 		}, 0);
 	});
@@ -244,7 +251,7 @@ export function createAccount(options: {
 					dropped: next && { clientId, refreshToken: next.refreshToken },
 				};
 			if (!next || (identity && identity.sub !== subject)) {
-				const ended = await end();
+				const { grant: ended } = await end();
 				changed();
 				return {
 					token: null,
@@ -272,12 +279,15 @@ export function createAccount(options: {
 		cancel() {
 			attempt?.abort();
 		},
-		/** `revoked` is false if OpenAI never confirmed it. */
+		/**
+		 * `revoked` is false if OpenAI never confirmed it, `removed` if the
+		 * sign-in may still be saved on this Mac.
+		 */
 		async signOut() {
 			attempt?.abort();
-			const grant = await turn(() => end(true));
+			const { grant, removed } = await turn(() => end(true));
 			changed();
-			return { revoked: await revoke(grant) };
+			return { revoked: await revoke(grant), removed };
 		},
 		/** A current OpenAI access token for main's own requests. */
 		async accessToken(): Promise<string | null> {

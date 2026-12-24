@@ -7,9 +7,9 @@ import {
 	test,
 } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createAccount, readConfig } from "./account.ts";
 import { CLIENT_ID, standInOpenAI } from "./stand-in.ts";
 import { standInSupabase } from "./stand-in-supabase.ts";
@@ -191,7 +191,7 @@ test("signing out revokes, forgets, and beats a refresh in flight", async () => 
 	openai.state.refreshDelay = 100;
 	const refreshing = account.accessToken();
 	await Bun.sleep(20);
-	expect(await account.signOut()).toEqual({ revoked: true });
+	expect(await account.signOut()).toEqual({ revoked: true, removed: true });
 	expect(await refreshing).toBeNull();
 	expect(account.state()).toEqual({ signedIn: false, email: null });
 	expect(await saved()).not.toMatch(/access-\d|refresh-\d|eyJ|supabase-/);
@@ -295,12 +295,41 @@ test("signing out when the disk can't be written leaves no saved access", async 
 	const { account, file } = await setUp({ cipher: failing(() => refused) });
 	await account.signIn();
 	refused = /./;
-	expect(await account.signOut()).toEqual({ revoked: true });
+	expect(await account.signOut()).toEqual({ revoked: true, removed: true });
 	// What can't be rewritten is removed, so a restart finds nothing to use.
 	const next = await setUp({ file });
 	expect(next.account.state().signedIn).toBe(false);
 	expect(await session(next.account)).toBeNull();
 	await expect(readFile(file)).rejects.toThrow("ENOENT");
+});
+
+test("signing out says when the saved sign-in couldn't be removed", async () => {
+	const { account, file } = await setUp();
+	await account.signIn();
+	// Nothing in the folder can be written or deleted.
+	await chmod(dirname(file), 0o500);
+	try {
+		expect(await account.signOut()).toEqual({
+			revoked: true,
+			removed: false,
+		});
+		expect(account.state().signedIn).toBe(false);
+	} finally {
+		await chmod(dirname(file), 0o700);
+	}
+});
+
+test("signing out never deletes a sign-in it couldn't read", async () => {
+	const { account, file } = await setUp();
+	await account.signIn();
+	// A locked keychain looks like this, and may open next time.
+	await writeFile(file, "locked");
+	const next = await setUp({ file });
+	expect(await next.account.signOut()).toEqual({
+		revoked: true,
+		removed: false,
+	});
+	expect((await readFile(file)).toString()).toBe("locked");
 });
 
 test("signing out during the server sign-in wins", async () => {

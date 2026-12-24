@@ -90,9 +90,15 @@ export function createStore(file: string, cipher: Cipher) {
 			queue = done.catch(() => {});
 			return done;
 		},
-		/** Removes the file, for when what was forgotten can't be written over. */
+		/**
+		 * Removes the file, for when what was forgotten can't be written over.
+		 * A file that couldn't be read stays: it may only be locked.
+		 */
 		erase() {
-			const done = queue.then(() => rm(file, { force: true }));
+			const done = queue.then(() => {
+				if (unreadable) throw new Error("unreadable");
+				return rm(file, { force: true });
+			});
 			queue = done.catch(() => {});
 			return done;
 		},
