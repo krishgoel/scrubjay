@@ -378,9 +378,9 @@ test("the newest file holding a meeting is the one that is sent", async () => {
 			events: [meeting(name === "new" ? 4 : 2)],
 		}),
 	});
-	await held.on();
-	await held.engine.sync("codex");
-	expect(held.db.read("codex", "m")).toHaveLength(4);
+	await held.engine.pause("pocket", false);
+	await held.engine.sync("pocket");
+	expect(held.db.read("pocket", "m")).toHaveLength(4);
 	expect(held.db.calls).toHaveLength(1);
 });
 
@@ -584,4 +584,64 @@ test("a listing that never ends costs only its own source", async () => {
 	// The stuck one is waited on again, not started again.
 	await held.engine.sync("codex", { asked: true });
 	expect(listings).toBe(1);
+});
+
+test("a thread split over two files arrives in order", async () => {
+	const half = (from: number): SourceEvent => ({
+		type: "record",
+		record: importedRecord.parse({
+			externalId: "a",
+			kind: "conversation",
+			title: "Kettle",
+			startedAt: "2026-03-01T09:00:00Z",
+			parts: [from, from + 1].map((n) => ({
+				externalId: `p${n}`,
+				role: "user",
+				text: "words",
+			})),
+		}),
+	});
+	const held = setup([], {
+		list: async () => ({
+			items: [
+				{ path: "late", root: dir, stamp: "1", modified: 2 },
+				{ path: "early", root: dir, stamp: "1", modified: 1 },
+			],
+			unreadable: 0,
+		}),
+		read: async ({ path }) => ({ events: [half(path === "early" ? 0 : 2)] }),
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	const order = held.db.read("codex", "a").map((p) => p.externalId);
+	expect(order).toEqual(["p0", "p1", "p2", "p3"]);
+});
+
+test("signing out during a call is no failure, and costs no wait", async () => {
+	const held = setup(["a"], {
+		call: async () => {
+			held.who.id = undefined;
+			throw new UserError("Sign in to sync.");
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	held.who.id = "owner-a";
+	expect(held.lastError()).toBeNull();
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a", "a"]);
+});
+
+test("one account's wait does not delay another", async () => {
+	const held = setup(["a"], {
+		call: async () => {
+			throw new Error("offline");
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	held.who.id = "owner-b";
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a", "a"]);
 });

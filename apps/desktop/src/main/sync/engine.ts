@@ -72,7 +72,8 @@ export function createEngine({
 	changed = () => {},
 }: EngineOptions) {
 	const running = new Map<Watched, Promise<void>>();
-	const waits = new Map<Watched, { gap: number; until: number }>();
+	/** By account and source: one account's trouble is not another's. */
+	const waits = new Map<string, { gap: number; until: number }>();
 	/** Sources asked for again while their pass was under way. */
 	const wanted = new Set<Watched>();
 	let stopped = false;
@@ -113,7 +114,14 @@ export function createEngine({
 		let count = 0;
 		let saved = Date.now();
 
-		for (const { path, root, stamp, modified } of items) {
+		// A thread can run over two files, and what is sent second goes after:
+		// conversations go oldest first. Of meetings, the newest comes first.
+		const ordered =
+			kind === "pocket"
+				? items
+				: [...items].sort((a, b) => a.modified - b.modified);
+
+		for (const { path, root, stamp, modified } of ordered) {
 			goOn();
 			const known = source.files[path];
 			const same = known?.stamp === stamp ? known : undefined;
@@ -203,14 +211,20 @@ export function createEngine({
 	}
 
 	async function run(who: string, kind: Watched, asked: boolean) {
+		const key = JSON.stringify([who, kind]);
 		try {
 			await pass(who, kind, asked);
-			waits.delete(kind);
+			waits.delete(key);
 		} catch (error) {
 			// Not errors to show: there is another pass for whoever wants one.
-			if (!(error instanceof Halted || error instanceof AccountChanged)) {
-				const gap = Math.min((waits.get(kind)?.gap ?? 0) * 2, LONGEST_GAP);
-				waits.set(kind, {
+			// A call can also fail because the owner has just signed out.
+			const moot =
+				error instanceof Halted ||
+				error instanceof AccountChanged ||
+				account() !== who;
+			if (!moot) {
+				const gap = Math.min((waits.get(key)?.gap ?? 0) * 2, LONGEST_GAP);
+				waits.set(key, {
 					gap: gap || FIRST_GAP,
 					until: now() + (gap || FIRST_GAP),
 				});
@@ -232,7 +246,8 @@ export function createEngine({
 			return under;
 		}
 		const who = account();
-		const waiting = !asked && now() < (waits.get(kind)?.until ?? 0);
+		const key = JSON.stringify([who, kind]);
+		const waiting = !asked && now() < (waits.get(key)?.until ?? 0);
 		if (stopped || !who || waiting || state.source(who, kind).paused)
 			return Promise.resolve();
 		const next = run(who, kind, asked)
