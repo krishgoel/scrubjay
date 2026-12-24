@@ -65,7 +65,7 @@ select is_empty(
       'revise_memory(jsonb)', 'write_note(jsonb)', 'private.ai_can_read(text)', 'approve_memory(text,integer,integer)',
       'get_pending(jsonb)', 'submit_run(jsonb)',
       'save_memory(jsonb)', 'save_note(jsonb)', 'save_project(jsonb)', 'forget_memory(text,integer)', 'undo_run(text)',
-      'is_connected()', '"fetch"(jsonb)'])
+      'is_connected()', '"fetch"(jsonb)', 'library_size()'])
       and (has_function_privilege('anon', f.oid, 'EXECUTE') or has_function_privilege('authenticated', f.oid, 'EXECUTE'))$$,
   'sessions call no unlisted security definer function');
 select is_empty(
