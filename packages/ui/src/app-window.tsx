@@ -2,6 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { ConnectedAI } from "./connected.tsx";
+import {
+	BackIcon,
+	ChatIcon,
+	ConnectedIcon,
+	MeetingsIcon,
+	MemoryIcon,
+	NotesIcon,
+	ProjectIcon,
+	SearchIcon,
+	SettingsIcon,
+	SourcesIcon,
+	TodayIcon,
+} from "./icons.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
 import { NoteList, NotePage } from "./notes.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
@@ -63,10 +76,26 @@ export function AppWindow({
 
 	// A place opened from outside, such as the menu, must not hide behind a search.
 	const [shown, setShown] = useState(route);
+	// The title bar draws its line only once what is under it has scrolled. A
+	// list keeps its place while a page is over it, and starts afresh otherwise.
+	const section = "id" in list ? `${list.view} ${list.id}` : list.view;
+	const [scrolled, setScrolled] = useState({
+		section,
+		list: false,
+		page: false,
+	});
+	if (scrolled.section !== section)
+		setScrolled({ section, list: false, page: false });
 	if (route !== shown) {
 		setShown(route);
 		setQuery("");
+		setScrolled((now) => ({ ...now, page: false }));
 	}
+	const onScroll = (layer: "list" | "page") => (event: React.UIEvent) => {
+		const box = event.target as HTMLElement;
+		if (box.classList.contains("page-gutter"))
+			setScrolled((now) => ({ ...now, [layer]: box.scrollTop > 0 }));
+	};
 
 	const projects = useLoad(client, loadProjects);
 	const proposed = useLoad(client, loadProposed).data;
@@ -114,6 +143,11 @@ export function AppWindow({
 		onRoute(next);
 	};
 	const covered = isPage(route) || query.trim() !== "";
+	// A page takes focus itself, so keys work in it and nothing wears a ring.
+	const page = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (isPage(route)) page.current?.focus();
+	}, [route]);
 	/** Where the window is by the time something slow finishes. */
 	const latest = useRef(route);
 	latest.current = route;
@@ -125,11 +159,17 @@ export function AppWindow({
 		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
-	const nav = (to: Route, label: string, badge?: string) => (
+	const title = project?.name ?? TITLES[list.view];
+	const nav = (
+		to: Route,
+		Icon: () => React.ReactNode,
+		label: string,
+		badge?: string,
+	) => (
 		<button
 			key={label}
 			type="button"
-			className="row aria-[current=page]:bg-surface-strong aria-[current=page]:font-semibold"
+			className="row nav-row aria-[current=page]:bg-surface-strong"
 			aria-current={
 				to.view === list.view &&
 				("id" in to ? "id" in list && to.id === list.id : true)
@@ -138,9 +178,15 @@ export function AppWindow({
 			}
 			onClick={() => open(to)}
 		>
+			<span className="text-secondary">
+				<Icon />
+			</span>
 			<span className="min-w-0 flex-1 truncate">{label}</span>
 			{badge && (
-				<span className="text-accent-text tabular-nums">{badge} new</span>
+				<span className="caption tabular-nums">
+					{badge}
+					<span className="sr-only"> new</span>
+				</span>
 			)}
 		</button>
 	);
@@ -152,6 +198,8 @@ export function AppWindow({
 			onKeyDown={(event) => {
 				// The sheet closes itself; the same key must not also leave the page.
 				if (event.key !== "Escape" || asking) return;
+				// An open menu takes it, and closes itself.
+				if (document.querySelector(":popover-open")) return;
 				if (query) {
 					setQuery("");
 					// The focused result is about to go.
@@ -159,7 +207,7 @@ export function AppWindow({
 				} else if (isPage(route)) onRoute(list);
 			}}
 		>
-			<div className="flex w-52 shrink-0 flex-col border-line border-r bg-surface">
+			<div className="flex w-52 shrink-0 flex-col border-line border-r">
 				{/* Room for the window's traffic lights. */}
 				<div className="drag h-[52px] shrink-0" />
 				<nav
@@ -167,47 +215,71 @@ export function AppWindow({
 					className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2"
 					onKeyDown={arrowKeys}
 				>
-					{nav({ view: "today" }, "Today")}
-					{nav({ view: "meetings" }, "Meetings")}
-					{nav({ view: "conversations" }, "Conversations")}
-					{nav({ view: "notes" }, "Notes")}
+					{nav({ view: "today" }, TodayIcon, "Today")}
+					{nav({ view: "meetings" }, MeetingsIcon, "Meetings")}
+					{nav({ view: "conversations" }, ChatIcon, "Conversations")}
+					{nav({ view: "notes" }, NotesIcon, "Notes")}
 					{nav(
 						{ view: "memory" },
+						MemoryIcon,
 						"Memory",
 						proposed?.memories.length
 							? `${proposed.memories.length}${proposed.nextCursor ? "+" : ""}`
 							: undefined,
 					)}
-					<h2 className="label">Projects</h2>
+					<h2 className="label px-2">Projects</h2>
 					{projects.failed && (
 						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
 					)}
 					{projects.data?.projects.length === 0 && (
-						<p className="px-2 text-tertiary">None yet.</p>
+						<p className="px-2 text-secondary">None yet.</p>
 					)}
 					{projects.data?.projects.map((p) =>
-						nav({ view: "project", id: p.id }, p.name),
+						nav({ view: "project", id: p.id }, ProjectIcon, p.name),
 					)}
 					<div className="mt-auto pt-4">
-						{nav({ view: "sources" }, "Sources")}
-						{nav({ view: "connected" }, "Connected AI")}
-						{nav({ view: "settings" }, "Settings")}
+						{nav({ view: "sources" }, SourcesIcon, "Sources")}
+						{nav({ view: "connected" }, ConnectedIcon, "Connected AI")}
+						{nav({ view: "settings" }, SettingsIcon, "Settings")}
 					</div>
 				</nav>
 			</div>
-			<main className="flex min-w-0 flex-1 flex-col">
-				<header className="drag page-gutter flex h-[52px] shrink-0 items-center overflow-hidden">
-					<input
-						ref={search}
-						type="search"
-						className="field mx-auto block w-full max-w-[712px]"
-						placeholder="Search or ask…  ⌘K"
-						aria-label="Search or ask"
-						aria-keyshortcuts="Meta+K"
-						maxLength={200}
-						value={query}
-						onChange={(event) => setQuery(event.target.value)}
-					/>
+			<main className="@container flex min-w-0 flex-1 flex-col">
+				<header
+					className={`drag flex h-[52px] shrink-0 items-center gap-2 border-b pr-3 pl-6 ${scrolled[covered ? "page" : "list"] ? "border-line" : "border-transparent"}`}
+				>
+					{isPage(route) && !query.trim() && (
+						<button
+							type="button"
+							className="button button-ghost -ml-1 pl-1.5"
+							onClick={() => onRoute(list)}
+						>
+							<BackIcon />
+							{title}
+						</button>
+					)}
+					<div className="flex-1" />
+					<div className="relative w-60 focus-within:w-80">
+						<span className="pointer-events-none absolute top-1.5 left-2 text-secondary">
+							<SearchIcon />
+						</span>
+						<input
+							ref={search}
+							type="search"
+							className="field peer block w-full pl-7!"
+							placeholder="Search or ask…"
+							aria-label="Search or ask"
+							aria-keyshortcuts="Meta+K"
+							maxLength={200}
+							value={query}
+							onChange={(event) => setQuery(event.target.value)}
+						/>
+						{!query && (
+							<kbd className="caption pointer-events-none absolute top-1.5 right-2 font-sans text-tertiary peer-focus:hidden">
+								⌘K
+							</kbd>
+						)}
+					</div>
 				</header>
 				<div className="relative min-h-0 flex-1">
 					{/*
@@ -217,17 +289,16 @@ export function AppWindow({
 					<div
 						className={`flex h-full flex-col ${covered ? "invisible" : ""}`}
 						inert={covered}
+						onScrollCapture={onScroll("list")}
 					>
 						<div className="page-gutter shrink-0 overflow-hidden pt-2">
-							<h1 className="mx-auto max-w-[712px] px-3 font-bold text-[26px] tracking-tight">
-								{project?.name ?? TITLES[list.view]}
-							</h1>
+							<h1 className="title column px-3">{title}</h1>
 						</div>
 						{list.view === "sources" ||
 						list.view === "connected" ||
 						list.view === "settings" ? (
 							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
-								<div className="mx-auto max-w-[712px] px-3">
+								<div className="column px-3">
 									{list.view === "sources" ? (
 										<Sources client={client} now={now} />
 									) : list.view === "connected" ? (
@@ -264,14 +335,19 @@ export function AppWindow({
 						)}
 					</div>
 					{covered && (
-						<div className="absolute inset-0 flex flex-col">
+						<div
+							ref={page}
+							tabIndex={-1}
+							className="absolute inset-0 flex flex-col outline-none!"
+							onScrollCapture={onScroll("page")}
+						>
 							{query.trim() ? (
 								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
 								<div
 									className="page-gutter h-full overflow-y-auto py-3"
 									onKeyDown={arrowKeys}
 								>
-									<div className="mx-auto max-w-[712px]">
+									<div className="column">
 										<SearchResults
 											client={client}
 											query={query.trim()}
@@ -286,7 +362,6 @@ export function AppWindow({
 									id={route.id}
 									now={now}
 									onOpen={open}
-									onBack={() => onRoute(list)}
 								/>
 							) : route.view === "note" ? (
 								<NotePage
@@ -294,7 +369,6 @@ export function AppWindow({
 									client={client}
 									id={route.id}
 									now={now}
-									onBack={() => onRoute(list)}
 								/>
 							) : route.view === "memory" && "id" in route ? (
 								<MemoryPage
@@ -303,7 +377,6 @@ export function AppWindow({
 									id={route.id}
 									now={now}
 									onOpen={open}
-									onBack={() => onRoute(list)}
 									onForgotten={() => {
 										const now = latest.current;
 										// Forgetting is slow to confirm, and they may have moved on.

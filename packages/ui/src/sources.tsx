@@ -7,7 +7,7 @@ import {
 import { useEffect, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, SOURCE_NAMES } from "./format.ts";
-import { Notice } from "./parts.tsx";
+import { Menu, Notice } from "./parts.tsx";
 import { useAction } from "./use-action.ts";
 
 type Source = DesktopOutput<"sources.list">["sources"][number];
@@ -105,28 +105,13 @@ function SourceRow({
 	return (
 		<li className="list-row">
 			<span className="min-w-0 flex-1">
-				<span className="font-semibold">{SOURCE_NAMES[kind]}</span>
+				<span>{SOURCE_NAMES[kind]}</span>
 				<span
-					className={`selectable block ${problem ? "text-danger-text" : "text-secondary"}`}
+					className={`selectable block text-[12px] ${problem ? "text-danger-text" : "text-secondary"}`}
 				>
 					{state}
 				</span>
 			</span>
-			{!paused && (
-				<button
-					type="button"
-					className="button button-ghost"
-					aria-label={`Pause: ${SOURCE_NAMES[kind]}`}
-					disabled={pausing.busy}
-					onClick={() =>
-						pausing.run(() =>
-							client.call("sources.pause", { kind, paused: true }),
-						)
-					}
-				>
-					Pause
-				</button>
-			)}
 			<button
 				type="button"
 				className="button"
@@ -142,6 +127,21 @@ function SourceRow({
 			>
 				{paused ? "Resume" : lastError ? "Try again" : "Sync now"}
 			</button>
+			{!paused && (
+				<Menu
+					label={`More: ${SOURCE_NAMES[kind]}`}
+					disabled={pausing.busy}
+					items={[
+						{
+							label: "Pause",
+							onSelect: () =>
+								pausing.run(() =>
+									client.call("sources.pause", { kind, paused: true }),
+								),
+						},
+					]}
+				/>
+			)}
 		</li>
 	);
 }

@@ -40,7 +40,7 @@ export function VirtualList<T>({
 		>
 			<ul
 				aria-label={label}
-				className="relative mx-auto max-w-[712px]"
+				className="column relative"
 				style={{ height: list.getTotalSize() }}
 				onKeyDown={arrowKeys}
 			>
