@@ -5,7 +5,8 @@
 	"workspaces": [
 		"apps/*",
 		"packages/*",
-		"site"
+		"site",
+		"supabase/functions"
 	],
 	"scripts": {
 		"build": "bun run --filter '*' --if-present build",
