@@ -6,26 +6,20 @@ import { readFileSync } from "node:fs";
 import { type SourceKind, sourceKind } from "@scrubjay/core";
 import { z } from "zod";
 import { writePrivate } from "../files.ts";
+import { memory } from "./send.ts";
 
 /** Raise when a parser's output changes, so that unchanged files are read again. */
 const PARSERS = 1;
 
 const file = z.object({
 	stamp: z.string(),
-	memory: z.object({
-		records: z.record(
-			z.string(),
-			z.object({
-				digest: z.string(),
-				parts: z.record(z.string(), z.string()).optional(),
-			}),
-		),
-		notes: z.string().optional(),
-	}),
+	memory,
 	/** Something in it was not saved: read again when it changes, or on request. */
 	failed: z.boolean(),
+	/** Something in it is still to be saved: tried again after a wait. */
+	waiting: z.boolean(),
 	misplaced: z.int(),
-	/** Set when the failure may not be the file's: try again from `at`. */
+	/** Read again from `at`, whether or not the file has changed. */
 	retry: z.object({ gap: z.number(), at: z.number() }).optional(),
 });
 const source = z.object({
@@ -33,10 +27,16 @@ const source = z.object({
 	lastSyncedAt: z.string().nullable(),
 	lastError: z.string().nullable(),
 	files: z.record(z.string(), file),
+	/** Which file supplied each meeting. */
+	meetings: z.record(
+		z.string(),
+		z.object({ from: z.string(), at: z.number() }),
+	),
 });
+const sources = z.partialRecord(sourceKind, source);
 const saved = z.object({
 	parsers: z.int(),
-	sources: z.partialRecord(sourceKind, source),
+	accounts: z.record(z.string(), sources),
 });
 
 export type FileState = z.infer<typeof file>;
@@ -46,11 +46,12 @@ function load(path: string): z.infer<typeof saved> {
 	try {
 		const state = saved.parse(JSON.parse(readFileSync(path, "utf8")));
 		if (state.parsers !== PARSERS)
-			for (const { files } of Object.values(state.sources))
-				for (const known of Object.values(files)) known.stamp = "";
+			for (const account of Object.values(state.accounts))
+				for (const { files } of Object.values(account))
+					for (const known of Object.values(files)) known.stamp = "";
 		return { ...state, parsers: PARSERS };
 	} catch {
-		return { parsers: PARSERS, sources: {} };
+		return { parsers: PARSERS, accounts: {} };
 	}
 }
 
@@ -59,14 +60,24 @@ export function openState(path: string) {
 	let writing: Promise<unknown> = Promise.resolve();
 	return {
 		/** Paused until the owner says otherwise: nothing real leaves before. */
-		source(kind: SourceKind): SourceState {
-			state.sources[kind] ??= {
+		source(account: string, kind: SourceKind): SourceState {
+			state.accounts[account] ??= {};
+			const of = state.accounts[account];
+			of[kind] ??= {
 				paused: true,
 				lastSyncedAt: null,
 				lastError: null,
 				files: {},
+				meetings: {},
 			};
-			return state.sources[kind];
+			return of[kind];
+		},
+		/** Every account known here, so that a pause is never undone by signing in. */
+		pauseAll(kind: SourceKind) {
+			for (const account of Object.values(state.accounts)) {
+				const known = account[kind];
+				if (known) known.paused = true;
+			}
 		},
 		save() {
 			const next = writing.then(() =>

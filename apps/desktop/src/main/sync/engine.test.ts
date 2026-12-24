@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importedRecord, type SourceEvent } from "@scrubjay/core";
 import { UserError } from "../bridge.ts";
+import { TooSlow } from "../library/database.ts";
 import { createEngine, type EngineOptions } from "./engine.ts";
 import { type Item, list, roots } from "./files.ts";
 import { NOT_STARTED, STOPPED_ON_FILE, TIMED_OUT } from "./reader.ts";
@@ -42,6 +43,7 @@ function setup(names: string[], more: Partial<EngineOptions> = {}) {
 	const broken = new Set<string>();
 	const reads: string[] = [];
 	const clock = { at: Date.parse("2026-03-02T00:00:00Z") };
+	const who: { id: string | undefined } = { id: "owner-a" };
 	const options = (): EngineOptions => ({
 		state: openState(path),
 		roots: roots(dir),
@@ -58,6 +60,7 @@ function setup(names: string[], more: Partial<EngineOptions> = {}) {
 				: { events: [event(name)] };
 		},
 		call: db.call,
+		account: () => who.id,
 		now: () => clock.at,
 		...more,
 	});
@@ -73,6 +76,7 @@ function setup(names: string[], more: Partial<EngineOptions> = {}) {
 		broken,
 		reads,
 		clock,
+		who,
 		options,
 		engine,
 		on,
@@ -318,4 +322,212 @@ test("what a parser could not read counts, though the rest is saved", async () =
 	await held.engine.sync("codex");
 	expect(held.saved()).toEqual(["codex/a"]);
 	expect(held.lastError()).toBe("Files with something not saved: 1.");
+});
+
+const meeting = (turns: number, title = "Kettle"): SourceEvent => ({
+	type: "record",
+	record: importedRecord.parse({
+		externalId: "m",
+		kind: "meeting",
+		title,
+		startedAt: "2026-03-01T09:00:00Z",
+		parts: Array.from({ length: turns }, (_, n) => ({
+			externalId: `p${n}`,
+			role: "speaker",
+			text: `words ${n}`,
+		})),
+	}),
+});
+
+test("each account has its own memory, and starts paused", async () => {
+	const { engine, on, who, db, reads } = setup(["a"]);
+	await on();
+	await engine.sync("codex");
+	who.id = "owner-b";
+	expect(engine.sources().every((source) => source.paused)).toBe(true);
+	await engine.sync("codex", { asked: true });
+	expect(reads).toEqual(["a"]);
+	await on();
+	await engine.sync("codex");
+	expect(db.calls).toHaveLength(2);
+	who.id = "owner-a";
+	await engine.sync("codex");
+	expect(db.calls).toHaveLength(2);
+});
+
+test("signed out, nothing is read, and a pause reaches every account", async () => {
+	const { engine, on, who, reads } = setup(["a"]);
+	await on();
+	who.id = undefined;
+	await engine.sync("codex", { asked: true });
+	await engine.pause("codex", true);
+	await engine.pause("claude_code", false);
+	who.id = "owner-a";
+	expect(engine.sources().map((source) => source.paused)).toEqual([
+		true,
+		true,
+		true,
+	]);
+	expect(reads).toEqual([]);
+});
+
+test("a change of account mid-pass stops it without an error", async () => {
+	const held = setup(["a", "b"], {
+		changed: () => {
+			held.who.id = "owner-b";
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	held.who.id = "owner-a";
+	expect(held.reads).toEqual(["a"]);
+	expect(held.lastError()).toBeNull();
+});
+
+test("the newest file holding a meeting is the one that is sent", async () => {
+	const held = setup([], {
+		list: async () => ({
+			items: [
+				{ path: "new", stamp: "1", modified: 2 },
+				{ path: "old", stamp: "1", modified: 1 },
+			],
+			unreadable: 0,
+		}),
+		read: async ({ path: name }) => ({
+			events: [meeting(name === "new" ? 4 : 2)],
+		}),
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.db.read("codex", "m")).toHaveLength(4);
+	expect(held.db.calls).toHaveLength(1);
+});
+
+test("what was too slow is tried again, though its file is unchanged", async () => {
+	let slow = true;
+	const db = fakeDatabase();
+	const held = setup(["a"], {
+		call: async (name, args) => {
+			if (slow && name === "import_records") throw new TooSlow("slow");
+			return db.call(name, args);
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.lastError()).toBe("Files not saved yet: 1.");
+	slow = false;
+	await held.engine.sync("codex");
+	expect(db.records.size).toBe(0);
+	held.clock.at += 30_000;
+	await held.engine.sync("codex");
+	expect(db.records.size).toBe(1);
+	expect(held.lastError()).toBeNull();
+});
+
+test("sync now does not wait to try what was too slow", async () => {
+	let slow = true;
+	const db = fakeDatabase();
+	const held = setup(["a"], {
+		call: async (name, args) => {
+			if (slow && name === "import_records") throw new TooSlow("slow");
+			return db.call(name, args);
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	slow = false;
+	await held.engine.sync("codex", { asked: true });
+	expect(db.records.size).toBe(1);
+});
+
+test("an account changed during a send costs no error and no wait", async () => {
+	let switching = true;
+	const db = fakeDatabase();
+	const held = setup(["a"], {
+		call: async (name, args) => {
+			if (switching) held.who.id = "owner-b";
+			return db.call(name, args);
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	switching = false;
+	held.who.id = "owner-a";
+	expect(held.lastError()).toBeNull();
+	await held.engine.sync("codex");
+	expect(db.records.size).toBe(1);
+});
+
+test("files are read again once the parsers change", async () => {
+	const { engine, on, reads, path, options } = setup(["a"]);
+	await on();
+	await engine.sync("codex");
+	const saved = JSON.parse(readFileSync(path, "utf8"));
+	writeFileSync(path, JSON.stringify({ ...saved, parsers: 0 }));
+	await createEngine(options()).sync("codex");
+	expect(reads).toEqual(["a", "a"]);
+});
+
+test("a partly read meeting hides nothing, and is sent whole once read", async () => {
+	let turns = 3;
+	let bad = false;
+	const held = setup(["a"], {
+		read: async () => ({
+			events: bad
+				? [meeting(turns), { type: "failed", reason: "meta.json" }]
+				: [meeting(turns, "Named")],
+		}),
+	});
+	const title = () => held.db.records.get("codex/m")?.title;
+	const pass = async () => {
+		held.clock.at += 21_600_000;
+		await held.engine.sync("codex");
+	};
+	await held.on();
+	bad = true;
+	// Nothing is stored, so what could be read is better than nothing.
+	await pass();
+	expect([held.db.read("codex", "m").length, title()]).toEqual([3, "Kettle"]);
+	turns = 1;
+	held.files.set("a", "2");
+	await pass();
+	expect(held.db.read("codex", "m")).toHaveLength(3);
+	expect(held.lastError()).toBe("Files with something not saved: 1.");
+	// Read well again, with the file's size and time as they were.
+	turns = 3;
+	bad = false;
+	await pass();
+	expect(title()).toBe("Named");
+	expect(held.lastError()).toBeNull();
+});
+
+test("a long chat cut off by a lost connection resumes where it was", async () => {
+	const long: SourceEvent = {
+		type: "record",
+		record: importedRecord.parse({
+			externalId: "a",
+			kind: "conversation",
+			title: "Kettle",
+			startedAt: "2026-03-01T09:00:00Z",
+			parts: Array.from({ length: 5000 }, (_, n) => ({
+				externalId: `p${n}`,
+				role: "user",
+				text: "words",
+			})),
+		}),
+	};
+	const db = fakeDatabase();
+	let imports = 0;
+	const held = setup(["a"], {
+		read: async () => ({ events: [long] }),
+		call: async (name, args) => {
+			if (name === "import_records" && ++imports === 2)
+				throw new Error("offline");
+			return db.call(name, args);
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	await createEngine(held.options()).sync("codex");
+	expect(db.calls.map((c) => c.parts)).toEqual([2000, 2000, 1000]);
 });
