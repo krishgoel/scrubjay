@@ -71,7 +71,7 @@ export function Page({
 	children: React.ReactNode;
 }) {
 	return (
-		<div className="h-full overflow-y-auto px-6 py-3">
+		<div className="page-gutter h-full overflow-y-auto py-3">
 			<div className="mx-auto max-w-[712px] px-3 pb-6">
 				<button
 					type="button"

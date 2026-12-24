@@ -77,7 +77,7 @@ export function SearchResults({
 					<li key={result.id}>
 						<Row
 							title={result.title || result.passage}
-							detail={result.type}
+							detail={result.type.replace(/^./, (c) => c.toUpperCase())}
 							onClick={() => onOpen(routeTo(result))}
 						/>
 					</li>
