@@ -13,6 +13,8 @@ import {
 } from "./memory.ts";
 import { note, noteKind, noteVersion } from "./notes.ts";
 import {
+	httpUrl,
+	pageCursor,
 	project,
 	record,
 	recordKind,
@@ -29,7 +31,9 @@ const call = <Input extends z.ZodType, Output extends z.ZodType>(
 ) => ({ input, output });
 
 const none = z.strictObject({});
-const cursor = z.string().optional();
+const cursor = pageCursor.optional();
+/** An opaque id the main process handed out. */
+const handle = z.string().max(200);
 const nextCursor = z.string().nullable();
 
 const authState = z.strictObject({
@@ -63,13 +67,18 @@ const memoryFull = z.strictObject({
 const memoryResult = z.strictObject({ memory });
 const memoryRef = z.strictObject({ id: memoryId, version });
 const connectRequest = z.strictObject({
-	requestId: z.string(),
+	requestId: handle,
 	clientName: z.string(),
 	/** Where the browser goes after approval. The user must see this. */
 	redirectTo: z.url(),
 });
 const requestRef = connectRequest.pick({ requestId: true });
-const askRef = z.strictObject({ askId: z.string() });
+const askRef = z.strictObject({ askId: handle });
+const clientRef = z.strictObject({ clientId: handle });
+/** An AI tool whose instruction file Scrubjay can add itself to. */
+const instructionsRef = z.strictObject({
+	target: z.enum(["claude_code", "codex"]),
+});
 
 /** Everything the window may ask of the main process. Nothing else is allowed. */
 export const desktopContract = {
@@ -87,11 +96,20 @@ export const desktopContract = {
 	),
 	"record.get": call(
 		z.strictObject({ id: recordId }),
-		z.strictObject({ record: recordWithParts }),
+		// `notes` and `memories` are the ones linked to this record.
+		z.strictObject({
+			record: recordWithParts,
+			notes: z.array(note),
+			memories: z.array(memory),
+		}),
 	),
 	"search.query": call(tools.search.input, tools.search.output),
 	"notes.list": call(
-		z.strictObject({ cursor, kind: noteKind.optional() }),
+		z.strictObject({
+			cursor,
+			kind: noteKind.optional(),
+			project: projectId.optional(),
+		}),
 		z.strictObject({ notes: z.array(note), nextCursor }),
 	),
 	"notes.get": call(
@@ -106,6 +124,7 @@ export const desktopContract = {
 			cursor,
 			kind: memoryKind.optional(),
 			status: memoryStatus.optional(),
+			project: projectId.optional(),
 		}),
 		z.strictObject({ memories: z.array(memory), nextCursor }),
 	),
@@ -129,7 +148,11 @@ export const desktopContract = {
 		memoryResult,
 	),
 	"memories.withdraw": call(memoryRef, memoryResult),
-	"memories.restore": call(memoryRef, memoryResult),
+	"memories.restore": call(
+		memoryRef.extend({ toVersion: version }),
+		memoryResult,
+	),
+	// The main process confirms natively, so a compromised window can't forget alone.
 	"memories.forget": call(memoryRef, none),
 	"memories.approve": call(memoryRef, memoryResult),
 	"runs.list": call(
@@ -150,19 +173,35 @@ export const desktopContract = {
 		none,
 		z.strictObject({ report: importReport.nullable() }),
 	),
+	"connect.info": call(none, z.strictObject({ serverUrl: httpUrl })),
 	"connect.list": call(
 		none,
 		z.strictObject({
 			requests: z.array(connectRequest),
 			clients: z.array(
-				z.strictObject({ clientId: z.string(), name: z.string() }),
+				clientRef.extend({
+					name: z.string(),
+					firstCallAt: timestamp.nullable(),
+					lastCallAt: timestamp.nullable(),
+				}),
 			),
 		}),
 	),
+	// The main process confirms natively, so a compromised window can't approve alone.
 	"connect.approve": call(requestRef, none),
 	"connect.deny": call(requestRef, none),
-	"connect.revoke": call(z.strictObject({ clientId: z.string() }), none),
-	"ask.start": call(z.strictObject({ question: z.string().min(1) }), askRef),
+	"connect.revoke": call(clientRef, none),
+	"connect.previewInstructions": call(
+		instructionsRef,
+		// `file` is for display; the window never names a path.
+		z.strictObject({ file: z.string(), before: z.string(), after: z.string() }),
+	),
+	// Confirmed natively. The main process writes its own text; the window sends none.
+	"connect.applyInstructions": call(instructionsRef, none),
+	"ask.start": call(
+		z.strictObject({ question: z.string().min(1).max(10_000) }),
+		askRef,
+	),
 	"ask.cancel": call(askRef, none),
 	"settings.get": call(none, settings),
 	"settings.save": call(settings, settings),

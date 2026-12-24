@@ -92,6 +92,7 @@ const records = [
 	conversation(11, "littlebird", "Cafe supplier call", 6, cafe, [
 		["Asha", "Deliveries move to Monday from next week."],
 		["Ravi", "Monday works for us."],
+		["Asha", "Always send the flour order by Thursday noon."],
 	]),
 	conversation(12, "claude_code", "Release checklist", 6, tidepool, [
 		["user", "We decided: no releases on Fridays."],
@@ -99,70 +100,126 @@ const records = [
 	]),
 ];
 
-function remembered(
-	n: number,
-	kind: z.input<typeof memory>["kind"],
-	status: z.input<typeof memory>["status"],
-	text: string,
-	source: { record: number; part: number; quote: string } | null,
-) {
+/** Evidence pointing at the part of record `n` that says `quote`. */
+function quoted(n: number, quote: string) {
+	const record = records[n - 1];
+	const part = record?.parts.find((p) => p.text.includes(quote));
+	if (!record || !part) throw new Error(`Record ${n} never says "${quote}"`);
+	return {
+		record_id: record.id,
+		part_id: part.part_id,
+		quote,
+		reported_by: null,
+	};
+}
+
+/** Said in a live chat, so there is no record to quote. */
+const told = {
+	record_id: null,
+	part_id: null,
+	quote: null,
+	reported_by: "claude",
+};
+
+type Stored = z.input<typeof memory>;
+type Draft = Pick<Stored, "kind" | "status" | "basis" | "statement"> & {
+	about?: string;
+	project_id?: string | undefined;
+	/** The wording this one replaced, making it version 2. */
+	was?: string;
+	from?: ReturnType<typeof quoted> | typeof told;
+};
+
+function remembered(n: number, { was, from, ...draft }: Draft) {
+	const created = at(6, "18:00");
+	const writer = { entered: "owner", stated: "claude" } as Record<
+		string,
+		string
+	>;
 	const fields = {
 		id: `mem_${hex(n)}`,
-		kind,
-		statement: text,
 		about: null,
 		project_id: null,
 		applies_when: null,
-		basis: source ? "observed" : "stated",
-		status,
 		valid_from: null,
-		version: 1,
-		written_by: source ? "routine" : "owner",
+		...draft,
+		version: was ? 2 : 1,
+		written_by: writer[draft.basis] ?? "routine",
 	};
-	const created = at(6, "18:00");
-	const reported = { version: 1, reported_at: created };
+	const unexplained = { reason: null, run_id: null, created_at: created };
+	const first = was
+		? [{ ...fields, ...unexplained, version: 1, statement: was }]
+		: [];
 	return {
 		...fields,
 		created_at: created,
 		updated_at: created,
-		evidence: [
-			source
-				? {
-						...reported,
-						record_id: `rec_${hex(source.record)}`,
-						part_id: `part_${source.part}`,
-						quote: source.quote,
-						reported_by: null,
-					}
-				: {
-						...reported,
-						record_id: null,
-						part_id: null,
-						quote: null,
-						reported_by: "claude",
-					},
-		],
-		history: [{ ...fields, reason: null, run_id: null, created_at: created }],
+		evidence: from
+			? [{ ...from, version: fields.version, reported_at: created }]
+			: [],
+		history: [...first, { ...fields, ...unexplained }],
 	};
 }
 
 const memories = [
-	remembered(1, "preference", "active", "Prefers short emails.", {
-		record: 4,
-		part: 7,
-		quote: "I hate long emails",
+	remembered(1, {
+		kind: "preference",
+		status: "active",
+		basis: "observed",
+		statement: "Prefers short emails.",
+		from: quoted(4, "I hate long emails"),
 	}),
-	remembered(2, "fact", "proposed", "Runs Tuesday, Thursday and Sunday.", {
-		record: 5,
-		part: 9,
-		quote: "I can only run on Tuesday, Thursday and Sunday.",
+	remembered(2, {
+		kind: "instruction",
+		status: "proposed",
+		basis: "observed",
+		statement: "Send the flour order by Thursday noon.",
+		project_id: cafe,
+		from: quoted(11, "Always send the flour order by Thursday noon."),
 	}),
-	remembered(3, "decision", "replaced", "Deliveries arrive on Friday.", null),
-	remembered(4, "instruction", "withdrawn", "Reply in Hinglish.", null),
-	remembered(5, "decision", "active", "No releases on Fridays.", {
-		record: 12,
-		part: 21,
-		quote: "no releases on Fridays",
+	remembered(3, {
+		kind: "fact",
+		status: "active",
+		basis: "inferred",
+		statement: "Cannot train on Mondays.",
+		from: quoted(5, "I can only run on Tuesday, Thursday and Sunday."),
+	}),
+	remembered(4, {
+		kind: "fact",
+		status: "active",
+		basis: "entered",
+		statement: "Ravi handles the flour order.",
+		about: "Ravi",
+		project_id: cafe,
+	}),
+	remembered(5, {
+		kind: "decision",
+		status: "active",
+		basis: "observed",
+		statement: "Deliveries arrive on Monday.",
+		was: "Deliveries arrive on Friday.",
+		from: quoted(11, "Deliveries move to Monday"),
+	}),
+	remembered(6, {
+		kind: "decision",
+		status: "replaced",
+		basis: "stated",
+		statement: "The booking page ships with the tide chart.",
+		from: told,
+	}),
+	remembered(7, {
+		kind: "instruction",
+		status: "withdrawn",
+		basis: "stated",
+		statement: "Reply in Hinglish.",
+		from: told,
+	}),
+	remembered(8, {
+		kind: "decision",
+		status: "active",
+		basis: "observed",
+		statement: "No releases on Fridays.",
+		from: quoted(12, "no releases on Fridays"),
 	}),
 ];
 
