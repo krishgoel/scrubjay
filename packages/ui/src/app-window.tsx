@@ -52,6 +52,13 @@ export function AppWindow({
 	);
 	if (!isPage(route) && route !== list) setList(route);
 
+	// A place opened from outside, such as the menu, must not hide behind a search.
+	const [shown, setShown] = useState(route);
+	if (route !== shown) {
+		setShown(route);
+		setQuery("");
+	}
+
 	const projects = useLoad(client, loadProjects);
 	const proposed = useLoad(client, loadProposed).data;
 	const project =
@@ -83,7 +90,11 @@ export function AppWindow({
 	};
 	const covered = isPage(route) || query.trim() !== "";
 	useEffect(() => {
-		if (!covered) opener.current?.focus();
+		const to = opener.current;
+		if (covered || !to) return;
+		opener.current = null;
+		// A search result is gone by now, so its place is the search box.
+		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
 	const nav = (to: Route, label: string, badge?: string) => (
