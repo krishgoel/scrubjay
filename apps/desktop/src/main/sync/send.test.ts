@@ -1,14 +1,7 @@
 import { expect, test } from "bun:test";
 import { type ImportedRecord, importedRecord } from "@scrubjay/core";
-import {
-	AccountChanged,
-	type Call,
-	type Memory,
-	Rejected,
-	send,
-	memory as shape,
-	TooSlow,
-} from "./send.ts";
+import { type Library, Rejected, TooSlow } from "../library/database.ts";
+import { AccountChanged, type Memory, send, memory as shape } from "./send.ts";
 import { fakeDatabase } from "./testing/database.ts";
 
 const at = "2026-03-01T09:00:00Z";
@@ -288,6 +281,7 @@ test("an empty file asks for nothing", async () => {
 	expect(db.calls).toEqual([]);
 });
 
+type Call = Library["call"];
 type Db = ReturnType<typeof fakeDatabase>;
 interface Batch {
 	records: ImportedRecord[];
@@ -647,7 +641,7 @@ test("what is too slow even alone waits for another sync", async () => {
 test("asking what is stored is halved too", async () => {
 	const db = fakeDatabase();
 	const call: Call = async (name, args) => {
-		const asked = args.external_ids as string[] | undefined;
+		const asked = (args as { external_ids?: string[] }).external_ids;
 		if (asked && (asked.length > 1 || asked[0] === "b"))
 			throw new TooSlow("slow");
 		return db.call(name, args);

@@ -6,9 +6,9 @@
 import { createHash } from "node:crypto";
 import type { ImportedNote, ImportedRecord, SourceKind } from "@scrubjay/core";
 import { z } from "zod";
-import { type Call, Rejected, TooSlow } from "./call.ts";
+import { type Library, Rejected, TooSlow } from "../library/database.ts";
 
-export { type Call, Rejected, TooSlow };
+type Call = Library["call"];
 export class AccountChanged extends Error {}
 
 export const memory = z.object({
@@ -274,7 +274,7 @@ export async function send(
 	};
 	const ask: Call = async (name, args) => {
 		sameAccount();
-		const out = await call(name, scrub(args) as Record<string, unknown>);
+		const out = await call(name, scrub(args) as object);
 		sameAccount();
 		return out;
 	};
