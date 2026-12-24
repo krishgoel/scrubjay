@@ -1,4 +1,5 @@
-# Local stack only. Anything not listed keeps the CLI default.
+# Used by the local stack, and pushed to the hosted project (see README.md). `config push` sends only the
+# settings named here; ports and services switched off for the local stack stay local.
 project_id = "scrubjay"
 
 [api]
