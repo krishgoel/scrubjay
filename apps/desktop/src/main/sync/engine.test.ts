@@ -1,12 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-	chmodSync,
-	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
-	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +12,7 @@ import { importedRecord, type SourceEvent } from "@scrubjay/core";
 import { UserError } from "../bridge.ts";
 import { TooSlow } from "../library/database.ts";
 import { createEngine, type EngineOptions } from "./engine.ts";
-import { type Item, list, roots } from "./files.ts";
+import { type Item, roots } from "./files.ts";
 import { NOT_STARTED, STOPPED_ON_FILE, TIMED_OUT } from "./reader.ts";
 import { openState } from "./state.ts";
 import { fakeDatabase } from "./testing/database.ts";
