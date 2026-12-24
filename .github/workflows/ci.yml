@@ -44,6 +44,7 @@ jobs:
               - apps/desktop/src/main/sync/send.ts
               - apps/desktop/src/main/sync/testing/database.ts
               - apps/desktop/src/main/sync/database.sql.test.ts
+              - packages/core/**
               - .github/workflows/ci.yml
       # A change that removes supabase/ leaves nothing to test.
       - id: database
