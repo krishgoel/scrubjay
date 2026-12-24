@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(24);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -76,6 +76,10 @@ select pg_temp.import(array[pg_temp.rec('twice', 'one two')]);
 select is(pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice', 'one two')]) #>> '{records,1,result}',
   'unchanged', 'a meeting listed twice in a batch is judged as a whole');
 
+select pg_temp.import(array[pg_temp.rec('split', 'a b'),
+  jsonb_set(pg_temp.rec('split', 'c d'), '{parts}', '[{"externalId":"2","role":"speaker","text":"c"},{"externalId":"3","role":"speaker","text":"d"}]')]);
+select is(pg_temp.shown('split'), 'a b c d', 'a meeting listed in two pieces keeps the batch''s order');
+
 -- Note pages.
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:2', 'two'),
   pg_temp.note('m:notes:3', 'kestrel'), pg_temp.note('m:summary', 's'), pg_temp.note('c:notes', 'c', 'c'),
@@ -94,6 +98,15 @@ select is(pg_temp.import('{}', array[pg_temp.note('m:notes', 'one')]) #>> '{note
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:3', 'kestrel')]);
 select is(pg_temp.found('kestrel'), 1, 'a page that comes back is restored');
 
+-- A page is judged by what was written, not by every copy or field in the batch.
+select pg_temp.import(array[pg_temp.rec('n1', 'x'), pg_temp.rec('n2', 'x')],
+  array[pg_temp.note('p', '1', 'n1'), pg_temp.note('p:2', 'osprey', 'n1')]);
+select pg_temp.import('{}', array[pg_temp.note('p', '1', 'n1') - 'recordExternalId']);
+select is(pg_temp.found('osprey'), 0, 'a page resent without its record still hides the later ones');
+select pg_temp.import('{}', array[pg_temp.note('q', '1', 'n1'), pg_temp.note('q:2', 'plover', 'n1')]);
+select pg_temp.import('{}', array[pg_temp.note('q', '1', 'n1'), pg_temp.note('q', '1', 'n2')]);
+select is(pg_temp.found('plover'), 1, 'a discarded copy of a note hides nothing');
+
 -- One meeting can be larger than a batch of many records.
 select lives_ok($$select pg_temp.import(array[pg_temp.rec('long', repeat('w ', 4999) || 'w')])$$,
   'one long meeting is accepted whole');
@@ -105,7 +118,7 @@ select pg_temp.as_user('b');
 select pg_temp.import(array[pg_temp.rec('m', 'zulu')], array[pg_temp.note('m:notes', 'z')]);
 select pg_temp.as_user('a');
 select is(pg_temp.shown('m') || ' | ' || pg_temp.notes(),
-  'alpha delta charlie | c:notes c:notes:2 m:notes m:notes:2 m:notes:3 m:summary', 'hides nothing of the first owner''s');
+  'alpha delta charlie | c:notes c:notes:2 m:notes m:notes:2 m:notes:3 m:summary p q q:2', 'hides nothing of the first owner''s');
 
 select * from finish();
 rollback;

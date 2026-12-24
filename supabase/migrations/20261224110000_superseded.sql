@@ -22,7 +22,8 @@ declare
   whole boolean; -- and there is at least one, so this is a full export rather than a piece
   last_position int;
   meeting boolean; -- the batch holds the whole of a stored meeting
-  held text[]; -- the part ids the batch holds for it
+  held jsonb; -- every part the batch holds for it, however many times it is listed
+  pages jsonb := '[]'; -- which note pages were written, and for which record
   superseded int;
   added int;
   updated int;
@@ -72,8 +73,11 @@ begin
     -- conversation can arrive in halves, so nothing of it is ever superseded.
     meeting := coalesce(item ->> 'kind' = 'meeting' and stored.kind = 'meeting'
       and jsonb_array_length(item -> 'parts') > 0, false);
-    held := array(select v ->> 'externalId' from jsonb_array_elements(records) r,
-      jsonb_array_elements(r -> 'parts') v where meeting and r ->> 'externalId' = stored.external_id);
+    held := case when meeting then (
+      select jsonb_agg(v.value order by r.ordinality, v.ordinality)
+      from jsonb_array_elements(records) with ordinality r,
+        jsonb_array_elements(r.value -> 'parts') with ordinality v
+      where r.value ->> 'externalId' = stored.external_id) end;
 
     select not exists (
         select 1 from public.parts p where p.record_id = stored.id and p.external_id not in (
@@ -113,7 +117,7 @@ begin
         p.value ->> 'speaker' as speaker,
         (p.value ->> 'saidAt')::timestamptz as said_at,
         p.value ->> 'text' as text
-      from jsonb_array_elements(item -> 'parts') with ordinality p
+      from jsonb_array_elements(coalesce(held, item -> 'parts')) with ordinality p
       order by p.value ->> 'externalId', p.ordinality desc
     ), matched as (
       select i.external_id, i.batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
@@ -147,7 +151,7 @@ begin
     if meeting then
       update public.parts p set superseded_at = now()
         where p.record_id = stored.id and p.superseded_at is null
-          and not exists (select 1 from unnest(held) h where h = p.external_id);
+          and p.external_id not in (select h ->> 'externalId' from jsonb_array_elements(held) h);
       get diagnostics superseded = row_count;
       content_changed := content_changed or superseded > 0;
     end if;
@@ -214,6 +218,9 @@ begin
       insert into public.note_versions (owner_id, note_id, version, title, body, written_by)
       values (owner, next_note.id, next_note.version, next_note.title, next_note.body, 'import');
     end if;
+    pages := pages || jsonb_build_object('record', next_note.record_id,
+      'name', regexp_replace(item ->> 'externalId', ':[0-9]+$', ''),
+      'page', coalesce(substring(item ->> 'externalId' from ':([0-9]+)$')::numeric, 1));
     note_results := note_results || jsonb_build_object('externalId', item ->> 'externalId',
       'id', coalesce(stored_note.id, next_note.id), 'result', result);
   end loop;
@@ -222,11 +229,10 @@ begin
   -- later ones are superseded, unless the owner or an AI has edited them.
   update public.notes n set superseded_at = now()
   from (
-    select v ->> 'recordExternalId' as record, regexp_replace(v ->> 'externalId', ':[0-9]+$', '') as name,
-      max(coalesce(substring(v ->> 'externalId' from ':([0-9]+)$')::numeric, 1)) as last_page
-    from jsonb_array_elements(notes) v group by 1, 2
+    select w ->> 'record' as record_id, w ->> 'name' as name, max((w ->> 'page')::numeric) as last_page
+    from jsonb_array_elements(pages) w group by 1, 2
   ) b, public.records r
-  where r.source_id = source and r.external_id = b.record and r.kind = 'meeting'
+  where r.owner_id = owner and r.id = b.record_id and r.kind = 'meeting'
     and n.owner_id = owner and n.source_id = source and n.record_id = r.id
     and n.written_by = 'import' and n.superseded_at is null
     and regexp_replace(n.external_id, ':[0-9]+$', '') = b.name
@@ -239,6 +245,7 @@ exception when data_exception or integrity_constraint_violation or program_limit
 end;
 $$;
 
+-- For a meeting, send every current part even when its hash matches: what a batch lacks is superseded.
 create or replace function public.import_state(source_kind text, external_ids text[]) returns jsonb
 language sql stable set search_path = ''
 as $$
