@@ -187,7 +187,7 @@ export function MemoryPage({
 			{draft ? (
 				<EditForm
 					busy={action.busy}
-					failed={action.failed}
+					error={action.error}
 					ready={draft.statement.trim() !== ""}
 					changed={draft.statement !== draft.base.statement}
 					onSave={() =>
@@ -246,7 +246,7 @@ export function MemoryPage({
 					</div>
 					{action.failed && (
 						<p role="alert" className="pt-2 text-danger-text">
-							That didn't work. It may have changed since you opened it.
+							{action.error}
 						</p>
 					)}
 				</>
