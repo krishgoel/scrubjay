@@ -51,6 +51,6 @@ Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<po
 
 Threads with `lastImportedMessageId` were imported from ChatGPT. Littlebird gives them and their messages new version 5 UUIDs derived with an unknown namespace, so ids do not match the export. Message times keep microseconds, which points to the original times being preserved.
 
-`matchChats` counts, for each pair, the messages with the same side and words (ignoring spacing and `[image]` or `[attachment]` markers) within one second, pairing each message once. A Littlebird chat goes with the ChatGPT chat sharing the most, if at least one of those is the user's. Each ChatGPT chat is matched once, and a tie is left unmatched. It returns the Littlebird message ids the ChatGPT copy lacks, such as ones added later.
+`matchChats` counts, for each pair, the messages with the same side and words (ignoring spacing, citation markers and `[image]`, `[file: …]` or `[attachment]` placeholders) within one second, pairing each message once. A Littlebird chat goes with the ChatGPT chat sharing the most, if at least one of those is the user's. Each ChatGPT chat is matched once, and a tie is left unmatched. It returns the Littlebird message ids the ChatGPT copy lacks, such as ones added later.
 
 **Unconfirmed:** this has not been tried against a real ChatGPT export.

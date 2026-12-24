@@ -1,4 +1,5 @@
 import type { ImportedPart, ImportedRecord } from "@scrubjay/core";
+import { cleanMarkers } from "../markers.ts";
 
 // Littlebird gives imported chats new ids but keeps each message's original
 // time, so a message is recognised by the same words from the same side at the
@@ -12,10 +13,13 @@ export interface ChatMatch {
 }
 
 /** Stand-ins for files, which the two sources write differently. */
-const MARKERS = /\[(image|attachment|\d+ attachments)\]/g;
+const MARKERS = /\[(image|attachment|\d+ attachments|file: [^\]\n]{0,300})\]/g;
 
 function key(part: ImportedPart) {
-	const words = part.text.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+	const words = cleanMarkers(part.text)
+		.replace(MARKERS, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 	return words && part.saidAt ? `${part.role}\n${words}` : undefined;
 }
 
