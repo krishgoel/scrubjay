@@ -240,7 +240,7 @@ function* chats(
 			externalId: t.id,
 			kind: "conversation",
 			origin: t.origin,
-			title: (t.title ?? "").slice(0, LIMITS.title),
+			title: cut(t.title ?? "", LIMITS.title),
 			startedAt: t.createdAt,
 			...hint(t.projectId),
 			parts: list.map((entry) => entry.part),

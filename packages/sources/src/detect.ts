@@ -37,12 +37,15 @@ export function exportKind(
 	if (names.some((name) => CLAUDE.has(name)) && claudeNames(names))
 		return "claude";
 	const file = entries.find((entry) => entry.name === "conversations.json");
-	if (!file) return;
+	if (!file) return undefined;
 	try {
 		const list = parseJson(file.read());
 		const first = Array.isArray(list) ? list.find((chat) => chat) : list;
 		if (first && "mapping" in first) return "chatgpt";
 		if (first && ("chat_messages" in first || "messages" in first))
 			return "claude";
-	} catch {}
+	} catch {
+		// Unreadable: the parser that tries it will say so.
+	}
+	return undefined;
 }

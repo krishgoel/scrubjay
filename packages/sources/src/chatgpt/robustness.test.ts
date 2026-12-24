@@ -102,6 +102,12 @@ const cases: Case[] = [
 		[],
 	],
 	[
+		"a nameless upload",
+		{ u: user(null, "Q", { metadata: { attachments: [{}] } }), n: ok },
+		["Q", "A"],
+		["skipped:nameless-file"],
+	],
+	[
 		"a tool message",
 		{ u: q, t: node("u", "tool", words("out")), n: bot("t", "A") },
 		["Q", "A"],
@@ -327,12 +333,15 @@ const cases: Case[] = [
 	],
 ];
 
-test.each(cases)("keeps and counts: %s", (_, mapping, kept, types, extra) => {
-	const events = parse(chat(mapping, extra));
-	expect(reasons(events)).toEqual([]);
-	expect(texts(events)).toEqual(kept);
-	expect(counted(events)).toEqual(types);
-});
+test.each(cases)(
+	"keeps and counts: %s",
+	(_, mapping, kept, types, extra = {}) => {
+		const events = parse(chat(mapping, extra));
+		expect(reasons(events)).toEqual([]);
+		expect(texts(events)).toEqual(kept);
+		expect(counted(events)).toEqual(types);
+	},
+);
 
 describe("ids and times", () => {
 	const ids = (events: SourceEvent[]) =>
@@ -357,12 +366,12 @@ describe("ids and times", () => {
 	});
 
 	test.each([
-		["seconds", T],
-		["milliseconds", T * 1000],
-		["an ISO string", "2026-03-04T09:00:00Z"],
-	])("reads %s", (_, time) => {
+		["seconds", T, "09:00"],
+		["milliseconds", (T - 60) * 1000, "08:59"],
+		["an ISO string", "2026-03-04T09:00:00Z", "09:00"],
+	])("reads %s", (_, time, minute) => {
 		const events = parse(chat({ n: q }, { create_time: time }));
-		expect(records(events)[0]?.startedAt).toBe("2026-03-04T09:00:00.000Z");
+		expect(records(events)[0]?.startedAt).toBe(`2026-03-04T${minute}:00.000Z`);
 	});
 
 	test("a chat with no date takes its messages'; with none it fails", () => {

@@ -1,4 +1,4 @@
-import { cleanMarkers } from "./markers.ts";
+import { cleanMarkers } from "../markers.ts";
 import { attachment, type Message, part } from "./schema.ts";
 
 /** Custom instructions and memory. Counted, never imported. */
