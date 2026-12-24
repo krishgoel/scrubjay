@@ -15,6 +15,7 @@
 	},
 	"dependencies": {
 		"@scrubjay/core": "workspace:*",
+		"@tanstack/react-virtual": "3.15.4",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
 		"react-markdown": "10.1.0"

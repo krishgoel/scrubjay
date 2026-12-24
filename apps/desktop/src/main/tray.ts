@@ -51,7 +51,11 @@ export function createTray(
 	tray.on("double-click", () => windows.open());
 	tray.on("right-click", async () => {
 		const pause = menu.getMenuItemById("pause");
-		if (pause) pause.checked = (await allPaused(call)) ?? pause.checked;
+		// The menu holds Quit, so it can't wait long on whoever answers.
+		const late = new Promise<null>((done) => setTimeout(done, 200, null));
+		if (pause)
+			pause.checked =
+				(await Promise.race([allPaused(call), late])) ?? pause.checked;
 		tray.popUpContextMenu(menu);
 	});
 	return tray;

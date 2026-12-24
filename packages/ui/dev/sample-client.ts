@@ -9,19 +9,59 @@ type Handlers = {
 	[Name in DesktopCall]?: (input: DesktopInput<Name>) => DesktopOutput<Name>;
 };
 
-const newestFirst = [...sample.records].sort(
-	(a, b) => Date.parse(b.started_at) - Date.parse(a.started_at),
-);
+const PAGE = 100;
 
-function handlers(empty: boolean): Handlers {
-	const records = empty ? [] : newestFirst;
+/** The sample records, followed by as many older invented ones as `rows` asks for. */
+function timeline(rows: number) {
+	const base = [...sample.records].sort(
+		(a, b) => Date.parse(b.started_at) - Date.parse(a.started_at),
+	);
+	const oldest = Date.parse("2026-03-01T12:00:00Z");
+	const extra = Array.from({ length: rows }, (_, i) => {
+		const from = base[i % base.length] as (typeof base)[number];
+		return {
+			...from,
+			id: `rec_${(1000 + i).toString(16).padStart(12, "0")}` as typeof from.id,
+			title: `${from.title} ${i + 1}`,
+			started_at: new Date(oldest - i * 3_600_000).toISOString(),
+			ended_at: null,
+		};
+	});
+	return [...base, ...extra];
+}
+
+function handlers(empty: boolean, rows: number): Handlers {
+	const records = empty ? [] : timeline(rows);
 	const memories = empty ? [] : sample.memories;
 	const notes = empty ? [] : sample.notes;
 	return {
-		"timeline.list": () => ({
-			records: records.map(({ parts: _, ...record }) => record),
-			nextCursor: null,
-		}),
+		"timeline.list": ({ cursor, kind, project }) => {
+			const matching = records.filter(
+				(r) =>
+					(!kind || r.kind === kind) && (!project || r.project_id === project),
+			);
+			const from = Number(cursor ?? 0);
+			return {
+				records: matching
+					.slice(from, from + PAGE)
+					.map(({ parts: _, ...record }) => record),
+				nextCursor: from + PAGE < matching.length ? String(from + PAGE) : null,
+			};
+		},
+		"record.get": ({ id }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			return {
+				record: found,
+				notes: notes
+					.filter((note) => note.record_id === id)
+					.map(({ history: _, ...note }) => note),
+				memories: memories
+					.filter((m) => m.evidence.some((e) => e.record_id === id))
+					.map(({ evidence: _, history: __, ...memory }) => memory),
+			};
+		},
+		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
 				.filter((note) => !kind || note.kind === kind)
@@ -35,9 +75,10 @@ function handlers(empty: boolean): Handlers {
 			nextCursor: null,
 		}),
 		"sources.list": () => ({ sources: empty ? [] : sample.sources }),
-		"search.query": ({ query }) => ({
+		"search.query": ({ query, limit }) => ({
 			results: records
 				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+				.slice(0, limit)
 				.map((r) => ({
 					id: r.id,
 					type: r.kind,
@@ -50,8 +91,34 @@ function handlers(empty: boolean): Handlers {
 	};
 }
 
-export function sampleClient(state: SampleState): Client {
-	const table = handlers(state === "empty");
+const ANSWER =
+	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
+
+export function sampleClient(state: SampleState, rows = 0): Client {
+	const table = handlers(state === "empty", rows);
+	const listeners = new Map<string, Set<(event: never) => void>>();
+	const emit = (name: string, event: object) => {
+		for (const listener of listeners.get(name) ?? []) listener(event as never);
+	};
+	/** A pretend answer, a word at a time. */
+	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
+	table["ask.start"] = () => {
+		const askId = `ask_${answers.size + 1}`;
+		const words = ANSWER.split(/(?<= )/);
+		const later = (step: number, run: () => void) => setTimeout(run, 60 * step);
+		answers.set(askId, [
+			...words.map((text, i) =>
+				later(i + 1, () => emit("ask.delta", { askId, text })),
+			),
+			later(words.length + 1, () => emit("ask.done", { askId, error: null })),
+		]);
+		return { askId };
+	};
+	table["ask.cancel"] = (input) => {
+		const { askId } = input as { askId: string };
+		for (const timer of answers.get(askId) ?? []) clearTimeout(timer);
+		return {};
+	};
 	return {
 		async call(name, input) {
 			if (state === "loading") await new Promise(() => {});
@@ -59,6 +126,10 @@ export function sampleClient(state: SampleState): Client {
 			if (state === "error" || !handler) throw new Error(`${name} failed`);
 			return handler(input as never) as never;
 		},
-		on: () => () => {},
+		on(name, listener) {
+			const set = listeners.get(name) ?? new Set();
+			listeners.set(name, set.add(listener));
+			return () => set.delete(listener);
+		},
 	};
 }
