@@ -79,6 +79,8 @@ export function createEngine({
 	const waits = new Map<string, { gap: number; until: number }>();
 	/** Sources asked for again while their pass was under way. */
 	const wanted = new Set<Watched>();
+	/** Being turned on: still off until that has been saved. */
+	const enabling = new Set<Watched>();
 	let stopped = false;
 
 	/** Listings under way. A stuck disk must not be asked twice over. */
@@ -106,7 +108,8 @@ export function createEngine({
 	async function pass(who: string, kind: Watched, asked: boolean) {
 		const source = state.source(who, kind);
 		const goOn = () => {
-			if (stopped || source.paused || account() !== who) throw new Halted();
+			if (stopped || source.paused || enabling.has(kind) || account() !== who)
+				throw new Halted();
 		};
 		// Looked at before every call: a long file takes several.
 		let answers = 0;
@@ -303,8 +306,8 @@ export function createEngine({
 		const who = account();
 		const key = JSON.stringify([who, kind]);
 		const waiting = !asked && now() < (waits.get(key)?.until ?? 0);
-		if (stopped || !who || waiting || state.source(who, kind).paused)
-			return Promise.resolve();
+		const off = enabling.has(kind) || (who && state.source(who, kind).paused);
+		if (stopped || !who || waiting || off) return Promise.resolve();
 		const next = run(who, kind, asked)
 			.finally(() => running.delete(kind))
 			.then(() =>
@@ -323,8 +326,20 @@ export function createEngine({
 			const who = account();
 			// Pausing reaches every account; turning on, only the one signed in.
 			if (paused) state.pauseAll(kind);
-			if (who) state.source(who, kind).paused = paused;
-			await state.save();
+			if (!who) return state.save();
+			const source = state.source(who, kind);
+			source.paused = paused;
+			const watched = kind as Watched;
+			if (!paused) enabling.add(watched);
+			try {
+				await state.save();
+			} catch (error) {
+				// What could not be saved as on stays off.
+				source.paused = true;
+				throw error;
+			} finally {
+				enabling.delete(watched);
+			}
 		},
 		sources(): DesktopOutput<"sources.list">["sources"] {
 			const who = account();

@@ -21,7 +21,9 @@ export async function setPaused(call: Call, paused: boolean) {
 	let kinds: readonly string[] = sourceKind.options;
 	// Resuming turns on only what has synced before: a source is turned on by hand.
 	const list = paused ? null : await call("sources.list", {});
-	if (list?.ok)
+	// Not knowing which those are is no reason to turn on more.
+	if (list && !list.ok) return { checked: true, error: list.error };
+	if (list)
 		kinds = (list.value as DesktopOutput<"sources.list">).sources
 			.filter((source) => source.lastSyncedAt !== null)
 			.map((source) => source.kind);

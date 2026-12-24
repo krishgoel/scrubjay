@@ -727,3 +727,11 @@ test("empty sessions between uploads do not keep an offline pass going", async (
 	await held.engine.sync("codex");
 	expect(held.reads).toEqual(["a", "x", "b", "y", "c"]);
 });
+
+test("nothing runs until turning a source on has been saved", async () => {
+	const { engine, reads } = setup(["a"]);
+	const turning = engine.pause("codex", false);
+	await engine.sync("codex", { asked: true });
+	expect(reads).toEqual([]);
+	await turning;
+});

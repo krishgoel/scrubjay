@@ -53,8 +53,8 @@ export function createSync({
 			// The engine puts what went wrong under the source.
 			.catch(() => {})
 			.then(changed);
-	const all = () => {
-		for (const kind of WATCHED) run(kind);
+	const all = (asked = false) => {
+		for (const kind of WATCHED) run(kind, asked);
 	};
 	const signedIn = () => {
 		if (email() === null) throw new SignedOut();
@@ -77,15 +77,14 @@ export function createSync({
 			try {
 				await engine.pause(kind, paused);
 			} catch {
-				// What could not be saved must not start uploading.
-				if (!paused) await engine.pause(kind, true).catch(() => {});
 				throw new UserError(
 					paused
 						? "Couldn't save the pause, so this source may start again after a restart. Check the disk."
 						: "Couldn't turn this source on. Check the disk.",
 				);
 			}
-			if (!paused) run(kind);
+			// Asked for, so it waits for no earlier pass or retry.
+			if (!paused) run(kind, true);
 			changed();
 			return {};
 		},
@@ -96,8 +95,8 @@ export function createSync({
 		/** At launch and after a sign-in; only sources already on do anything. */
 		start() {
 			clearInterval(timer);
-			timer = setInterval(all, EVERY);
-			all();
+			timer = setInterval(() => all(), EVERY);
+			all(true);
 		},
 		stop() {
 			clearInterval(timer);

@@ -27,6 +27,8 @@ function setup() {
 	const db = fakeDatabase();
 	const who = { email: "a@example.invalid" as string | null };
 	const events: string[] = [];
+	let ending = false;
+	let passes = 0;
 	const record = importedRecord.parse({
 		externalId: "a",
 		kind: "conversation",
@@ -39,8 +41,15 @@ function setup() {
 		data,
 		email: () => who.email,
 		call: db.call,
-		emit: (name: string) => {
+		emit: (name: string, value: unknown) => {
 			events.push(name);
+			if (name === "sync.progress" && (value as { done: boolean }).done)
+				ending = true;
+			// The app says the data changed once a pass is over and saved.
+			if (name === "data.changed" && ending) {
+				ending = false;
+				passes++;
+			}
 		},
 		reader: {
 			read: async () => ({ events: [{ type: "record", record }] }),
@@ -64,7 +73,15 @@ function setup() {
 			.sources;
 	};
 	const codex = async () => (await listed()).find((s) => s.kind === "codex");
-	const settle = () => Bun.sleep(30);
+	/** Until `count` passes are over. With none, long enough to start one. */
+	const settle = async (count = 0) => {
+		const late = Date.now() + 5000;
+		if (!count) return Bun.sleep(30);
+		while (passes < count) {
+			if (Date.now() > late) throw new Error("No pass ended.");
+			await Bun.sleep(5);
+		}
+	};
 	return { db, data, who, events, sync, call, listed, codex, window, settle };
 }
 const resume = { kind: "codex", paused: false };
@@ -95,7 +112,7 @@ test("nothing starts by itself; turning one on syncs it", async () => {
 	]);
 	expect(db.calls).toEqual([]);
 	expect(await call("sources.pause", resume)).toMatchObject({ ok: true });
-	await settle();
+	await settle(1);
 	expect(db.records.size).toBe(1);
 	expect((await codex())?.lastSyncedAt).not.toBeNull();
 	expect(events).toContain("sync.progress");
@@ -130,7 +147,7 @@ test("signed out, turning on and syncing say so", async () => {
 test("a pause that cannot be saved says so", async () => {
 	const { call, data, settle } = setup();
 	await call("sources.pause", resume);
-	await settle();
+	await settle(1);
 	chmodSync(data, 0o500);
 	const reply = await call("sources.pause", { kind: "codex", paused: true });
 	chmodSync(data, 0o700);
@@ -144,10 +161,10 @@ test("a pause that cannot be saved says so", async () => {
 test("a full disk is not reported as a lost library", async () => {
 	const { call, data, codex, settle } = setup();
 	await call("sources.pause", resume);
-	await settle();
+	await settle(1);
 	chmodSync(data, 0o500);
 	await call("sources.sync", { kind: "codex" });
-	await settle();
+	await settle(2);
 	chmodSync(data, 0o700);
 	expect((await codex())?.lastError).toBe(
 		"Couldn't save on this Mac. Check that the disk isn't full.",

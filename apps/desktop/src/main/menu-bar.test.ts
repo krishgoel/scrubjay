@@ -298,9 +298,10 @@ test("the Pause tick shows what is really paused", async () => {
 		failOn = null;
 		expect((await setPaused(call, true)).checked).toBe(true);
 		failOn = "claude";
-		// Unpausing stops halfway: not everything is paused any more.
+		// Unpausing stops halfway: not everything is paused any more. Without a
+		// list it does not start.
 		expect(await setPaused(call, false)).toEqual({
-			checked: false,
+			checked: !canList,
 			error: "Something went wrong.",
 		});
 		paused.clear();
@@ -329,4 +330,14 @@ test("resuming turns on only what has synced before", async () => {
 		return { ok: true, value: { sources } };
 	}, false);
 	expect(asked).toEqual([{ kind: "codex", paused: false }]);
+});
+
+test("resuming without a list turns nothing on", async () => {
+	const asked: string[] = [];
+	const result = await setPaused(async (name) => {
+		asked.push(name);
+		return { ok: false, error: "no list" };
+	}, false);
+	expect(result).toEqual({ checked: true, error: "no list" });
+	expect(asked).toEqual(["sources.list"]);
 });
