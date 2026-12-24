@@ -1,0 +1,165 @@
+-- The app's `forget_memory` and `undo_run`. Both bypass row level security, so every row they reach starts
+-- from a filter on the owner. Approving a proposal is already `approve_memory`.
+
+-- What was answered, so that asking again after a lost answer gets the same one. Ids and counts, never text.
+create table private.done (
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  id text not null,
+  answer jsonb not null,
+  primary key (owner_id, id)
+);
+alter table private.done enable row level security;
+alter table private.done force row level security;
+
+-- Deletes the memory, its history, its evidence and its log, and with them the changes to it that wait or were
+-- rejected, which repeat its words. One the owner approved in its place is its own memory and stays.
+create function public.forget_memory(memory_id text, version int) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner uuid := private.caller(true);
+  stored public.memories;
+  answer jsonb;
+  gone text[];
+begin
+  perform private.lock_writes(owner);
+  select d.answer into answer from private.done d where d.owner_id = owner and d.id = forget_memory.memory_id;
+  if answer is not null then
+    return answer;
+  end if;
+  select * into stored from public.memories m where m.owner_id = owner and m.id = forget_memory.memory_id
+    for update;
+  if stored.id is null then
+    raise sqlstate 'PT404' using message = 'No memory with that id.';
+  end if;
+  if stored.version is distinct from forget_memory.version then
+    raise sqlstate 'PT409' using message = 'That memory has changed.';
+  end if;
+  select array_agg(m.id) into gone from public.memories m
+    where m.owner_id = owner and (m.id = stored.id or (m.replaces = stored.id
+      and not exists (select 1 from public.memory_versions v where v.memory_id = m.id and v.approved)));
+  delete from public.operations o where o.owner_id = owner and o.target_type = 'memory' and o.target_id = any (gone);
+  delete from public.memories m where m.owner_id = owner and m.id = any (gone);
+  answer := jsonb_build_object('id', stored.id);
+  insert into private.done (owner_id, id, answer) values (owner, stored.id, answer);
+  return answer;
+end;
+$$;
+
+-- Takes back what a run did to each thing it touched, unless it has changed since: `left` counts those. What
+-- is restored is the version before the run's latest unbroken writes, so words the owner wrote between two of
+-- them stay. A memory the run added is withdrawn, a note it added is deleted, and a record it skipped waits
+-- again. The run's records that it used stay done.
+create function public.undo_run(run_id text) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner uuid := private.caller(true);
+  answer jsonb;
+  item record;
+  memory public.memories;
+  was public.memory_versions;
+  note public.notes;
+  note_was public.note_versions;
+  before int;
+  undone int := 0;
+  stayed int := 0;
+begin
+  perform private.lock_writes(owner);
+  perform private.hold_imports(owner);
+  select d.answer into answer from private.done d where d.owner_id = owner and d.id = undo_run.run_id;
+  if answer is not null then
+    return answer;
+  end if;
+  if not exists (select 1 from public.runs r where r.owner_id = owner and r.id = undo_run.run_id) then
+    raise sqlstate 'PT404' using message = 'No run with that id.';
+  end if;
+
+  for item in
+    select o.target_type as type, o.target_id as id, max(o.to_version) as last, array_agg(o.to_version) as written
+    from public.operations o
+    where o.owner_id = owner and o.run_id = undo_run.run_id and o.target_type in ('memory', 'note')
+    group by 1, 2
+  loop
+    before := item.last;
+    while before = any (item.written) loop
+      before := before - 1;
+    end loop;
+
+    if item.type = 'memory' then
+      select * into memory from public.memories m where m.owner_id = owner and m.id = item.id for update;
+      continue when memory.id is null;
+      if memory.version <> item.last then
+        stayed := stayed + 1;
+        continue;
+      end if;
+      select * into was from public.memory_versions v
+        where v.owner_id = owner and v.memory_id = item.id and v.version = before;
+      if was.memory_id is null then
+        update public.memories m set status = 'withdrawn', version = m.version + 1, updated_at = now()
+        where m.id = item.id returning * into memory;
+      else
+        -- The quotes the run put behind these words go with it.
+        delete from public.memory_evidence e using public.memory_versions v
+          where e.owner_id = owner and e.memory_id = item.id and v.memory_id = e.memory_id
+            and v.version = e.version and v.version > before and v.wording = was.wording;
+        update public.memories m set kind = was.kind, statement = was.statement, about = was.about,
+          project_id = (select p.id from public.projects p where p.owner_id = owner and p.id = was.project_id),
+          applies_when = was.applies_when, basis = was.basis, status = was.status, valid_from = was.valid_from,
+          written_by = was.written_by, version = m.version + 1, updated_at = now()
+        where m.id = item.id returning * into memory;
+      end if;
+      perform private.log_memory(memory, 'undo', item.last, null, null);
+    else
+      select * into note from public.notes n where n.owner_id = owner and n.id = item.id for update;
+      continue when note.id is null;
+      if note.version <> item.last then
+        stayed := stayed + 1;
+        continue;
+      end if;
+      select * into note_was from public.note_versions v
+        where v.owner_id = owner and v.note_id = item.id and v.version = before;
+      if note_was.note_id is null then
+        delete from public.notes n where n.id = item.id;
+      else
+        update public.notes n set title = note_was.title, body = note_was.body, record_id = note_was.record_id,
+          project_id = (select p.id from public.projects p
+            where p.owner_id = owner and p.id = note_was.project_id),
+          written_by = note_was.written_by, version = n.version + 1, updated_at = now()
+        where n.id = item.id returning * into note;
+        insert into public.note_versions (owner_id, note_id, version, title, body, written_by)
+        values (owner, note.id, note.version, note.title, note.body, note.written_by);
+        insert into public.operations (owner_id, actor, action, target_type, target_id, from_version, to_version)
+        values (owner, private.writer(), 'undo', 'note', note.id, item.last, note.version);
+      end if;
+    end if;
+    update public.operations o set undone_at = now()
+      where o.owner_id = owner and o.run_id = undo_run.run_id and o.target_id = item.id;
+    undone := undone + 1;
+  end loop;
+
+  -- A record a later run was handed is that run's to decide.
+  for item in
+    select o.id as operation, r.id, r.run_id = o.run_id as held
+    from public.operations o join public.records r on r.id = o.target_id and r.owner_id = o.owner_id
+    where o.owner_id = owner and o.run_id = undo_run.run_id and o.action = 'skip'
+  loop
+    -- One with no run has a new message, and waits already.
+    if item.held is false then
+      stayed := stayed + 1;
+      continue;
+    end if;
+    update public.records r set processed_at = null, run_id = null where r.id = item.id;
+    update public.operations o set undone_at = now() where o.id = item.operation;
+    undone := undone + 1;
+  end loop;
+
+  update public.runs r set status = 'undone', batch = null, finished_at = coalesce(r.finished_at, now())
+    where r.id = undo_run.run_id;
+  answer := jsonb_build_object('run_id', undo_run.run_id, 'undone', undone, 'left', stayed);
+  insert into private.done (owner_id, id, answer) values (owner, undo_run.run_id, answer);
+  return answer;
+end;
+$$;
+
+grant execute on function public.forget_memory(text, int), public.undo_run(text) to authenticated;
