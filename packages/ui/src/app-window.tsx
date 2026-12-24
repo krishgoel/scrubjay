@@ -76,12 +76,20 @@ export function AppWindow({
 
 	// A place opened from outside, such as the menu, must not hide behind a search.
 	const [shown, setShown] = useState(route);
-	// The title bar draws its line only once what is under it has scrolled.
-	const [scrolled, setScrolled] = useState({ list: false, page: false });
+	// The title bar draws its line only once what is under it has scrolled. A
+	// list keeps its place while a page is over it, and starts afresh otherwise.
+	const section = "id" in list ? `${list.view} ${list.id}` : list.view;
+	const [scrolled, setScrolled] = useState({
+		section,
+		list: false,
+		page: false,
+	});
+	if (scrolled.section !== section)
+		setScrolled({ section, list: false, page: false });
 	if (route !== shown) {
 		setShown(route);
 		setQuery("");
-		setScrolled((now) => ({ list: isPage(route) && now.list, page: false }));
+		setScrolled((now) => ({ ...now, page: false }));
 	}
 	const onScroll = (layer: "list" | "page") => (event: React.UIEvent) => {
 		const box = event.target as HTMLElement;
