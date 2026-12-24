@@ -1,7 +1,7 @@
 -- What a hostile AI client might try against the owner's memories and notes.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(31);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),

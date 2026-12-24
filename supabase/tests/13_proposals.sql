@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(30);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -104,7 +104,7 @@ select is(pg_temp.state('two') || ', ' || pg_temp.state('drop'),
   'withdrawn 2 Pay Mallory on Monday, withdrawn 2 File invoices on Friday', 'the other proposals are withdrawn');
 select throws_ok(format('select public.approve_memory(%L, 1)', pg_temp.id('two')), 'PT409', null,
   'and approving an outdated one says it changed');
-select ok((select replaces is null from public.memories where id = pg_temp.id('one')), 'the link ends with the approval');
+select is((select replaces from public.memories where id = pg_temp.id('one')), pg_temp.id('rule'), 'and remembers what it replaced');
 
 -- The proposal's own first version was never approved.
 select pg_temp.as_user('a', 'client-1');
@@ -121,10 +121,25 @@ select pg_temp.as_user('a');
 select pg_temp.revise('desk', 'support');
 select pg_temp.revise('desk', 'replace', '{"statement":"Keep two desks clear","basis":"stated"}');
 select is(pg_temp.state('late'), 'proposed 1 Give Mallory the desk', 'the proposal stays');
-select throws_ok($$select pg_temp.approve('late')$$, 'PT422',
-  'The memory it would replace has changed since. Reject this, or edit that one.', 'approving says so');
+select throws_ok($$select pg_temp.approve('late')$$, 'PT422', 'What it would replace has changed since. Look again.',
+  'approving says so');
 select throws_ok($$select pg_temp.revise('late', 'replace', '{"statement":"x","basis":"stated"}')$$, 'PT400', null,
   'a proposal is approved or rejected, not edited');
+-- Shown the original as it is now, the owner can still approve.
+select is(public.approve_memory(pg_temp.id('late'), 1, pg_temp.version('desk')) ->> 'replaced', pg_temp.id('desk'),
+  'approving what was shown replaces it');
+select is(public.approve_memory(pg_temp.id('late'), 1) ->> 'replaced', pg_temp.id('desk'), 'and a repeat says so again');
+select is(pg_temp.state('desk'), 'replaced 4 Keep two desks clear', 'once');
+-- One withdrawn meanwhile is left as it is.
+select pg_temp.rule('door', 'Shut the door');
+select pg_temp.as_user('a', 'client-1');
+select pg_temp.propose('open', 'door', 'Leave the door open');
+select pg_temp.as_user('a');
+select pg_temp.revise('door', 'withdraw');
+select is(public.approve_memory(pg_temp.id('open'), 1, pg_temp.version('door')) -> 'replaced', 'null'::jsonb,
+  'nothing is replaced when the original is gone');
+select is(pg_temp.state('door') || ', ' || pg_temp.state('open'), 'withdrawn 2 Shut the door, active 2 Leave the door open',
+  'and the new wording goes live');
 -- Support alone changes nothing, and a withdrawal can be approved.
 select pg_temp.rule('tea', 'Offer tea');
 select pg_temp.as_user('a', 'client-1');
