@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(32);
+select plan(34);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -122,6 +122,26 @@ set local role authenticated;
 -- core counts a passage as JavaScript does, where an emoji is two.
 select ok(length(p) + regexp_count(p, '[\U00010000-\U0010FFFF]') between 100 and 200, 'a passage of emoji fits core''s limit')
 from (select public.search('{"query":"cypress"}') #>> '{results,0,passage}' as p) x;
+
+-- Right after a first import the statistics say nothing, or that the table is empty. Run last: it clears it.
+reset role;
+delete from public.parts;
+analyze public.parts;
+insert into public.records (id, source_id, external_id, kind, started_at)
+  select 'rec_1' || lpad(i::text, 11, '0'), 'src_000000000001', 'bulk' || i, 'conversation', '2024-01-01'
+  from generate_series(1, 2000) i;
+insert into public.parts (record_id, external_id, position, role, text)
+  select 'rec_1' || lpad((1 + i % 2000)::text, 11, '0'), 'bulk' || i, i, 'user', 'the rowan ' || i
+  from generate_series(1, 20000) i;
+set local role authenticated;
+set local statement_timeout = '600ms';
+select is(jsonb_array_length(public.search('{"query":"the"}') -> 'results'), 8, 'fast while the table is recorded as empty');
+reset role;
+analyze public.parts;
+analyze public.records;
+set local role authenticated;
+select is(jsonb_array_length(public.search('{"query":"the"}') -> 'results'), 8, 'and once it has been analyzed');
+set local statement_timeout = 0;
 
 select * from finish();
 rollback;

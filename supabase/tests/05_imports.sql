@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(70);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -218,6 +218,12 @@ select results_eq($$select external_id, project_id from public.records where ext
   $$values ('h-deep', 'proj_00000000000b'), ('h-name', 'proj_00000000000c'), ('h-slash', 'proj_00000000000b'),
     ('h-top', 'proj_00000000000a')$$,
   'a folder goes to the project with the longest matching path');
+select pg_temp.import(array[pg_temp.rec('h-late', '{}')]);
+select pg_temp.import(array[pg_temp.rec('h-late', '{}', '{"projectHint":{"name":"named"}}')]);
+select is((select project_id from public.records where external_id = 'h-late'), 'proj_00000000000c',
+  'a later hint files a record that had no project');
+select pg_temp.import(array[pg_temp.rec('h-late', '{}', '{"projectHint":{"folder":"/work/home"}}')]);
+select is((select project_id from public.records where external_id = 'h-late'), 'proj_00000000000c', 'and never moves it');
 create temp table crowd as select pg_temp.rec('crowd', '{}', jsonb_build_object('participants',
   (select jsonb_agg('p' || i) from generate_series(1, 200) i))) as first,
   pg_temp.rec('crowd', '{}', '{"participants":["extra"]}') as second;
@@ -230,6 +236,36 @@ from unnest(array[pg_temp.rec('bad', '{}', '{"kind":"banana"}'), pg_temp.rec('ba
   pg_temp.rec('bad', '{}', '{"parts":"none"}')]) bad;
 select throws_ok($$select pg_temp.import('{}', array[pg_temp.note('bad', 'x') - 'title'])$$, 'PT400', null,
   'and so is a bad note');
+
+-- A cut-off copy of a message never replaces the whole one.
+create function pg_temp.said(record text, variadic texts text[]) returns text language plpgsql as $$
+begin
+  perform pg_temp.import(array[pg_temp.rec(record, array(select pg_temp.part('p', t) from unnest(texts) t))]);
+  return pg_temp.transcript(record);
+end $$;
+select pg_temp.said('cut', E'the full\nlong message');
+select is(pg_temp.said('cut', t), E'the full\nlong message', 'kept against ' || quote_literal(t))
+from unnest(array['the full', E'the full\n ', ' ', '']) t;
+select is(pg_temp.said('cut', 'the full long message, edited'), 'the full long message, edited', 'an edit still lands');
+select is(pg_temp.said('two', 'the', 'the whole thing'), 'the whole thing', 'of two copies in a batch the longer counts');
+select is(pg_temp.said('two2', 'the whole thing', 'the '), 'the whole thing', 'whichever comes first');
+select throws_ok($$select pg_temp.said('clash', 'walnut', 'cedar')$$, 'PT400',
+  'A record holds two different messages with one id.', 'two different messages with one id are refused, not dropped');
+select pg_temp.import(array[pg_temp.rec('sp2', array[pg_temp.part('p', 'hi') || '{"speaker":"Ada"}',
+  pg_temp.part('p', 'hi') || '{"speaker":"Bo"}'])]);
+select is((select p.speaker from public.parts p join public.records r on r.id = p.record_id where r.external_id = 'sp2'),
+  'Bo', 'otherwise the last copy counts');
+
+-- Nothing empty or missing erases what is there.
+select pg_temp.import(array[pg_temp.rec('keep', array[pg_temp.part('p', 'hi')],
+  '{"title":"","startedAt":"2026-01-01T10:00:00Z"}')]);
+select is((select title from public.records where external_id = 'keep'), 'Fence', 'an empty title keeps the title');
+select pg_temp.import('{}', array[pg_temp.note('r1', '')]);
+select is((select body from public.notes where external_id = 'r1'), 'last', 'an empty note body keeps the body');
+select pg_temp.import('{}', array[pg_temp.note('s1', 'longer', 'summary')]);
+select ok((select record_id is not null from public.notes where external_id = 's1'), 'a note keeps its record');
+select throws_ok($$select pg_temp.import('{}', array(select pg_temp.note(i::text, 'x') from generate_series(1, 101) i))$$,
+  'PT400', null, 'too many notes are refused');
 
 -- A second user with the same ids gets rows of their own.
 select pg_temp.import('{}', array[pg_temp.note('w', 'waiting', 'summary', 'w-record')]);

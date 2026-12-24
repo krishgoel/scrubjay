@@ -23,7 +23,7 @@ $$;
 -- `records` and `notes` are arrays of core's importedRecord and importedNote. A part's position is its index,
 -- and a batch holding every part already stored sets the order; otherwise new parts go after the stored ones,
 -- which is how a record too big for one batch arrives. Importing only adds and changes: nothing is removed, an
--- empty value never replaces a full one, and an unchanged row is not rewritten.
+-- empty value never replaces a full one, a message is never cut short, and an unchanged row is not rewritten.
 create function public.import_records(source_kind text, records jsonb default '[]', notes jsonb default '[]')
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -112,6 +112,16 @@ begin
     next.started_at := least(stored.started_at, (item ->> 'startedAt')::timestamptz);
     next.ended_at := greatest(stored.ended_at, (item ->> 'endedAt')::timestamptz);
 
+    -- Copies of one message in a batch are one only if each is the beginning of the longest, which is kept.
+    if exists (
+      select 1 from (
+        select p ->> 'text' as text, first_value(p ->> 'text') over (partition by p ->> 'externalId'
+          order by length(p ->> 'text') desc nulls last) as longest
+        from jsonb_array_elements(item -> 'parts') p) c
+      where not starts_with(c.longest, rtrim(c.text, E' \t\r\n'))) then
+      raise sqlstate 'PT400' using message = 'A record holds two different messages with one id.';
+    end if;
+
     with incoming as (
       select distinct on (p.value ->> 'externalId')
         p.value ->> 'externalId' as external_id,
@@ -119,12 +129,15 @@ begin
         p.value ->> 'role' as role,
         p.value ->> 'speaker' as speaker,
         (p.value ->> 'saidAt')::timestamptz as said_at,
-        p.value ->> 'text' as text
+        first_value(p.value ->> 'text') over (partition by p.value ->> 'externalId'
+          order by length(p.value ->> 'text') desc nulls last) as text
       from jsonb_array_elements(item -> 'parts') with ordinality p
       order by p.value ->> 'externalId', p.ordinality desc
     ), matched as (
       select i.external_id, i.batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
-        coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
+        coalesce(i.said_at, p.said_at) as said_at,
+        -- A cut-off copy, blank or empty included, never replaces the whole message: parts keep no history.
+        case when starts_with(p.text, rtrim(i.text, E' \t\r\n')) then p.text else i.text end as text,
         p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
         p.said_at as old_said_at, p.text as old_text
       from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
@@ -235,9 +248,11 @@ $$;
 -- core's `search` tool. Security definer because under row level security Postgres cannot use the search
 -- indexes (`@@` is not leakproof). Ranks 500 matching messages, the newest outside routine threads first,
 -- which bounds a common word.
+-- Right after a first import the table statistics are stale, or say it is empty. A nested loop chosen on that
+-- basis rescans thousands of matches per row, so it is off.
 create function public.search(input jsonb) returns jsonb
 language plpgsql stable security definer set search_path = ''
-set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off
+set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off set enable_nestloop = off
 as $$
 declare
   owner uuid := private.caller(false);
@@ -289,7 +304,7 @@ begin
     -- The owner is checked by the joins to `eligible` below, and nothing else leaves this step.
     select p.id, p.record_id from public.parts p
     where to_tsvector('simple', left(p.text, 100000)) @@ loose
-  ), newest as (
+  ), newest as materialized (
     select p.id, p.record_id, p.text
     from (
       select m.id from matched m join eligible e on e.id = m.record_id
