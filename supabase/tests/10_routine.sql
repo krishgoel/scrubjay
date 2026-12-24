@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(37);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -183,8 +183,9 @@ select pg_temp.as_user('b', 'client-1');
 select pg_temp.submit(pg_temp.pending());
 select is(pg_temp.pending() ->> 'run_id', pg_temp.pending() ->> 'run_id', 'and so is an empty one');
 reset role;
+-- Two: the one whose record the other client then took, and the one just closed.
 select is((select count(*) from public.runs where owner_id = 'bbbbbbbb-0000-0000-0000-00000000000b' and actor = 'client-1'),
-  1::bigint, 'no run is added for having nothing to do');
+  2::bigint, 'no run is added for having nothing to do');
 
 -- A reused run marks only what it offered last.
 set local role authenticated;
@@ -213,6 +214,22 @@ select pg_temp.import(array[pg_temp.untimed('before', now() - interval '1 year',
 select is((select string_agg(external_id || ' ' || (processed_at is null), ', ' order by external_id) from public.records
   where external_id in ('before', 'since')), 'before false, since true',
   'an old meeting stays history; one from after the first delivery is pending again');
+
+-- Two chats of one client overlap. The first never saw what arrived in between, so cannot mark it.
+select pg_temp.later();
+select pg_temp.as_user('a');
+select pg_temp.import(array[pg_temp.rec('grew', now(), array[pg_temp.part('p1', 'one', now())])]);
+select pg_temp.as_user('a', 'client-7');
+create temp table first as select pg_temp.pending() as r;
+select is(pg_temp.pending() ->> 'run_id', (select r ->> 'run_id' from first), 'asking again, unchanged, is the same run');
+select pg_temp.as_user('a');
+select pg_temp.import(array[pg_temp.rec('grew', now(), array[pg_temp.part('p2', 'two', now())]),
+  pg_temp.rec('arrived', now(), array[pg_temp.part('p1', 'three', now())])]);
+select pg_temp.as_user('a', 'client-7');
+select isnt(pg_temp.pending() ->> 'run_id', (select r ->> 'run_id' from first), 'a changed batch is a new run');
+select pg_temp.submit(r) from first;
+select is((select count(*) from public.records where external_id in ('grew', 'arrived') and processed_at is null), 2::bigint,
+  'the earlier chat marks neither what grew nor what arrived');
 
 select * from finish();
 rollback;

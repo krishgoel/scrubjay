@@ -75,18 +75,19 @@ begin
     where r.owner_id = owner and r.processed_at is null and r.origin <> 'routine'
       and exists (select 1 from public.parts p where p.record_id = r.id and p.superseded_at is null);
   ids := coalesce(ids, '{}');
-  -- A client keeps one open run, and one for having nothing to do, so asking again adds no rows.
+  -- Asking again with nothing changed adds no rows. A different batch is a new run: an earlier chat of the
+  -- same client may still submit the old one, and must not mark what it never saw.
   select r.id into run from public.runs r
     where r.owner_id = owner and r.actor = private.writer()
       and r.status = case when total = 0 then 'done' else 'open' end
+      and (total = 0 or ids = array(select x.id from public.records x
+        where x.owner_id = owner and x.run_id = r.id order by x.started_at, x.id))
     order by r.started_at desc, r.id limit 1;
   if run is null then
     insert into public.runs (owner_id, actor, status)
       values (owner, private.writer(), case when total = 0 then 'done' else 'open' end)
       returning id into run;
   end if;
-  -- A run marks what it offered last, not what an earlier abandoned call listed.
-  update public.records r set run_id = null where r.owner_id = owner and r.run_id = run;
   update public.records r set run_id = run where r.owner_id = owner and r.id = any (ids);
 
   select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'source', s.kind, 'kind', r.kind, 'origin', r.origin,
