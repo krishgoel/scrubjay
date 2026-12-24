@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { desktopContract } from "@scrubjay/core";
 import { type Handlers, UserError } from "../bridge.ts";
 import { Conflict, type Library, type Row, type Table } from "./database.ts";
 import { MEMORY, NOTE } from "./reads.ts";
@@ -22,7 +23,7 @@ export function writes(library: Library, changed: () => void): Handlers {
 	// same thing again is recognised as the same save.
 	const unanswered = new Map<string, string>();
 	async function once<Result>(
-		name: string,
+		name: "memories.save" | "notes.save" | "projects.save",
 		input: object,
 		work: (requestId: string) => Promise<Result>,
 	) {
@@ -30,6 +31,8 @@ export function writes(library: Library, changed: () => void): Handlers {
 		const requestId = unanswered.get(key) ?? randomUUID();
 		unanswered.set(key, requestId);
 		const result = await work(requestId);
+		// An answer the bridge would refuse is no answer: keep the id for a retry.
+		desktopContract[name].output.parse(result);
 		unanswered.delete(key);
 		return result;
 	}
@@ -90,7 +93,7 @@ export function writes(library: Library, changed: () => void): Handlers {
 
 	const handlers = {
 		"memories.save": (input) =>
-			once("memory", input, async (request_id) => {
+			once("memories.save", input, async (request_id) => {
 				const { appliesWhen, validFrom, ...rest } = input;
 				const id = await save("save_memory", {
 					...rest,
@@ -101,13 +104,13 @@ export function writes(library: Library, changed: () => void): Handlers {
 				return { memory: await memory(id) };
 			}),
 		"notes.save": (input) =>
-			once("note", input, async (request_id) => {
+			once("notes.save", input, async (request_id) => {
 				const id = await save("save_note", { ...input, request_id });
 				const note = await row("notes", { select: NOTE, id: `eq.${id}` });
 				return { note };
 			}),
 		"projects.save": (input) =>
-			once("project", input, async (request_id) => {
+			once("projects.save", input, async (request_id) => {
 				const id = await save("save_project", { ...input, request_id });
 				return { project: { ...input, id } };
 			}),

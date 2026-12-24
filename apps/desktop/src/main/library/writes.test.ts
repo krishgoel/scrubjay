@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { DesktopCall, DesktopOutput } from "@scrubjay/core";
 import { createBridge } from "../bridge.ts";
 import { database, type Row, type Send } from "./database.ts";
@@ -88,6 +88,7 @@ function app() {
 
 	/** The next answer to a matching request is lost after the server acted. */
 	let losing: string | undefined;
+	let garbling: string | undefined;
 	const sent: Row[] = [];
 	const send: Send = async (path, init) => {
 		const name = path.match(/rpc\/(\w+)/)?.[1];
@@ -100,6 +101,10 @@ function app() {
 		if (losing && path.includes(losing)) {
 			losing = undefined;
 			throw new TypeError("connection lost");
+		}
+		if (garbling && path.includes(garbling)) {
+			garbling = undefined;
+			return Response.json([{ id: "not what core expects" }]);
 		}
 		return response;
 	};
@@ -125,6 +130,9 @@ function app() {
 		sent,
 		lose: (part: string) => {
 			losing = part;
+		},
+		garble: (part: string) => {
+			garbling = part;
 		},
 		changes: () => changes,
 	};
@@ -183,6 +191,16 @@ test("saving again after a lost answer makes nothing twice", async () => {
 	expect(tables.notes).toHaveLength(1);
 	expect(saved).toHaveLength(1);
 	expect(tables.memories[0]?.version).toBe(2);
+});
+
+test("a saved row that doesn't pass the check is still the same save", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const { ask, tables, garble } = app();
+	garble("rest/v1/memories");
+	expect((await ask("memories.save", fresh)).ok).toBe(false);
+	expect((await ask("memories.save", fresh)).ok).toBe(true);
+	expect(tables.memories).toHaveLength(2);
+	log.mockRestore();
 });
 
 test("a stale save says so, and nothing is announced", async () => {
