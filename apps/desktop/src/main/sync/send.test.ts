@@ -1124,3 +1124,13 @@ test("a restored meeting gets its notes back after a lost connection", async () 
 	await send(db.call, "codex", both, kept);
 	expect(db.notes.size).toBe(1);
 });
+
+// Sent in two calls, the second would overwrite the first and both be "saved".
+test("a record with two messages of one id is refused, not split", async () => {
+	const db = fakeDatabase();
+	const twice = record("a", [part(0, "one"), part(1), part(0, "other")]);
+	const sent = await send(db.call, "codex", file(twice, record("b")));
+	expect(sent).toMatchObject({ refused: 1, later: 0 });
+	expect(texts(db, "a")).toEqual([]);
+	expect(Object.keys(sent.memory.records)).toEqual(["b"]);
+});

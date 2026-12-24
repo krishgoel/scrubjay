@@ -144,11 +144,11 @@ export function Timeline({
 						return <h2 className="label">{dayName(item.day, now)}</h2>;
 					if (item.type === "note")
 						return (
-							<div className="pt-3 pb-1">
-								<article className="rounded-[0.6rem] bg-surface px-3 py-2.5">
-									<h3 className="font-semibold">{item.note.title}</h3>
+							<div className="pt-4 pb-1">
+								<article className="mx-3 rounded-lg bg-surface px-3 py-2.5">
+									<h3 className="caption">{item.note.title}</h3>
 									<SafeMarkdown text={item.note.body} />
-									<p className="pt-2 text-secondary">
+									<p className="caption pt-2">
 										written by {writerName(item.note.written_by)}
 									</p>
 								</article>

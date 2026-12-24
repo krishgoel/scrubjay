@@ -37,7 +37,7 @@ export function ConnectedAI({
 		);
 	return (
 		<>
-			<p className="text-secondary">Add this address to an AI to connect it:</p>
+			<p className="caption px-3">Add this address to an AI to connect it:</p>
 			<div className="grouped list-row mt-2 mb-4">
 				<code className="selectable min-w-0 flex-1 break-all">
 					{data.serverUrl}
@@ -75,7 +75,7 @@ export function ConnectedAI({
 				{data.requests.map((request) => (
 					<li key={request.requestId} className="list-row">
 						<span className="min-w-0 flex-1">
-							<bdi className="font-semibold">{visible(request.clientName)}</bdi>
+							<bdi>{visible(request.clientName)}</bdi>
 							<span className="block text-accent-text">Waiting for you</span>
 						</span>
 						<button
@@ -90,7 +90,7 @@ export function ConnectedAI({
 				{data.clients.map((ai) => (
 					<li key={ai.clientId} className="list-row">
 						<span className="min-w-0 flex-1">
-							<bdi className="font-semibold">{visible(ai.name)}</bdi>
+							<bdi>{visible(ai.name)}</bdi>
 							<span className="block text-secondary">
 								{ai.lastCallAt
 									? `Last used ${ago(ai.lastCallAt, now)}`
@@ -116,7 +116,7 @@ export function ConnectedAI({
 				))}
 			</ul>
 			{(disconnected || data.clients.length > 0) && (
-				<p role="status" className="px-3 pt-2 text-secondary">
+				<p role="status" className="caption px-3 pt-2">
 					{disconnected
 						? "Disconnected. Its access ends within 10 minutes."
 						: "After you disconnect an AI, its access ends within 10 minutes."}

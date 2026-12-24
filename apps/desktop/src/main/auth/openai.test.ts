@@ -31,7 +31,6 @@ function signIn(
 	return authorize(openai.provider, {
 		hostId: "urn:uuid:00000000-0000-4000-8000-000000000000",
 		clientId: options.clientId ?? null,
-		idTokenHint: null,
 		signal: options.signal ?? new AbortController().signal,
 		...(options.limit ? { limit: options.limit } : {}),
 		openBrowser: async (url) => {
@@ -282,13 +281,19 @@ test("revoking says when OpenAI never confirmed it", async () => {
 });
 
 test("an abandoned or cancelled sign-in stops listening", async () => {
-	for (const options of [{ limit: 50 }, { signal: AbortSignal.timeout(50) }]) {
+	for (const options of [
+		// The second signal only ends the wait if the limit stops working.
+		{ limit: 50, signal: AbortSignal.timeout(2000) },
+		{ signal: AbortSignal.timeout(50) },
+	]) {
 		let back = "";
+		const started = Date.now();
 		await expect(
 			signIn((url) => {
 				back = openai.approve(url).href;
 			}, options),
 		).rejects.toThrow("cancelled");
+		expect(Date.now() - started).toBeLessThan(1000);
 		await expect(fetch(back)).rejects.toThrow();
 	}
 });
