@@ -48,6 +48,19 @@ function handlers(empty: boolean, rows: number): Handlers {
 				nextCursor: from + PAGE < matching.length ? String(from + PAGE) : null,
 			};
 		},
+		"record.get": ({ id }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			return {
+				record: found,
+				notes: notes
+					.filter((note) => note.record_id === id)
+					.map(({ history: _, ...note }) => note),
+				memories: memories
+					.filter((m) => m.evidence.some((e) => e.record_id === id))
+					.map(({ evidence: _, history: __, ...memory }) => memory),
+			};
+		},
 		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
@@ -78,8 +91,29 @@ function handlers(empty: boolean, rows: number): Handlers {
 	};
 }
 
+const ANSWER =
+	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
+
 export function sampleClient(state: SampleState, rows = 0): Client {
 	const table = handlers(state === "empty", rows);
+	const listeners = new Map<string, Set<(event: never) => void>>();
+	const emit = (name: string, event: object) => {
+		for (const listener of listeners.get(name) ?? []) listener(event as never);
+	};
+	/** A pretend answer, a word at a time. */
+	table["ask.start"] = () => {
+		const askId = "ask_1";
+		const words = ANSWER.split(/(?<= )/);
+		words.forEach((text, i) => {
+			setTimeout(() => emit("ask.delta", { askId, text }), 60 * (i + 1));
+		});
+		setTimeout(
+			() => emit("ask.done", { askId, error: null }),
+			60 * (words.length + 1),
+		);
+		return { askId };
+	};
+	table["ask.cancel"] = () => ({});
 	return {
 		async call(name, input) {
 			if (state === "loading") await new Promise(() => {});
@@ -87,6 +121,10 @@ export function sampleClient(state: SampleState, rows = 0): Client {
 			if (state === "error" || !handler) throw new Error(`${name} failed`);
 			return handler(input as never) as never;
 		},
-		on: () => () => {},
+		on(name, listener) {
+			const set = listeners.get(name) ?? new Set();
+			listeners.set(name, set.add(listener));
+			return () => set.delete(listener);
+		},
 	};
 }

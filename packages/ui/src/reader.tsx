@@ -1,0 +1,133 @@
+import type { RecordId, RecordPart } from "@scrubjay/core";
+import { memo, useCallback } from "react";
+import { type Client, useLoad } from "./client.ts";
+import {
+	dayKey,
+	dayName,
+	duration,
+	SOURCE_NAMES,
+	timeOfDay,
+} from "./format.ts";
+import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
+import { Notice } from "./parts.tsx";
+import { VirtualList } from "./virtual-list.tsx";
+
+const Part = memo(function Part({ part }: { part: RecordPart }) {
+	return (
+		<div className="py-2.5">
+			<p className="font-semibold capitalize">
+				{part.speaker}
+				{part.at && (
+					<span className="pl-2 font-normal text-tertiary tabular-nums">
+						{timeOfDay(part.at)}
+					</span>
+				)}
+			</p>
+			<SafeMarkdown text={part.text} />
+		</div>
+	);
+});
+
+/** One meeting or chat, with what was learned from it alongside. */
+export function Reader({
+	client,
+	id,
+	now,
+	onBack,
+}: {
+	client: Client;
+	id: RecordId;
+	now: Date;
+	onBack: () => void;
+}) {
+	const load = useCallback(
+		(client: Client) => client.call("record.get", { id }),
+		[id],
+	);
+	const { data, failed, retry } = useLoad(client, load);
+	const back = (
+		<button
+			type="button"
+			className="button self-start"
+			// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
+			autoFocus
+			onClick={onBack}
+		>
+			‹ Back
+		</button>
+	);
+	if (!data)
+		return (
+			<div className="flex flex-col px-6 py-3">
+				{back}
+				{failed ? (
+					<Notice onRetry={retry}>Couldn't open this.</Notice>
+				) : (
+					<Notice>Loading…</Notice>
+				)}
+			</div>
+		);
+	const { record, notes, memories } = data;
+	const day = dayName(dayKey(new Date(record.started_at)), now);
+	return (
+		<div className="flex h-full min-h-0">
+			<div className="flex min-w-0 flex-1 flex-col">
+				<header className="flex flex-col gap-1 px-6 py-3">
+					{back}
+					<h1 className="pt-2 font-bold text-2xl">
+						{record.title || "Untitled"}
+					</h1>
+					<p className="text-secondary">
+						{[
+							SOURCE_NAMES[record.source],
+							`${day}, ${timeOfDay(record.started_at)}`,
+							duration(record),
+							[...new Set(record.participants)].join(", "),
+						]
+							.filter(Boolean)
+							.join(" · ")}
+					</p>
+					{record.url && (
+						<p>
+							<ExternalLink href={record.url}>Open original</ExternalLink>
+						</p>
+					)}
+				</header>
+				{record.parts.length === 0 ? (
+					<Notice>Nothing was captured in this one.</Notice>
+				) : (
+					<VirtualList
+						label="Transcript"
+						items={record.parts}
+						itemKey={(part) => part.part_id}
+						estimate={60}
+						render={(part) => <Part part={part} />}
+					/>
+				)}
+			</div>
+			<aside
+				aria-label="Notes and memories"
+				className="w-64 shrink-0 overflow-y-auto border-line border-l px-3 pb-6"
+			>
+				<h2 className="label">AI notes</h2>
+				{notes.length === 0 && <p className="px-2 text-tertiary">None yet.</p>}
+				{notes.map((note) => (
+					<div key={note.id} className="px-2 pb-3">
+						<SafeMarkdown text={note.body} />
+					</div>
+				))}
+				<h2 className="label">Memories</h2>
+				{memories.length === 0 && (
+					<p className="px-2 text-tertiary">None yet.</p>
+				)}
+				<ul>
+					{memories.map((memory) => (
+						<li key={memory.id} className="selectable px-2 pb-2">
+							{memory.statement}
+						</li>
+					))}
+				</ul>
+			</aside>
+		</div>
+	);
+}

@@ -1,6 +1,7 @@
 import type { DesktopOutput } from "@scrubjay/core";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
+import { SafeMarkdown } from "./markdown.tsx";
 import { Notice, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 
@@ -15,6 +16,7 @@ const routeTo = (result: SearchResult): Route =>
 		id: result.id,
 	}) as Route;
 
+/** Matches for `query`, with the choice to have it answered instead. */
 export function SearchResults({
 	client,
 	query,
@@ -34,20 +36,87 @@ export function SearchResults({
 		[query],
 	);
 	const { data, failed, retry } = useLoad(client, load);
-	if (failed) return <Notice onRetry={retry}>Search didn't work.</Notice>;
-	if (!data) return <Notice>Searching…</Notice>;
-	if (data.results.length === 0) return <Notice>Nothing matches.</Notice>;
+	const [asked, setAsked] = useState<string>();
 	return (
-		<ul aria-label="Search results">
-			{data.results.map((result) => (
-				<li key={result.id}>
-					<Row
-						title={result.title || result.passage}
-						detail={result.type}
-						onClick={() => onOpen(routeTo(result))}
-					/>
-				</li>
-			))}
-		</ul>
+		<>
+			<Row
+				title={`Ask “${query}”`}
+				detail="↵"
+				onClick={() => setAsked(query)}
+			/>
+			{asked === query && <Answer client={client} question={asked} />}
+			{failed && <Notice onRetry={retry}>Search didn't work.</Notice>}
+			{!failed && !data && <Notice>Searching…</Notice>}
+			{data?.results.length === 0 && <Notice>Nothing matches.</Notice>}
+			<ul aria-label="Search results">
+				{data?.results.map((result) => (
+					<li key={result.id}>
+						<Row
+							title={result.title || result.passage}
+							detail={result.type}
+							onClick={() => onOpen(routeTo(result))}
+						/>
+					</li>
+				))}
+			</ul>
+		</>
+	);
+}
+
+interface Reply {
+	text: string;
+	done: boolean;
+	error: string | null;
+}
+const waiting: Reply = { text: "", done: false, error: null };
+
+/** Streams one answer, and stops it if the question goes away. */
+function Answer({ client, question }: { client: Client; question: string }) {
+	const [reply, setReply] = useState(waiting);
+	useEffect(() => {
+		// Pieces can arrive before `ask.start` says which id is ours.
+		const replies = new Map<string, Reply>();
+		let id: string | undefined;
+		let left = false;
+		const update = (askId: string, change: (old: Reply) => Reply) => {
+			replies.set(askId, change(replies.get(askId) ?? waiting));
+			if (askId === id) setReply(replies.get(askId) ?? waiting);
+		};
+		const cancel = (askId: string) =>
+			void client.call("ask.cancel", { askId }).catch(() => {});
+		const stops = [
+			client.on("ask.delta", ({ askId, text }) =>
+				update(askId, (old) => ({ ...old, text: old.text + text })),
+			),
+			client.on("ask.done", ({ askId, error }) =>
+				update(askId, (old) => ({ ...old, done: true, error })),
+			),
+		];
+		setReply(waiting);
+		client.call("ask.start", { question }).then(
+			({ askId }) => {
+				if (left) return cancel(askId);
+				id = askId;
+				setReply(replies.get(askId) ?? waiting);
+			},
+			() => setReply({ text: "", done: true, error: "Couldn't ask." }),
+		);
+		return () => {
+			left = true;
+			for (const stop of stops) stop();
+			if (id && !replies.get(id)?.done) cancel(id);
+		};
+	}, [client, question]);
+
+	return (
+		<section aria-label="Answer" aria-busy={!reply.done} className="px-2 py-2">
+			{reply.text && <SafeMarkdown text={reply.text} />}
+			{!reply.done && !reply.text && <p role="status">Thinking…</p>}
+			{reply.error && (
+				<p role="alert" className="text-danger">
+					{reply.error}
+				</p>
+			)}
+		</section>
 	);
 }
