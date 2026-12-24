@@ -8,5 +8,4 @@ begin
   return jsonb_build_object('bytes', pg_database_size(current_database()));
 end;
 $$;
-revoke execute on function public.library_size() from public, anon;
 grant execute on function public.library_size() to authenticated;
