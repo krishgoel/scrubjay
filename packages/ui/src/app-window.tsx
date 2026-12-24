@@ -15,6 +15,7 @@ import {
 	SourcesIcon,
 	TodayIcon,
 } from "./icons.tsx";
+import { useImport } from "./import.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
 import { NoteList, NotePage } from "./notes.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
@@ -69,6 +70,7 @@ export function AppWindow({
 	now?: Date;
 }) {
 	const [query, setQuery] = useState("");
+	const importing = useImport(client);
 	const [list, setList] = useState<Route>(
 		isPage(route) ? { view: "today" } : route,
 	);
@@ -300,7 +302,7 @@ export function AppWindow({
 							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
 								<div className="column px-3">
 									{list.view === "sources" ? (
-										<Sources client={client} now={now} />
+										<Sources client={client} now={now} importing={importing} />
 									) : list.view === "connected" ? (
 										<ConnectedAI client={client} now={now} onReview={ask} />
 									) : (

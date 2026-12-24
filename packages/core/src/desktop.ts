@@ -188,9 +188,9 @@ export const desktopContract = {
 		none,
 		z.strictObject({ preview: importPreview.nullable() }),
 	),
-	// Confirmed natively. `id` is optional until the screens send one.
+	// Confirmed natively.
 	"sources.importFile": call(
-		z.strictObject({ id: handle.optional() }),
+		z.strictObject({ id: handle }),
 		z.strictObject({
 			report: importReport,
 			/** Long chats saved with a message after ones it belongs before. */

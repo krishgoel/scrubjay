@@ -81,6 +81,7 @@ async function start() {
 		describe: {
 			"connect.approve": asks("Let this AI in?", "Approve"),
 			"memories.forget": asks("Forget this memory?", "Forget"),
+			"sources.importFile": asks("Import 12 chats from Claude?", "Import"),
 		},
 		confirm: windows.confirm,
 	});
