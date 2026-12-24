@@ -1,0 +1,218 @@
+import type {
+	Evidence,
+	Memory,
+	MemoryId,
+	MemoryStatus,
+	Project,
+} from "@scrubjay/core";
+import { useCallback } from "react";
+import { type Client, useLoad } from "./client.ts";
+import { dayKey, dayName, writerName } from "./format.ts";
+import { usePages } from "./pages.ts";
+import { Notice, Page, Row } from "./parts.tsx";
+import type { Route } from "./route.ts";
+import { useAction } from "./use-action.ts";
+import { VirtualList } from "./virtual-list.tsx";
+
+const STATUS: Record<MemoryStatus, string> = {
+	active: "",
+	proposed: "New",
+	replaced: "Replaced",
+	withdrawn: "Withdrawn",
+};
+
+const loadMemories = async (client: Client, cursor: string | undefined) => {
+	const page = await client.call("memories.list", { cursor });
+	return { items: page.memories, nextCursor: page.nextCursor };
+};
+
+type Item = { topic: string } | { memory: Memory };
+
+/** Sentences under the project or person they concern. */
+function byTopic(memories: Memory[], projects: Project[]) {
+	const topics = new Map<string, Item[]>();
+	for (const memory of memories) {
+		const topic =
+			projects.find((p) => p.id === memory.project_id)?.name ??
+			memory.about ??
+			"General";
+		const items = topics.get(topic) ?? [{ topic }];
+		topics.set(topic, items);
+		items.push({ memory });
+	}
+	return [...topics.values()].flat();
+}
+
+export function MemoryList({
+	client,
+	projects,
+	onOpen,
+}: {
+	client: Client;
+	projects: Project[];
+	onOpen: (route: Route) => void;
+}) {
+	const pages = usePages(client, loadMemories);
+	if (pages.failed && !pages.items?.length)
+		return <Notice onRetry={pages.retry}>Couldn't load memories.</Notice>;
+	if (!pages.items) return <Notice>Loading…</Notice>;
+	if (pages.items.length === 0)
+		return (
+			<Notice>
+				Nothing remembered yet. What your AI learns about you appears here.
+			</Notice>
+		);
+	return (
+		<>
+			{pages.failed && (
+				<Notice onRetry={pages.retry}>Couldn't load more.</Notice>
+			)}
+			<VirtualList
+				label="Memories"
+				items={byTopic(pages.items, projects)}
+				itemKey={(item) => ("topic" in item ? item.topic : item.memory.id)}
+				estimate={33}
+				onEnd={pages.failed ? undefined : pages.more}
+				render={(item) =>
+					"topic" in item ? (
+						<h2 className="px-2 pt-6 pb-2 font-semibold text-[15px]">
+							{item.topic}
+						</h2>
+					) : (
+						<Row
+							title={item.memory.statement}
+							detail={STATUS[item.memory.status]}
+							onClick={() => onOpen({ view: "memory", id: item.memory.id })}
+						/>
+					)
+				}
+			/>
+		</>
+	);
+}
+
+/** One memory: why it is believed, how it changed, and how to take that back. */
+export function MemoryPage({
+	client,
+	id,
+	now,
+	onOpen,
+	onBack,
+}: {
+	client: Client;
+	id: MemoryId;
+	now: Date;
+	onOpen: (route: Route) => void;
+	onBack: () => void;
+}) {
+	const load = useCallback(
+		(client: Client) => client.call("memories.get", { id }),
+		[id],
+	);
+	const { data, failed, retry } = useLoad(client, load);
+	const action = useAction();
+	const day = (time: string) => dayName(dayKey(new Date(time)), now);
+
+	if (!data)
+		return (
+			<Page onBack={onBack}>
+				{failed ? (
+					<Notice onRetry={retry}>Couldn't open this memory.</Notice>
+				) : (
+					<Notice>Loading…</Notice>
+				)}
+			</Page>
+		);
+	const { memory } = data;
+	const ref = { id, version: memory.version };
+	const act = (label: string, work: () => Promise<unknown>) => (
+		<button
+			type="button"
+			className="button"
+			disabled={action.busy}
+			onClick={() => action.run(work)}
+		>
+			{label}
+		</button>
+	);
+	const restore = (toVersion: number) => () =>
+		client.call("memories.restore", { ...ref, toVersion });
+	const proof = (evidence: Evidence) =>
+		evidence.record_id === null ? (
+			<p>
+				Said in a chat with {writerName(evidence.reported_by)},{" "}
+				{day(evidence.reported_at)}
+			</p>
+		) : (
+			<>
+				<blockquote className="selectable">“{evidence.quote}”</blockquote>
+				<button
+					type="button"
+					className="text-accent underline"
+					onClick={() => onOpen({ view: "record", id: evidence.record_id })}
+				>
+					Show where this was said
+				</button>
+			</>
+		);
+
+	return (
+		<Page onBack={onBack}>
+			<h1 className="selectable font-bold text-2xl">{memory.statement}</h1>
+			<p className="text-secondary capitalize">
+				{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
+			</p>
+			<div className="flex gap-2 pt-3">
+				{memory.status === "proposed" &&
+					act("Keep", () => client.call("memories.approve", ref))}
+				{(memory.status === "proposed" || memory.status === "active") &&
+					act("Withdraw", () => client.call("memories.withdraw", ref))}
+				{memory.version > 1 &&
+					act("Undo last change", restore(memory.version - 1))}
+			</div>
+			{action.failed && (
+				<p role="alert" className="pt-2 text-danger">
+					That didn't work. It may have changed since you opened it.
+				</p>
+			)}
+			<h2 className="label px-0">Evidence</h2>
+			{memory.evidence.length === 0 && (
+				<p className="text-tertiary">
+					You wrote this yourself, or none was kept.
+				</p>
+			)}
+			<ul>
+				{memory.evidence.map((evidence) => (
+					<li
+						key={`${evidence.version} ${evidence.part_id} ${evidence.reported_at}`}
+						className="pb-3"
+					>
+						{proof(evidence)}
+					</li>
+				))}
+			</ul>
+			<h2 className="label px-0">History</h2>
+			<ol>
+				{[...memory.history].reverse().map((old) => (
+					<li key={old.version} className="flex items-baseline gap-3 py-1.5">
+						<span className="min-w-0 flex-1">
+							<span className="selectable">{old.statement}</span>
+							<span className="block text-tertiary">
+								{[
+									STATUS[old.status],
+									writerName(old.written_by),
+									day(old.created_at),
+									old.reason,
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</span>
+						{old.version < memory.version &&
+							act("Restore", restore(old.version))}
+					</li>
+				))}
+			</ol>
+		</Page>
+	);
+}

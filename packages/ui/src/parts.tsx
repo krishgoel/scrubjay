@@ -55,3 +55,29 @@ export function arrowKeys(event: React.KeyboardEvent<HTMLElement>) {
 		next.focus();
 	}
 }
+
+/** A scrolling page with a way back. */
+export function Page({
+	onBack,
+	children,
+}: {
+	onBack: () => void;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className="h-full overflow-y-auto px-6 py-3">
+			<div className="mx-auto max-w-2xl">
+				<button
+					type="button"
+					className="button mb-4"
+					// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
+					autoFocus
+					onClick={onBack}
+				>
+					‹ Back
+				</button>
+				{children}
+			</div>
+		</div>
+	);
+}
