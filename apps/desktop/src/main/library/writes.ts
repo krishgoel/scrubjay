@@ -5,6 +5,8 @@ import { Conflict, type Library, type Row, type Table } from "./database.ts";
 import { MEMORY, NOTE } from "./reads.ts";
 
 const CHANGED = "It changed since you opened it.";
+/** A save was answered, but what it names isn't there: forgotten since. */
+class Gone extends UserError {}
 /** What a restore copies from the earlier version. */
 const RESTORED = [
 	"kind",
@@ -30,30 +32,37 @@ export function writes(library: Library, changed: () => void): Handlers {
 		const key = JSON.stringify([name, input]);
 		const requestId = unanswered.get(key) ?? randomUUID();
 		unanswered.set(key, requestId);
-		const result = await work(requestId);
-		// An answer the bridge would refuse is no answer: keep the id for a retry.
-		desktopContract[name].output.parse(result);
-		unanswered.delete(key);
-		return result;
+		try {
+			const result = await work(requestId);
+			// An answer the bridge would refuse is no answer: keep the id for a retry.
+			desktopContract[name].output.parse(result);
+			unanswered.delete(key);
+			return result;
+		} catch (error) {
+			// The database would repeat that answer for good.
+			if (error instanceof Gone) unanswered.delete(key);
+			throw error;
+		}
 	}
 
 	async function save(
 		name: string,
-		input: { id?: string | undefined; [field: string]: unknown },
+		input: { version?: number | undefined; [field: string]: unknown },
 	) {
 		try {
 			const saved = (await library.call(name, { input })) as { id: string };
 			changed();
 			return saved.id;
 		} catch (error) {
-			if (input.id && error instanceof Conflict) throw new UserError(CHANGED);
+			if (input.version && error instanceof Conflict)
+				throw new UserError(CHANGED);
 			throw error;
 		}
 	}
 
 	async function row(table: Table, params: Record<string, string>) {
 		const [found] = await library.select(table, params);
-		if (!found) throw new UserError("That isn't in your library.");
+		if (!found) throw new Gone("That isn't in your library.");
 		return found;
 	}
 	const memory = (id: string) =>

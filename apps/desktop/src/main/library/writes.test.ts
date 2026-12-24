@@ -45,7 +45,7 @@ function app() {
 		let row = rows.find((other) => other.id === old);
 		if (old && row?.version !== version) return refuse("PT409", "Stale.");
 		if (!old && input.day && rows.some((other) => other.day === input.day))
-			return refuse("PT409", "That day already has a daily note.");
+			return refuse("PT422", "That day already has a daily note.");
 		if (!row) {
 			row = { ...fresh, id: id(prefix, rows.length + 2), version: 0 };
 			rows.push(row);
@@ -67,7 +67,11 @@ function app() {
 				created_at: at,
 				updated_at: at,
 			}),
-		save_project: (input) => save(saved, "proj", input, {}),
+		// A project has no version, so its only refusal of this kind is a clash.
+		save_project: (input) =>
+			saved.some((other) => other.name === input.name && other.id !== input.id)
+				? refuse("PT409", "That name is taken.")
+				: save(saved, "proj", input, {}),
 		revise_memory: (input) => {
 			const row = tables.memories.find((other) => other.id === input.id) as Row;
 			if (row.version !== input.version)
@@ -201,6 +205,27 @@ test("a saved row that doesn't pass the check is still the same save", async () 
 	expect((await ask("memories.save", fresh)).ok).toBe(true);
 	expect(tables.memories).toHaveLength(2);
 	log.mockRestore();
+});
+
+test("a clash that isn't staleness keeps its own words", async () => {
+	const { ask } = app();
+	await ask("projects.save", { name: "Invented", folders: [] });
+	const second = { id: id("proj", 9), name: "Invented", folders: [] };
+	expect(await ask("projects.save", second)).toEqual({
+		ok: false,
+		error: "That name is taken.",
+	});
+});
+
+test("something forgotten after a lost answer can be written again", async () => {
+	const { ask, tables, lose } = app();
+	lose("rpc/");
+	await ask("memories.save", fresh);
+	tables.memories.pop();
+	// The database answers the retry with the id of what was forgotten.
+	expect((await ask("memories.save", fresh)).ok).toBe(false);
+	expect((await ask("memories.save", fresh)).ok).toBe(true);
+	expect(tables.memories).toHaveLength(2);
 });
 
 test("a stale save says so, and nothing is announced", async () => {
