@@ -148,11 +148,21 @@ function pieces(record: ImportedRecord, parts: Part[]) {
 	return out;
 }
 
-/** Fills calls in order. An item too big to share one goes alone. */
+/** When a listing begins, so that halves of one chat go in their order. */
+const earlier = (a: ImportedRecord, b: ImportedRecord) =>
+	Date.parse(a.startedAt) - Date.parse(b.startedAt) ||
+	Date.parse(a.parts[0]?.saidAt ?? "") - Date.parse(b.parts[0]?.saidAt ?? "") ||
+	0;
+
+/**
+ * Fills calls in order. An item too big to share one goes alone, and no call
+ * holds two items of one `name`: the database refuses a record listed twice.
+ */
 function batches<T>(
 	items: T[],
 	count: (item: T) => number,
 	parts: (item: T) => number = () => 0,
+	name?: (item: T) => string,
 ): T[][] {
 	const out: T[][] = [];
 	let counted = 0;
@@ -165,7 +175,8 @@ function batches<T>(
 			last &&
 			counted + count(item) <= RECORDS &&
 			held + parts(item) <= PARTS &&
-			total + length <= BYTES
+			total + length <= BYTES &&
+			!(name && last.some((other) => name(other) === name(item)))
 		) {
 			last.push(item);
 			counted += count(item);
@@ -292,11 +303,9 @@ export async function send(
 		file.notes.length -
 		notable.length;
 	let later = 0;
-	const { held, unknown } = await stored(
-		ask,
-		kind,
-		storable.map((record) => record.externalId),
-	);
+	const { held, unknown } = await stored(ask, kind, [
+		...new Set(storable.map((record) => record.externalId)),
+	]);
 	later += unknown.size;
 
 	const partly = new Set(
@@ -346,17 +355,27 @@ export async function send(
 	const done = new Map<string, Sent>();
 	const sending = new Map<
 		string,
-		{ record: ImportedRecord; full: Sent; unsent: number }
+		{ record: ImportedRecord; parts: Part[]; full: Sent; unsent: number }
 	>();
 	const units: ImportedRecord[] = [];
 	const unordered = new Set<string>();
 
-	for (const record of good) {
-		const id = record.externalId;
-		const now = digest(record);
+	// A file may list one conversation more than once; meetings are merged above.
+	const listings = new Map<string, ImportedRecord[]>();
+	for (const record of good)
+		listings.set(record.externalId, [
+			...(listings.get(record.externalId) ?? []),
+			record,
+		]);
+
+	for (const [id, listed] of listings) {
+		listed.sort(earlier);
+		const record = listed[0] as ImportedRecord;
+		const all = listed.flatMap((each) => each.parts);
+		const now = digest(listed.length > 1 ? listed : record);
 		const sent = own(before.records, id);
 		const there = held.get(id);
-		const ours = copies(record.parts);
+		const ours = copies(all);
 		const has = (part: Part) => own(there, part.externalId) !== undefined;
 		// Stored differently, and not a version already accepted.
 		const stale = (part: Part) => {
@@ -376,43 +395,55 @@ export async function send(
 		if (
 			there &&
 			sent?.digest === now &&
-			record.parts.every((part) => has(part) && !stale(part)) &&
+			all.every((part) => has(part) && !stale(part)) &&
 			!extra
 		) {
 			done.set(id, sent);
 			claim(record);
 			continue;
 		}
-		const whole = fits(record);
+		const whole = listed.every(fits);
 		// A meeting cannot be split: what a batch lacks is taken as gone.
 		if (!whole && record.kind === "meeting") {
 			refused++;
 			continue;
 		}
-		let parts = record.parts;
 		if (!whole) {
 			// New parts are appended: nothing puts one before those stored.
-			const stored = record.parts.map(has);
+			const stored = [...ours.values()].map(has);
 			if (
 				stored.indexOf(false) >= 0 &&
 				stored.indexOf(false) < stored.lastIndexOf(true)
 			)
 				unordered.add(id);
-			parts = record.parts.filter(
-				(part) =>
-					!has(part) ||
-					own(sent?.parts, part.externalId) !== look(part) ||
-					stale(part),
-			);
 		}
 		if (sent?.parts)
 			done.set(id, { digest: "", parts: sent.parts, kept: sent.kept });
+		const first = units.length;
+		for (const each of listed) {
+			if (whole) {
+				units.push(each);
+				continue;
+			}
+			const changed = each.parts.filter(
+				(part) =>
+					// Of a message in two listings, only the fuller copy is compared.
+					(listed.length === 1 || ours.get(part.externalId) === part) &&
+					(!has(part) ||
+						own(sent?.parts, part.externalId) !== look(part) ||
+						stale(part)),
+			);
+			units.push(...pieces(each, changed));
+		}
 		sending.set(id, {
 			record,
-			full: { digest: now, ...(!whole && { parts: looks(record.parts) }) },
-			unsent: parts.length,
+			parts: all,
+			full: {
+				digest: now,
+				...(!whole && { parts: looks([...ours.values()]) }),
+			},
+			unsent: units.length - first,
 		});
-		units.push(...(whole ? [record] : pieces(record, parts)));
 	}
 
 	const snapshot = (): Memory => ({
@@ -432,6 +463,7 @@ export async function send(
 			units,
 			() => 1,
 			(record) => record.parts.length,
+			(record) => record.externalId,
 		),
 		{
 			async send(batch) {
@@ -439,7 +471,7 @@ export async function send(
 				for (const { externalId: id, parts } of batch) {
 					const state = sending.get(id);
 					if (!state) continue;
-					state.unsent -= parts.length;
+					state.unsent--;
 					confirmed.add(id);
 					done.set(
 						id,
@@ -467,12 +499,15 @@ export async function send(
 					} catch (error) {
 						return failure(error);
 					}
+				const state = sending.get(id);
+				if (state) state.unsent++;
 				return halves(parts).map((half) => ({ ...record, parts: half }));
 			},
 			leaveOut(record, why) {
 				(why instanceof TooSlow ? slow : rejected).add(record.externalId);
 			},
-			// What follows a slow message waits with it, to arrive in order.
+			// What follows a slow message, in this listing or a later one, waits with
+			// it to arrive in order.
 			skip: (record) => slow.has(record.externalId),
 		},
 	);
@@ -484,9 +519,9 @@ export async function send(
 	const after = await stored(ask, kind, [...confirmed]);
 	for (const [id, theirs] of after.held) {
 		const sent = done.get(id);
-		const record = sending.get(id)?.record;
-		if (!sent || !record) continue;
-		const kept = [...copies(record.parts)].flatMap(([part, { text }]) => {
+		const parts = sending.get(id)?.parts;
+		if (!sent || !parts) continue;
+		const kept = [...copies(parts)].flatMap(([part, { text }]) => {
 			const stored = own(theirs, part);
 			return (!sent.parts || own(sent.parts, part)) &&
 				stored !== undefined &&
@@ -504,7 +539,9 @@ export async function send(
 	// A note's pages go in one call: a later page missing from it counts as gone.
 	const paged = new Map<string, ImportedNote[]>();
 	for (const note of notable) {
-		if (left.has(note.recordExternalId ?? "")) continue;
+		const owner = note.recordExternalId ?? "";
+		// Nor are those of a meeting whose stored state could not be asked.
+		if (left.has(owner) || unknown.has(owner)) continue;
 		const name = note.externalId.replace(/:\d+$/, "");
 		const key = JSON.stringify([note.recordExternalId, name]);
 		paged.set(key, [...(paged.get(key) ?? []), note]);

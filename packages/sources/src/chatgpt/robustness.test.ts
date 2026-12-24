@@ -41,8 +41,11 @@ const records = (events: SourceEvent[]) =>
 	events.flatMap((e) => (e.type === "record" ? [e.record] : []));
 const texts = (events: SourceEvent[]) =>
 	records(events).flatMap((r) => r.parts.map((p) => p.text));
+// These messages carry no id of their own, which is counted and tested apart.
 const counted = (events: SourceEvent[]) =>
-	events.flatMap((e) => (e.type === "unknown" ? [e.what] : []));
+	events.flatMap((e) =>
+		e.type === "unknown" && e.what !== "made-id:from-node" ? [e.what] : [],
+	);
 const reasons = (events: SourceEvent[]) =>
 	events.flatMap((e) => (e.type === "failed" ? [e.reason] : []));
 
@@ -599,12 +602,59 @@ test("a tool message after the last reply does not lose it", () => {
 	expect(texts(events)).toEqual(["Q", "A"]);
 });
 
+test.each([
+	[
+		"an abandoned answer",
+		{
+			u: user("gone", "Q"),
+			n: bot("u", "A"),
+			old: bot("u", "old"),
+		},
+		["Q", "A"],
+	],
+	[
+		"an edited first prompt",
+		{
+			q: user("gone", "first"),
+			u: user("gone", "edited"),
+			n: bot("u", "A"),
+		},
+		["edited", "A"],
+	],
+])("a chat missing only its root keeps its branch, with %s", (_, m, kept) => {
+	const events = parse(chat(m));
+	expect(texts(events)).toEqual(kept);
+	expect(counted(events)).toEqual(["skipped:other-branch"]);
+});
+
+test("taking everything never puts a message before its parent", () => {
+	const events = parse(
+		chat({
+			a: bot("blank", "A1"),
+			blank: { parent: "q", message: null },
+			q: user("gone", "Q1", { create_time: T + 9 }),
+			n: user("lost", "Z", { create_time: T + 20 }),
+		}),
+	);
+	expect(texts(events)).toEqual(["Q1", "A1", "Z"]);
+	expect(counted(events)).toContain("broken-branch:all-imported");
+});
+
+test("a very long chain that needs checking is not slow", () => {
+	const mapping: Record<string, unknown> = {};
+	for (let i = 1; i < 50_000; i++) mapping[`m${i}`] = user(`m${i - 1}`, "x");
+	mapping.m0 = user(null, "x");
+	const start = performance.now();
+	parse(chat(mapping, { current_node: "m49999" }));
+	expect(performance.now() - start).toBeLessThan(5000);
+}, 60_000);
+
 test("in a broken chat, a message without a time stays after its neighbour", () => {
 	const events = parse(
 		chat(
 			{
-				x: user("gone", "later", { create_time: T + 5 }),
-				y: bot("gone", "undated", { create_time: null }),
+				x: user("lost", "later", { create_time: T + 5 }),
+				y: bot("missing", "undated", { create_time: null }),
 				n: user("gone", "earlier"),
 			},
 			{ current_node: "n" },
@@ -685,4 +735,39 @@ test.each([
 	expect(
 		[chatgpt.detect(names), claudeNames(names)].filter(Boolean).length,
 	).toBeLessThan(2);
+});
+
+test("a message under an empty key neither hangs nor is lost", () => {
+	const events = parse(
+		chat({ "": user(null, "odd"), u: user(null, "Q"), n: bot("u", "A") }),
+	);
+	expect(texts(events).sort()).toEqual(["A", "Q", "odd"]);
+});
+
+test("taking everything takes a shared ancestor once", () => {
+	const events = parse(
+		chat({
+			u: user(null, "Q"),
+			a: bot("u", "A"),
+			n: bot("u", "B"),
+			x: user("gone", "stray"),
+		}),
+	);
+	expect(reasons(events)).toEqual([]);
+	expect(texts(events).sort()).toEqual(["A", "B", "Q", "stray"]);
+});
+
+test("a message known by its node's key is counted", () => {
+	const events = parse(
+		chat({ u: user(null, "Q"), n: bot("u", "A", { id: "m" }) }),
+	);
+	expect(events.filter((event) => event.type === "unknown")).toEqual([
+		{ type: "unknown", what: "made-id:from-node" },
+	]);
+});
+
+// The dry run counts a hashed id by its look, so it is not also reported.
+test("a hashed id is not also counted as the node's key", () => {
+	const events = parse(chat({ "": user(null, "odd") }, { current_node: "" }));
+	expect(events.filter((event) => event.type === "unknown")).toEqual([]);
 });

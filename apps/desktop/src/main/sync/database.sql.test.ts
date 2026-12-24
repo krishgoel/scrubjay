@@ -64,7 +64,8 @@ async function seen(id: string) {
 	const [record] = await signedIn(
 		(
 			tx,
-		) => tx`select id, title, origin, to_char(started_at at time zone 'UTC', 'HH24') as hour
+		) => tx`select id, title, origin, to_char(started_at at time zone 'UTC', 'HH24') as hour,
+			to_char(ended_at at time zone 'UTC', 'HH24') as ended
 			from public.records where external_id = ${id}`,
 	);
 	if (!record) return null;
@@ -82,6 +83,7 @@ async function seen(id: string) {
 		title: record.title,
 		origin: record.origin,
 		hour: record.hour,
+		ended: record.ended,
 		parts: parts.map((p: Record<string, unknown>) => [
 			p.external_id,
 			p.role,
@@ -103,6 +105,7 @@ function faked(db: ReturnType<typeof fakeDatabase>, id: string) {
 		title: record.title,
 		origin: record.origin,
 		hour: hour(record.startedAt),
+		ended: hour(record.endedAt),
 		parts: db
 			.read("codex", id)
 			.map((p) => [
@@ -175,6 +178,7 @@ function history(seed: number) {
 			kind,
 			title: pick(["T1", "T2", ""]),
 			startedAt: pick([at(7), at(8), east(6), east(7)]),
+			...(chance(2) && { endedAt: pick([at, east])(1 + below(4)) }),
 			origin: pick(["main", "routine", "meeting"]),
 			parts,
 		};
@@ -185,7 +189,8 @@ function history(seed: number) {
 			kind: "note",
 			title: "Notes",
 			body: pick(["a", "b", "", " \n"]),
-			recordExternalId: id,
+			// The first names it; a later copy may not.
+			...((i === 0 || !chance(4)) && { recordExternalId: id }),
 			writtenAt: at(9),
 		}));
 	return {
@@ -255,6 +260,26 @@ test.skipIf(!local)(
 			}
 		}
 		expect(differences).toEqual([]);
+		// Each side of the size limit, as Postgres writes the batch.
+		for (const length of [3900, 3950]) {
+			const parts = Array.from({ length: 2000 }, (_, n) => ({
+				externalId: `p${n}`,
+				role: "user",
+				text: "x".repeat(length),
+			}));
+			const big = {
+				source_kind: "codex",
+				records: [
+					{
+						...history(1).steps[0]?.records[0],
+						externalId: `big${base}-${length}`,
+						parts,
+					},
+				],
+				notes: [],
+			};
+			expect(await outcome(db.call, big)).toBe(await outcome(real, big));
+		}
 		for (const ids of [["a\0b"], ["a\ud800"]])
 			expect(await state(db.call, ids)).toEqual(await state(real, ids));
 	},

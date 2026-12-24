@@ -929,3 +929,160 @@ test("a partly read meeting owns nothing and is never handed back to keep", asyn
 	expect(kept.map((memory) => memory.records)).toEqual([{}, {}]);
 	expect(held).toEqual({});
 });
+
+// Until the database says what it holds, nobody knows whose notes are newer.
+test("notes wait with a meeting the database was too slow to describe", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (call: Call, name: string, when: number) =>
+		send(
+			call,
+			"codex",
+			{
+				records: [meeting()],
+				notes: [{ ...note("m:notes", name), recordExternalId: "m" }],
+			},
+			undefined,
+			{ meetings: { from: name, at: when, held } },
+		);
+	await from(db.call, "new", 2);
+	const slow: Call = async (name, args) => {
+		if (name === "import_state") throw new TooSlow("slow");
+		return db.call(name, args);
+	};
+	const old = await from(slow, "old", 1);
+	expect(old).toMatchObject({ later: 1, saved: false });
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["new"]);
+	// Once it answers, the file's notes are its to send if it is the newer one.
+	const next = await from(db.call, "newest", 3);
+	expect(next.saved).toBe(true);
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["newest"]);
+});
+
+/** The database refuses a call that lists one record twice. */
+function once(db: ReturnType<typeof fakeDatabase>) {
+	const { call } = watched(db, (b) => {
+		const ids = b.records.map((r) => r.externalId);
+		return new Set(ids).size < ids.length ? new Rejected("twice") : undefined;
+	});
+	return call;
+}
+
+// One chat in two halves, each listed as the whole record.
+test.each([3, 2500])(
+	"halves of %i messages arrive in order",
+	async (length) => {
+		const early = record("a", many(length), { title: "Early" });
+		const late = record("a", many(length, length), {
+			title: "Late",
+			startedAt: "2026-03-02T09:00:00Z",
+		});
+		for (const listed of [
+			[early, late],
+			[late, early],
+		]) {
+			const db = fakeDatabase();
+			const call = once(db);
+			const sent = await send(call, "codex", file(...listed));
+			expect(sent).toMatchObject({ refused: 0, later: 0, misplaced: 0 });
+			expect(texts(db, "a")).toEqual(ids(0, length * 2));
+			expect(db.records.get("codex/a")?.title).toBe("Early");
+			db.calls.length = 0;
+			const again = await send(call, "codex", file(...listed), sent.memory);
+			expect(again).toMatchObject({ saved: false, memory: sent.memory });
+			expect(db.calls).toEqual([]);
+		}
+	},
+);
+
+test("a second listing waits until the first is saved", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db, (b) =>
+		holding("p0")(b) ? new TooSlow("slow") : undefined,
+	);
+	const late = record("a", many(2, 2), { startedAt: "2026-03-02T09:00:00Z" });
+	const sent = await send(call, "codex", file(late, record("a")));
+	expect(sent).toMatchObject({ later: 1, saved: false });
+	expect(asked.some((b) => holding("p2")(b))).toBe(false);
+	const next = await send(
+		db.call,
+		"codex",
+		file(late, record("a")),
+		sent.memory,
+	);
+	expect(next.saved).toBe(true);
+	expect(texts(db, "a")).toEqual(ids(0, 4));
+});
+
+test("a message only in the second listing is not forgotten", async () => {
+	const db = fakeDatabase();
+	const call = once(db);
+	const first = await send(call, "codex", file(record("a"), record("a")));
+	await send(
+		call,
+		"codex",
+		file(record("a"), record("a", many(3))),
+		first.memory,
+	);
+	expect(texts(db, "a")).toEqual(ids(0, 3));
+});
+
+test("an empty second listing does not finish the record early", async () => {
+	const db = fakeDatabase();
+	const empty = record("a", [], { title: "Lid" });
+	const { call } = watched(db, (b) =>
+		b.records[0]?.title === "Lid" ? new TooSlow("slow") : undefined,
+	);
+	const sent = await send(call, "codex", file(record("a"), empty));
+	expect(sent.memory.records.a?.digest).toBe("");
+});
+
+test("a change in the second listing alone is sent", async () => {
+	const db = fakeDatabase();
+	const call = once(db);
+	const listed = (role: "user" | "assistant") =>
+		file(record("a"), record("a", [{ ...part(2), role }]));
+	const first = await send(call, "codex", listed("user"));
+	await send(call, "codex", listed("assistant"), first.memory);
+	expect(db.read("codex", "a")[2]?.role).toBe("assistant");
+});
+
+test("one long listing makes the record a long one", async () => {
+	const db = fakeDatabase();
+	const long = record("a", many(2500, 2));
+	const sent = await send(once(db), "codex", file(record("a"), long));
+	expect(sent.refused).toBe(0);
+	expect(texts(db, "a")).toEqual(ids(0, 2502));
+});
+
+test("of a message in two listings, the shorter copy is not sent again", async () => {
+	const db = fakeDatabase();
+	const short = record("a", [part(0, "words")]);
+	const long = (count: number) =>
+		record("a", [part(0, "words and more"), ...many(count, 1)]);
+	const first = await send(db.call, "codex", file(short, long(2500)));
+	db.calls.length = 0;
+	await send(db.call, "codex", file(short, long(2501)), first.memory);
+	expect(db.calls.reduce((sum, c) => sum + c.parts, 0)).toBe(1);
+});
+
+// The words are stored, so only the memory says the new role is still owed.
+test("half a record confirmed does not finish it", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(record("a")));
+	const changed = file(
+		record(
+			"a",
+			many(2).map((p) => ({ ...p, role: "assistant" as const })),
+		),
+	);
+	const { call } = watched(db, (b) =>
+		holding("p1")(b) ? new TooSlow("slow") : undefined,
+	);
+	const half = await send(call, "codex", changed, first.memory);
+	await send(db.call, "codex", changed, half.memory);
+	expect(db.read("codex", "a").map((p) => p.role)).toEqual([
+		"assistant",
+		"assistant",
+	]);
+});
