@@ -15,7 +15,10 @@ export type Handlers = {
 
 export type Question = { message: string; detail: string; action: string };
 
-/** What to ask the user before a call that needs their confirmation. */
+/**
+ * What to ask the user before a call that needs their confirmation. A handler's describer loads what is at
+ * stake; a confirmed call without one is refused.
+ */
 export type Describers = {
 	[Name in DesktopCall]?: (input: DesktopInput<Name>) => Promise<Question>;
 };
@@ -31,16 +34,6 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"memories.forget",
 	"connect.applyInstructions",
 ]);
-
-// Only for calls whose input says everything. The others need a handler's
-// describer that loads what is at stake, and are refused without one.
-const describers: Describers = {
-	"connect.applyInstructions": async ({ target }) => ({
-		message: `Add Scrubjay to your ${target === "codex" ? "Codex" : "Claude Code"} instructions?`,
-		detail: "Scrubjay writes its own text into that tool's instruction file.",
-		action: "Add",
-	}),
-};
 
 /** Who is calling, from an IPC event. */
 export function senderOf<Frame extends { url: string }>(event: {
@@ -58,7 +51,6 @@ export function createBridge(options: {
 	describe: Describers;
 	confirm: (question: Question) => Promise<boolean>;
 }) {
-	const describe: Describers = { ...describers, ...options.describe };
 	let asking = false;
 
 	async function run(name: DesktopCall, raw: unknown): Promise<unknown> {
@@ -71,7 +63,7 @@ export function createBridge(options: {
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
 		if (CONFIRMED.has(name)) {
-			const ask = describe[name] as
+			const ask = options.describe[name] as
 				| ((input: unknown) => Promise<Question>)
 				| undefined;
 			if (!ask) throw new UserError("That isn't ready yet.");

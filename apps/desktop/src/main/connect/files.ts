@@ -8,6 +8,7 @@ import {
 	realpath,
 	rename,
 	rm,
+	stat,
 	writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
@@ -35,7 +36,36 @@ const missing = (error: NodeJS.ErrnoException) => {
 	throw error;
 };
 
-export async function read(home: string, target: Target): Promise<Snapshot> {
+const PERMISSIONS =
+	"can't be opened or changed. Check the permissions on it and its folder";
+const REASONS: Record<string, string> = {
+	ELOOP: "is a link that goes round in a circle",
+	EACCES: PERMISSIONS,
+	EPERM: PERMISSIONS,
+	EROFS: "is on a read-only disk",
+};
+
+/** Says what is wrong with the file, where the system's code tells us. */
+const explain = (target: Target) => (error: NodeJS.ErrnoException) => {
+	const reason = REASONS[error.code ?? ""];
+	if (!reason) throw error;
+	throw new UserError(`~/${FILES[target]} ${reason}.`);
+};
+
+/** Codex reads AGENTS.override.md in place of AGENTS.md when it has anything in it. */
+export async function warning(home: string, target: Target) {
+	if (target !== "codex") return "";
+	const override = join(home, ".codex/AGENTS.override.md");
+	const info = await stat(override).catch(missing);
+	return info?.size
+		? " (Codex is ignoring this file: ~/.codex/AGENTS.override.md has content)"
+		: "";
+}
+
+export const read = (home: string, target: Target) =>
+	readTarget(home, target).catch(explain(target));
+
+async function readTarget(home: string, target: Target): Promise<Snapshot> {
 	const named = join(home, FILES[target]);
 	const name = `~/${FILES[target]}`;
 	const realHome = await realpath(home);
@@ -55,8 +85,16 @@ export async function read(home: string, target: Target): Promise<Snapshot> {
 	// A link that leads nowhere is still a link here, so the check below refuses it.
 	const info = await lstat(path).catch(missing);
 	if (!info) return { path, shown, text: null, mode: 0o600 };
-	if (!info.isFile() || info.size > MAX_BYTES)
-		throw new UserError(`${name} isn't a text file Scrubjay can edit.`);
+	const refuse = (reason: string) => {
+		throw new UserError(`${name} ${reason}, so Scrubjay won't touch it.`);
+	};
+	if (!info.isFile()) refuse("isn't a file");
+	if (info.nlink > 1)
+		refuse(
+			"has another hard link, which replacing it would leave with the old text",
+		);
+	if (!(info.mode & 0o222)) refuse("is marked read-only");
+	if (info.size > MAX_BYTES) refuse("is too large");
 	try {
 		const text = new TextDecoder("utf-8", {
 			fatal: true,
@@ -81,7 +119,14 @@ export async function unchanged(home: string, target: Target, seen: Snapshot) {
 }
 
 /** Replaces the file in one step, only if it is still what was seen. */
-export async function write(
+export const write = (
+	home: string,
+	target: Target,
+	seen: Snapshot,
+	text: string,
+) => replace(home, target, seen, text).catch(explain(target));
+
+async function replace(
 	home: string,
 	target: Target,
 	seen: Snapshot,
@@ -94,10 +139,13 @@ export async function write(
 	});
 	const temporary = join(folder, `.scrubjay-${randomUUID()}`);
 	try {
-		await writeFile(temporary, text, { flag: "wx", mode });
+		// Flushed, so a power cut after the rename cannot leave an empty file.
+		await writeFile(temporary, text, { flag: "wx", mode, flush: true });
 		// The umask narrows the mode a file is created with.
 		await chmod(temporary, mode);
 		await unchanged(home, target, seen);
+		// A save landing between that check and this rename is lost. The gap is far under a millisecond, and
+		// closing it takes a second link to the old file, which a crash would leave behind.
 		await rename(temporary, seen.path);
 	} finally {
 		await rm(temporary, { force: true });

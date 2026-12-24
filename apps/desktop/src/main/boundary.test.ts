@@ -6,11 +6,19 @@ import { externalUrl, inputGate, resolveAsset } from "./urls.ts";
 const window = { url: "app://scrubjay/index.html#window", isMainFrame: true };
 const memory = { id: "mem_000000000001", version: 1 };
 
+const describeApply = {
+	"connect.applyInstructions": async () => ({
+		message: "Add?",
+		detail: "d",
+		action: "Add",
+	}),
+};
+
 function bridge(handlers: Handlers, approve = true) {
 	const asked: string[] = [];
 	const call = createBridge({
 		handlers,
-		describe: {},
+		describe: describeApply,
 		confirm: async (question) => {
 			asked.push(question.message);
 			return approve;
@@ -83,6 +91,13 @@ test("a window can't do a confirmed call on its own", async () => {
 	// With nothing that names what is at stake, the call is refused unasked.
 	await accepted.call(window, "memories.forget", memory);
 	await accepted.call(window, "connect.approve", { requestId: "a" });
+	// Nor is there a general question to fall back on if the wiring is missing.
+	const unwired = createBridge({
+		handlers,
+		describe: {},
+		confirm: async () => true,
+	});
+	await unwired(window, "connect.applyInstructions", { target: "codex" });
 	await accepted.call(window, ["memories.forget"] as never, memory);
 	expect(accepted.asked).toEqual([]);
 	expect(ran).toBe(0);
@@ -93,7 +108,7 @@ test("only one question is open at a time", async () => {
 	const answers: ((yes: boolean) => void)[] = [];
 	const call = createBridge({
 		handlers: { "connect.applyInstructions": async () => ({}) },
-		describe: {},
+		describe: describeApply,
 		confirm: () => {
 			asked++;
 			return new Promise<boolean>((answer) => answers.push(answer));

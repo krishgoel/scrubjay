@@ -6,17 +6,16 @@ import {
 	type Snapshot,
 	type Target,
 	unchanged,
+	warning,
 	write,
 } from "./files.ts";
 import { addBlock, block, findBlock } from "./instructions.ts";
 
-// The old block can hold anything, so it is cut short and stripped of characters that reorder or hide text.
-const quoted = (text: string) => {
-	const clean = text.replace(/\r/g, "").replace(/(?!\n)[\p{Cc}\p{Cf}]/gu, "?");
-	return clean.length > 1500
-		? `${clean.slice(0, 1500)}\n[more not shown]`
-		: clean;
-};
+// Nothing in the question may hide, reorder or add lines to what surrounds it. It is never cut short: a block
+// too long to show whole is refused before this.
+const visible = (text: string) =>
+	text.replace(/\r/g, "").replace(/(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?");
+const oneLine = (text: string) => visible(text).replaceAll("\n", "?");
 
 export function createConnect(home: string) {
 	// What the window was last shown, and what the open question was about.
@@ -28,7 +27,8 @@ export function createConnect(home: string) {
 			const seen = await read(home, target);
 			const after = addBlock(seen.text ?? "");
 			previews.set(target, seen);
-			return { file: `~/${FILES[target]}`, before: seen.text ?? "", after };
+			const file = `~/${FILES[target]}${await warning(home, target)}`;
+			return { file, before: seen.text ?? "", after };
 		},
 		"connect.applyInstructions": async ({ target }) => {
 			const approved = asked;
@@ -58,14 +58,16 @@ export function createConnect(home: string) {
 			const old = findBlock(text);
 			const file = `~/${FILES[target]}`;
 			const where =
-				seen.shown === file ? file : `${file}, a link to ${quoted(seen.shown)}`;
+				seen.shown === file
+					? file
+					: `${file}, a link to ${oneLine(seen.shown)}`;
 			const change = old
-				? `This is removed:\n\n${quoted(old.text)}\n\nThis takes its place:`
+				? `This is removed:\n\n${visible(old.text)}\n\nThis takes its place:`
 				: "This is added at the end:";
 			asked = { target, seen };
 			return {
 				message: `Add Scrubjay to your ${target === "codex" ? "Codex" : "Claude Code"} instructions?`,
-				detail: `File: ${where}\n\n${change}\n\n${block("\n")}`,
+				detail: `File: ${where}${await warning(home, target)}\n\n${change}\n\n${block("\n")}`,
 				action: old ? "Update" : "Add",
 			};
 		},
