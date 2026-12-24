@@ -47,6 +47,7 @@ test("the built app keeps its page boxed in", async () => {
 			dropdown: "Settings",
 			signedOut: true,
 			signedIn: false,
+			unapproved: true,
 			blocked: [],
 		},
 		composing: { open: true, query: "hi", cancelled: false },

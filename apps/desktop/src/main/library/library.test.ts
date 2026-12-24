@@ -271,6 +271,35 @@ test("a record comes with its current parts, notes and memories only", async () 
 	expect(found.memories.map((m) => `${m.id}`)).toEqual([id("mem", 1)]);
 });
 
+test("a chat whose later half was imported first reads in time order", async () => {
+	// Positions say c d a b; `u` has no time and keeps its place.
+	const lines = [
+		["c", at(3)],
+		["d", at(4)],
+		["u", null],
+		["a", at(1)],
+		["b", at(2)],
+		["e", at(4)],
+	] as const;
+	for (const [kind, expected] of [
+		["conversation", "abucde"],
+		// A meeting's positions are the transcript's own.
+		["meeting", "cduabe"],
+	] as const) {
+		const all = tables();
+		all.records = [record(1, 0, kind)];
+		all.parts = lines.map(([text, said_at], position) => ({
+			...part(position + 1, position, false),
+			text,
+			said_at,
+		}));
+		const found = await reads(database(fakePostgrest(all).send))[
+			"record.get"
+		]?.({ id: recordId.parse(id("rec", 1)) });
+		expect(found?.record.parts.map((p) => p.text).join("")).toBe(expected);
+	}
+});
+
 test("notes hide replaced ones, and daily notes come by day", async () => {
 	const { get, ask } = app();
 	const daily = await get("notes.list", { kind: "daily" });
@@ -413,10 +442,10 @@ test("a row that isn't as expected is left out, not the whole list", async () =>
 		if (!reply.ok) throw new Error(`${name}: ${reply.error}`);
 		return reply.value as Record<string, unknown[]> & { nextCursor: string };
 	};
+	// A screen takes an empty page for the end, so the bad one is read past.
 	const first = await get("timeline.list", {});
-	expect(first.records).toEqual([]);
-	const rest = await get("timeline.list", { cursor: first.nextCursor });
-	expect(rest.records).toHaveLength(10);
+	expect(first.records).toHaveLength(10);
+	expect(first.nextCursor).toBeNull();
 	expect((await get("projects.list", {})).projects).toHaveLength(1);
 	expect((await get("memories.list", {})).memories).toHaveLength(4);
 	expect((await get("notes.list", {})).notes).toHaveLength(3);
@@ -447,6 +476,53 @@ test("a row that isn't as expected is left out, not the whole list", async () =>
 	const said = JSON.stringify(log.mock.calls);
 	expect(said).toContain("project: 1 left out");
 	expect(said).not.toContain("secret_value");
+	log.mockRestore();
+});
+
+test("a page can end on a row that can't be shown", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const all = tables();
+	// As text the odd year sorts after 2026 and before 1100, so it ends page one.
+	const times = (i: number) =>
+		i < 49 ? at(i) : i === 49 ? "12000-01-01T00:00:00+00:00" : undefined;
+	all.records = Array.from({ length: 60 }, (_, i) => ({
+		...record(i + 1, 0),
+		started_at: times(i) ?? "1100-01-01T00:00:00+00:00",
+	}));
+	const bridge = createBridge({
+		handlers: reads(database(fakePostgrest(all).send)),
+		describe: {},
+		confirm: async () => false,
+	});
+	const page = async (cursor?: string) => {
+		const reply = await bridge(
+			{ url: "app://scrubjay/", isMainFrame: true },
+			"timeline.list",
+			{ cursor },
+		);
+		if (!reply.ok) throw new Error(reply.error);
+		return reply.value as { records: unknown[]; nextCursor: string };
+	};
+	const first = await page();
+	expect(first.records).toHaveLength(49);
+	expect((await page(first.nextCursor)).records).toHaveLength(10);
+	log.mockRestore();
+});
+
+test("unusable rows from a server that repeats itself don't loop", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const rows = Array.from({ length: 51 }, (_, i) => ({
+		id: id("run", i + 1),
+		started_at: at(1),
+		status: "odd",
+	}));
+	let requests = 0;
+	const library = database(async () =>
+		Response.json(requests++ < 5 ? rows : []),
+	);
+	await expect(reads(library)["runs.list"]?.({})).rejects.toThrow(
+		"didn't move",
+	);
 	log.mockRestore();
 });
 

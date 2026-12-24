@@ -82,6 +82,20 @@ const inOrder = (a: Row, b: Row) =>
 	(a.position as number) - (b.position as number) ||
 	(a.id as number) - (b.id as number);
 
+/**
+ * A chat imported later half first has positions out of time order, so its
+ * timed lines are put by time into the places they hold. Untimed ones stay.
+ */
+function byTime(parts: Row[]) {
+	const timed = parts.filter((part) => part.said_at !== null);
+	// Sorting keeps position order between equal times.
+	timed.sort((a, b) => sortable(a.said_at).localeCompare(sortable(b.said_at)));
+	let next = 0;
+	return parts.map((part) =>
+		part.said_at === null ? part : (timed[next++] as Row),
+	);
+}
+
 export function reads(library: Library): Handlers {
 	/**
 	 * Rows in key order, continuing from the last key until a page comes back empty:
@@ -137,15 +151,13 @@ export function reads(library: Library): Handlers {
 		table: Table,
 		query: Record<string, string>,
 		cursor: string | undefined,
-		by: {
-			tag: string;
-			column: string;
-			value: z.ZodType;
-			id: z.ZodType;
-		},
+		by: { tag: string; column: string; value: z.ZodType; id: z.ZodType },
+		kind: string,
+		shape: z.ZodType,
+		item: (row: Row) => object = (row) => row,
 	) {
 		const key = [by.column, "id"];
-		const from =
+		let from =
 			cursor === undefined
 				? {}
 				: after(
@@ -153,19 +165,26 @@ export function reads(library: Library): Handlers {
 						decodeCursor(cursor, by.tag, [is(by.value), is(by.id)]),
 						"lt",
 					);
-		const found = await walk(table, query, key, "lt", {
-			from,
-			enough: PAGE + 1,
-		});
-		const rows = found.slice(0, PAGE);
-		const last = rows.at(-1);
-		return {
-			rows,
-			nextCursor:
-				found.length > PAGE && last
-					? encodeCursor([by.tag, last[by.column], last.id])
-					: null,
-		};
+		for (;;) {
+			const found = await walk(table, query, key, "lt", {
+				from,
+				enough: PAGE + 1,
+			});
+			const page = found.slice(0, PAGE);
+			const last = found.length > PAGE ? page.at(-1) : undefined;
+			const values = last && [last[by.column] as string, last.id as string];
+			const rows = usable(kind, shape, page.map(item));
+			// A screen takes an empty page for the end, so go on until one shows.
+			if (rows.length || !values)
+				return {
+					rows,
+					nextCursor: values ? encodeCursor([by.tag, ...values]) : null,
+				};
+			const next = after(key, values, "lt");
+			if (JSON.stringify(next) === JSON.stringify(from))
+				throw new Error("The read didn't move.");
+			from = next;
+		}
 	}
 
 	const only = (filters: Record<string, string | undefined>) =>
@@ -190,9 +209,11 @@ export function reads(library: Library): Handlers {
 					value: when,
 					id: recordId,
 				},
+				"record",
+				recordShape,
+				source,
 			);
-			const records = usable("record", recordShape, rows.map(source));
-			return { records, nextCursor };
+			return { records: rows, nextCursor };
 		},
 		"record.get": async ({ id }) => {
 			const [record, parts, notes, proof] = await Promise.all([
@@ -228,7 +249,10 @@ export function reads(library: Library): Handlers {
 					parts: usable(
 						"part",
 						recordPart,
-						parts.sort(inOrder).map((part) => ({
+						(record.kind === "conversation"
+							? byTime(parts.sort(inOrder))
+							: parts.sort(inOrder)
+						).map((part) => ({
 							part_id: formatPartId(part.id as number),
 							speaker: part.speaker ?? part.role,
 							at: part.said_at,
@@ -260,8 +284,10 @@ export function reads(library: Library): Handlers {
 							value: when,
 							id: noteId,
 						},
+				"note",
+				noteShape,
 			);
-			return { notes: usable("note", noteShape, rows), nextCursor };
+			return { notes: rows, nextCursor };
 		},
 		"notes.get": async ({ id }) => {
 			const [note, history] = await Promise.all([
@@ -287,8 +313,10 @@ export function reads(library: Library): Handlers {
 					value: when,
 					id: memoryId,
 				},
+				"memory",
+				memoryShape,
 			);
-			return { memories: usable("memory", memoryShape, rows), nextCursor };
+			return { memories: rows, nextCursor };
 		},
 		"memories.get": async ({ id }) => {
 			const [memory, evidence, versions] = await Promise.all([
@@ -334,13 +362,15 @@ export function reads(library: Library): Handlers {
 				{ select: "id,actor,status,started_at,finished_at" },
 				cursor,
 				{ tag: "runs", column: "started_at", value: when, id: runId },
+				"run",
+				run,
+				({ started_at, finished_at, ...row }) => ({
+					...row,
+					startedAt: started_at,
+					finishedAt: finished_at,
+				}),
 			);
-			const runs = rows.map(({ started_at, finished_at, ...row }) => ({
-				...row,
-				startedAt: started_at,
-				finishedAt: finished_at,
-			}));
-			return { runs: usable("run", run, runs), nextCursor };
+			return { runs: rows, nextCursor };
 		},
 		"projects.list": async () => {
 			const rows = await all("projects", { select: "id,name,folders" });
