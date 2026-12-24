@@ -65,9 +65,39 @@ export function createOpenAI(provider: Provider) {
 			resource: RESOURCE,
 		});
 		const body: unknown = await response.json().catch(() => null);
-		if (response.ok) return { tokens: tokenResponse.parse(body) };
-		const error = z.object({ error: z.string() }).safeParse(body);
-		return { error: error.success ? error.data.error : "unknown" };
+		if (response.ok) {
+			const tokens = tokenResponse.safeParse(body);
+			if (tokens.success) return { tokens: tokens.data };
+			// Issued but unusable: don't leave it alive.
+			const left = z.object({ refresh_token: z.string() }).safeParse(body);
+			if (left.success && fields.client_id)
+				await revoke(fields.client_id, left.data.refresh_token);
+			throw new UserError("OpenAI's answer wasn't understood. Try again.");
+		}
+		const code = z.string();
+		const error = z
+			.union([
+				z.object({ error: code }).transform((b) => b.error),
+				z.object({ error: z.object({ code }) }).transform((b) => b.error.code),
+				z.object({ code }).transform((b) => b.code),
+			])
+			.safeParse(body);
+		return { error: error.success ? error.data : "unknown" };
+	}
+
+	/** False if OpenAI never confirmed it. */
+	async function revoke(clientId: string, refreshToken: string) {
+		for (const wait of [0, 500, 1500]) {
+			await new Promise((done) => setTimeout(done, wait));
+			const response = await post(provider.revoke, {
+				token: refreshToken,
+				token_type_hint: "refresh_token",
+				client_id: clientId,
+			}).catch(() => null);
+			if (response?.ok) return true;
+			if (response && response.status < 500) break;
+		}
+		return false;
 	}
 
 	/** `nonce` is the hash sent to authorize; a refreshed token has none. */
@@ -78,6 +108,7 @@ export function createOpenAI(provider: Provider) {
 				audience: clientId,
 				algorithms: ["RS256"],
 				requiredClaims: ["exp", "sub"],
+				clockTolerance: 60,
 			});
 			if (Array.isArray(payload.aud) && payload.aud.length > 1)
 				throw new Error("audience");
@@ -129,20 +160,7 @@ export function createOpenAI(provider: Provider) {
 				expiresAt: Date.now() + expires_in * 1000,
 			};
 		},
-		/** False if OpenAI never confirmed it. */
-		async revoke(clientId: string, refreshToken: string) {
-			for (const wait of [0, 500, 1500]) {
-				await new Promise((done) => setTimeout(done, wait));
-				const response = await post(provider.revoke, {
-					token: refreshToken,
-					token_type_hint: "refresh_token",
-					client_id: clientId,
-				}).catch(() => null);
-				if (response?.ok) return true;
-				if (response && response.status < 500) break;
-			}
-			return false;
-		},
+		revoke,
 	};
 }
 
@@ -154,7 +172,14 @@ export function stillWanted(signal: AbortSignal) {
 }
 
 /** Listens on a free loopback port for the one callback carrying `state`. */
-async function listen(state: string, issuer: string, signal: AbortSignal) {
+async function listen(
+	state: string,
+	issuer: string,
+	wanted: AbortSignal,
+	limit = 600_000,
+) {
+	// A tab left open must not keep the port open.
+	const signal = AbortSignal.any([wanted, AbortSignal.timeout(limit)]);
 	let settle: (result: URLSearchParams | Error) => void = () => {};
 	const callback = new Promise<URLSearchParams>((resolve, reject) => {
 		settle = (result) =>
@@ -197,7 +222,13 @@ async function listen(state: string, issuer: string, signal: AbortSignal) {
 		if (from && from !== issuer)
 			settle(new UserError("That sign-in came from somewhere else."));
 		else if (params.has("error"))
-			settle(new UserError("You didn't allow access, so nothing changed."));
+			settle(
+				new UserError(
+					params.get("error") === "access_denied"
+						? "You didn't allow access, so nothing changed."
+						: "OpenAI couldn't sign you in. Try again.",
+				),
+			);
 		else settle(params);
 	}
 	await new Promise<void>((resolve, reject) => {
@@ -227,6 +258,8 @@ export async function authorize(
 		idTokenHint: string | null;
 		openBrowser: (url: string) => Promise<void>;
 		signal: AbortSignal;
+		/** How long to wait for the browser, in ms. */
+		limit?: number;
 	},
 ) {
 	const openai = createOpenAI(provider);
@@ -234,7 +267,12 @@ export async function authorize(
 	const verifier = random();
 	const rawNonce = random();
 	const nonce = sha256(rawNonce).digest("hex");
-	const listener = await listen(state, provider.issuer, options.signal);
+	const listener = await listen(
+		state,
+		provider.issuer,
+		options.signal,
+		options.limit,
+	);
 	try {
 		const url = new URL(provider.authorize);
 		url.search = new URLSearchParams({
