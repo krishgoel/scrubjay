@@ -49,7 +49,11 @@ export function* jsonFiles(
 ): Generator<{ json: unknown } | { event: SourceEvent }> {
 	const matches = entries
 		.filter((entry) => name.test(entry.name))
-		.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+		.sort(
+			(a, b) =>
+				(a.part ?? 0) - (b.part ?? 0) ||
+				a.name.localeCompare(b.name, "en", { numeric: true }),
+		);
 	if (!matches.length)
 		yield { event: failed("no conversations file in this export") };
 	for (const entry of matches) {

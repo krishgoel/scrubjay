@@ -24,6 +24,8 @@ const UNPRINTABLE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 export interface ZipEntry {
 	/** The last segment of the path; empty if skipped. */
 	name: string;
+	/** Which ZIP of several it came from: its files are read after the earlier ones'. */
+	part?: number;
 	/**
 	 * The path inside the archive, to tell same-named files apart. Untrusted: a
 	 * label only, never a place to write.

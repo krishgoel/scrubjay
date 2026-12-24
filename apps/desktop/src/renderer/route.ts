@@ -27,18 +27,20 @@ export function onRouteAsked(go: (route: Route) => void) {
 		const route = takeRoute();
 		if (route) go(route);
 	};
-	// The menu names its place in the address. Cleared, so asking again is heard.
-	const fromMenu = () => {
-		if (window.location.hash !== "#settings") return;
+	// Main names a place in the address: the menu, or a link from an AI. Cleared,
+	// so asking again is heard.
+	const fromMain = () => {
+		const view = window.location.hash.slice(1);
+		if (view !== "settings" && view !== "connected") return;
 		window.history.replaceState(null, "", "#window");
-		go({ view: "settings" });
+		go({ view });
 	};
 	take();
-	fromMenu();
+	fromMain();
 	window.addEventListener("storage", take);
-	window.addEventListener("hashchange", fromMenu);
+	window.addEventListener("hashchange", fromMain);
 	return () => {
 		window.removeEventListener("storage", take);
-		window.removeEventListener("hashchange", fromMenu);
+		window.removeEventListener("hashchange", fromMain);
 	};
 }

@@ -4,6 +4,7 @@ import {
 	mkdtempSync,
 	renameSync,
 	rmSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -11,9 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildZip } from "../../../../packages/sources/src/testing/zip.ts";
 import { createBridge } from "./bridge.ts";
-import { createImports, type Send } from "./imports.ts";
+import { createImports } from "./imports.ts";
 import { handle } from "./sync/parse.ts";
 import { createReader } from "./sync/reader.ts";
+import { send as realSend } from "./sync/send.ts";
 
 const root = mkdtempSync(join(tmpdir(), "imports-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -55,14 +57,23 @@ const reader = () =>
 	});
 
 type Sent = { externalId: string; parts: { text: string }[] };
-/** Two records to a call, as `send` might. */
-const send: Send = async (call, kind, { records }) => {
-	for (let at = 0; at < records.length; at += 2)
-		await call("import_records", {
-			source_kind: kind,
-			records: records.slice(at, at + 2),
-		});
-	return { refused: 0, later: 0, saved: records.length > 0 };
+const done = (saved: boolean, later = 0, refused = 0) => ({
+	memory: { records: {} },
+	refused,
+	later,
+	misplaced: 0,
+	saved,
+});
+/** Two records to a call, as `send` might, keeping what is confirmed. */
+const send: typeof realSend = async (call, kind, { records }, _, options) => {
+	const kept: Record<string, { digest: string }> = {};
+	for (let at = 0; at < records.length; at += 2) {
+		const batch = records.slice(at, at + 2);
+		await call("import_records", { source_kind: kind, records: batch });
+		for (const { externalId } of batch) kept[externalId] = { digest: "d" };
+		options?.keep?.({ records: kept });
+	}
+	return done(records.length > 0);
 };
 
 function setup(over: Partial<Parameters<typeof createImports>[0]> = {}) {
@@ -72,6 +83,7 @@ function setup(over: Partial<Parameters<typeof createImports>[0]> = {}) {
 		saved: [] as Sent[],
 		events: [] as { read: number; done: boolean }[],
 		asked: [] as string[],
+		details: [] as string[],
 		answer: true,
 		now: 0,
 		changed: 0,
@@ -102,8 +114,9 @@ function setup(over: Partial<Parameters<typeof createImports>[0]> = {}) {
 	const bridge = createBridge({
 		handlers: imports.handlers,
 		describe: imports.describe,
-		confirm: async ({ message }) => {
+		confirm: async ({ message, detail }) => {
 			state.asked.push(message);
+			state.details.push(detail);
 			return state.answer;
 		},
 	});
@@ -320,18 +333,77 @@ test("a closed picker is no preview, and nobody signed out may choose", async ()
 	expect(choose(zip([chat("c")]))).rejects.toThrow("Sign in to import.");
 });
 
-test("the same file twice counts once, and the newest export is sent last", async () => {
+test("the same file twice counts once", async () => {
+	const { choose } = setup();
+	const path = zip([chat("c")]);
+	expect(await choose(path, path)).toMatchObject({ zips: 1, chats: 1 });
+});
+
+test("the question says how many whole files could not be read", async () => {
 	const { state, choose, bring } = setup();
-	const older = zip([chat("c", "old words")]);
-	const newer = zip([chat("c", "new words")]);
-	utimesSync(older, 1000, 1000);
-	const preview = await choose(newer, older, newer);
-	expect(preview).toMatchObject({ zips: 2, chats: 1 });
-	await bring(preview?.id);
-	expect(state.saved.map((r) => r.parts[0]?.text)).toEqual([
-		"old words",
-		"new words",
+	const junk = join(root, `private-junk-${files++}.zip`);
+	writeFileSync(junk, "not a zip");
+	const preview = await choose(zip([chat("c")]), junk);
+	expect(preview?.chats).toBe(1);
+	expect((await bring(preview?.id)).ok).toBe(true);
+	expect(state.details).toEqual([
+		"They are added to your library. 1 whole file couldn't be read, so chats may be missing.",
 	]);
+});
+
+test("a file swapped while it is read again is not imported", async () => {
+	const real = reader();
+	let path = "";
+	let reads = 0;
+	const { state, choose, bring } = setup({
+		reader: {
+			async read(job) {
+				const result = await real.read(job);
+				if (++reads === 2) utimesSync(path, 1, 1);
+				return result;
+			},
+			close: real.close,
+		},
+	});
+	path = zip([chat("c")]);
+	const preview = await choose(path);
+	expect((await bring(preview?.id)).ok).toBe(false);
+	expect(state.saved).toEqual([]);
+});
+
+test("a path turned into a link after the preview is not followed", async () => {
+	const { state, choose, bring } = setup();
+	const path = zip([chat("c")]);
+	const preview = await choose(path);
+	const elsewhere = zip([chat("other")]);
+	rmSync(path);
+	symlinkSync(elsewhere, path);
+	expect((await bring(preview?.id)).ok).toBe(false);
+	expect(state.saved).toEqual([]);
+});
+
+test("the app's own send saves what was previewed", async () => {
+	const calls: string[] = [];
+	const { choose, bring, state } = setup({
+		send: realSend,
+		call: async (name, args) => {
+			calls.push(name);
+			if (name === "import_state") return [];
+			const { records } = args as { records: Sent[] };
+			return {
+				records: records.map((r) => ({
+					externalId: r.externalId,
+					result: "added",
+				})),
+			};
+		},
+	});
+	const preview = await choose(zip([chat("c"), chat("d")]));
+	expect(await bring(preview?.id)).toMatchObject({
+		value: { report: { read: 2, added: 2, failed: 0 } },
+	});
+	expect(calls).toContain("import_records");
+	expect(state.events.at(-1)).toMatchObject({ read: 2, done: true });
 });
 
 test("files that cannot be one export are refused in plain words", async () => {
@@ -365,9 +437,10 @@ test.each([
 
 test("what was not saved is said, and not as a failure", async () => {
 	const { choose, bring } = setup({
-		send: async (call, _kind, { records }) => {
+		send: async (call, _kind, { records }, _memory, options) => {
 			await call("import_records", { records: records.slice(0, 1) });
-			return { refused: 0, later: 1, saved: true };
+			options?.keep?.({ records: { c: { digest: "d" } } });
+			return done(true, 1);
 		},
 	});
 	const preview = await choose(zip([chat("c"), chat("d")]));
@@ -380,9 +453,9 @@ test("what was not saved is said, and not as a failure", async () => {
 test("a partly read export is sent as partial, and refusals are counted", async () => {
 	const partials: boolean[] = [];
 	const { state, choose, bring } = setup({
-		send: async (_, __, { records }, ___, { partial }) => {
-			partials.push(partial);
-			return { refused: records.length, later: 0, saved: false };
+		send: async (_, __, { records }, ___, options) => {
+			partials.push(!!options?.partial);
+			return done(false, 0, records.length);
 		},
 	});
 	const whole = await choose(zip([chat("c")]));
@@ -408,7 +481,7 @@ test.each([
 		send: async (call) => {
 			await call("import_records", {});
 			await call("import_records", {});
-			return { refused: 0, later: 0, saved: true };
+			return done(true);
 		},
 	});
 	const preview = await choose(zip([chat("c")]));

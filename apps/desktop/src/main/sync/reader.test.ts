@@ -614,3 +614,90 @@ test("a lone damaged export is called damaged", async () => {
 		error: "The conversations file in that export is damaged.",
 	});
 });
+
+const grokBeside = "These files are from different services.";
+
+test("Grok beside a damaged ChatGPT part is refused, not read as Grok", async () => {
+	file("grokbeside/1.zip", await chats("grok"));
+	file(
+		"grokbeside/2.zip",
+		buildZip([
+			{ name: "conversations-001.json", data: "{{{" },
+			{ name: "user.json", data: "{}" },
+		]),
+	);
+	expect(await readParts("grokbeside/1.zip", "grokbeside/2.zip")).toEqual({
+		error: grokBeside,
+	});
+});
+
+test("Grok beside a ChatGPT part with a very long first title is refused", async () => {
+	const long = JSON.stringify([{ title: "x".repeat(1_100_000), mapping: {} }]);
+	file("longtitle/1.zip", await chats("grok"));
+	file("longtitle/2.zip", zipOf("conversations.json", long));
+	expect(await readParts("longtitle/1.zip", "longtitle/2.zip")).toEqual({
+		error: grokBeside,
+	});
+});
+
+test("one ZIP holding Claude chats and the Grok file is refused", async () => {
+	file(
+		"both.zip",
+		buildZip([
+			{
+				name: "conversations.json",
+				data: await fixture("claude", "v1.json"),
+			},
+			{ name: "prod-grok-backend.json", data: "{}" },
+		]),
+	);
+	expect(await readParts("both.zip")).toEqual({ error: grokBeside });
+});
+
+const said = (day: number, words: string) =>
+	JSON.stringify([
+		{
+			uuid: "c",
+			created_at: "2026-03-01T09:00:00Z",
+			chat_messages: [
+				{
+					uuid: "m",
+					sender: "human",
+					created_at: `2026-03-0${day}T09:00:00Z`,
+					content: [{ type: "text", text: words }],
+				},
+			],
+		},
+	]);
+const spoken = (result: Read) =>
+	records(result).map((record) => record.parts[0]?.text);
+
+test("ZIPs are read oldest first by what was said, not by any name", async () => {
+	file("aged/a.zip", zipOf("conversations-000.json", said(5, "newer")));
+	file("aged/b.zip", zipOf("conversations-001.json", said(2, "older")));
+	for (const names of [
+		["aged/a.zip", "aged/b.zip"],
+		["aged/b.zip", "aged/a.zip"],
+	])
+		expect(spoken(await readParts(...names))).toEqual(["older", "newer"]);
+});
+
+test("ZIPs of the same age keep the order given", async () => {
+	file("tied/a.zip", zipOf("conversations-001.json", said(2, "first")));
+	file("tied/b.zip", zipOf("conversations-000.json", said(2, "second")));
+	expect(spoken(await readParts("tied/a.zip", "tied/b.zip"))).toEqual([
+		"first",
+		"second",
+	]);
+});
+
+test("a file that is no ZIP says so and holds back no other", async () => {
+	file("junk/1.zip", "not a zip");
+	file("junk/2.zip", await chats("claude"));
+	const result = await readParts("junk/1.zip", "junk/2.zip");
+	expect(records(result).length).toBeGreaterThan(0);
+	expect("events" in result && result.events).toContainEqual({
+		type: "failed",
+		reason: "ZIP end record is missing",
+	});
+});

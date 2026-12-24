@@ -1,9 +1,29 @@
 import { join } from "node:path";
-import { app, globalShortcut, ipcMain, Menu } from "electron";
+import {
+	app,
+	dialog,
+	globalShortcut,
+	ipcMain,
+	Menu,
+	safeStorage,
+	shell,
+} from "electron";
 import { CALL } from "../channels.ts";
+import { createAccount, readConfig } from "./auth/account.ts";
+import { OPENAI } from "./auth/openai.ts";
+import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
+import { createImports } from "./imports.ts";
+import { database } from "./library/database.ts";
+import { reads } from "./library/reads.ts";
+import { writes } from "./library/writes.ts";
 import { createSettings } from "./settings.ts";
+import { createSync } from "./sync/app.ts";
+import { spawnReader } from "./sync/electron.ts";
+import { createReader } from "./sync/reader.ts";
+import { send } from "./sync/send.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -13,6 +33,14 @@ import {
 	registerAppScheme,
 	spendInput,
 } from "./windows.ts";
+
+/** A link can be what launched the app, so it waits here until there is a taker. */
+const early: string[] = [];
+let openLink = (url: string) => void early.push(url);
+app.on("open-url", (event, url) => {
+	event.preventDefault();
+	openLink(url);
+});
 
 async function start() {
 	await app.whenReady();
@@ -41,8 +69,95 @@ async function start() {
 			},
 		},
 	);
+	// Set at build time (see .env.example); the window can't change them.
+	const config = readConfig(
+		import.meta.env.MAIN_VITE_SUPABASE_URL,
+		import.meta.env.MAIN_VITE_SUPABASE_KEY,
+	);
+	const account = createAccount({
+		provider: OPENAI,
+		store: createStore(app.getPath("userData"), safeStorage),
+		config,
+		openBrowser: (url) => shell.openExternal(url),
+		onChange: (state) => {
+			windows.emit("auth.changed", state);
+			if (state.signedIn) sync.start();
+			else imports.cancel();
+		},
+	});
+	app.on("will-quit", account.cancel);
+	const library = database(account.send);
+	const sync = createSync({
+		home: app.getPath("home"),
+		data: app.getPath("userData"),
+		email: () => account.state().email,
+		call: library.call,
+		emit: (name, value) => windows.emit(name, value),
+		reader: createReader({ spawn: spawnReader }),
+	});
+	app.on("will-quit", sync.stop);
+	const imports = createImports({
+		pick: windows.pick,
+		// Its own, since cancelling an import closes it.
+		reader: createReader({ spawn: spawnReader }),
+		send,
+		call: library.call,
+		account: () => account.state().email ?? undefined,
+		emit: (progress) => windows.emit("sync.progress", progress),
+		changed: () => windows.emit("data.changed", {}),
+	});
+	app.on("will-quit", imports.cancel);
+	// One box at a time: a page can send links as fast as it likes.
+	let telling = false;
+	const approval = createApproval({
+		serverUrl: config && `${config.url}/functions/v1/mcp`,
+		account,
+		openBrowser: (url) => shell.openExternal(url),
+		// The page lists the request, for a window too new to hear the event.
+		show: (request) =>
+			void windows.open("connected").then(() => {
+				windows.emit("data.changed", {});
+				windows.emit("connect.requested", request);
+			}),
+		changed: () => windows.emit("data.changed", {}),
+		tell: (message) => {
+			if (telling) return;
+			telling = true;
+			void dialog.showMessageBox({ message }).finally(() => {
+				telling = false;
+			});
+		},
+	});
 	const handlers: Handlers = {
 		...connect.handlers,
+		...reads(library),
+		...writes(library, () => windows.emit("data.changed", {})),
+		...sync.handlers,
+		...imports.handlers,
+		...approval.handlers,
+		"auth.state": async () => account.state(),
+		"auth.signIn": () => account.signIn(),
+		"auth.cancel": async () => {
+			account.cancel();
+			return {};
+		},
+		"auth.signOut": async () => {
+			const { revoked, removed } = await account.signOut();
+			const left = [
+				!removed &&
+					"The saved sign-in couldn't be removed from this Mac, so it may return after a restart. Check the disk and keychain access. If you are signed in again after a restart, sign out then.",
+				!revoked &&
+					"OpenAI or your server didn't confirm the sign-out. Scrubjay tries again when it next starts; you can also disconnect it in ChatGPT's settings.",
+			].filter(Boolean);
+			if (left.length)
+				void dialog.showMessageBox({
+					message: removed
+						? "Signed out on this Mac"
+						: "Sign-out isn't complete",
+					detail: left.join("\n\n"),
+				});
+			return {};
+		},
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
@@ -52,7 +167,11 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: connect.describe,
+		describe: {
+			...connect.describe,
+			...approval.describe,
+			...imports.describe,
+		},
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
@@ -65,9 +184,20 @@ async function start() {
 			input,
 		),
 	);
+	// A choice in the menu is a person's own.
 	const tray = createTray(windows, (name, input) =>
-		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
+		bridge(
+			{ url: `${APP_ORIGIN}/`, isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		),
 	);
+	sync.start();
+
+	openLink = (url) => void approval.open(url);
+	for (const url of early.splice(0)) openLink(url);
+	// An unpackaged app would hand the links to Electron itself.
+	if (app.isPackaged) app.setAsDefaultProtocolClient("scrubjay");
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());

@@ -46,7 +46,11 @@ export const around =
 		return JSON.parse(
 			JSON.stringify(records ? { ...value, records: spread(records) } : value),
 			(key, text) => {
-				if (key === "lastSyncedAt" || key === "lastCallAt")
+				if (
+					key === "lastSyncedAt" ||
+					key === "lastCallAt" ||
+					key === "connectedAt"
+				)
 					return new Date(now.getTime() - 12 * 60_000).toISOString();
 				if (typeof text !== "string") return text;
 				// The daily note is titled with its day.

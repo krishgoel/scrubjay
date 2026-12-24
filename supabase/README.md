@@ -1,19 +1,18 @@
 # Hosted setup
 
-Do this in order. The login provider comes last, because until the guards exist anyone could sign up first and later be joined to the owner's account by email.
+Do this in order. The guards go on first, because until they exist anyone could sign up and later be joined to the owner's account by email.
 
 1. Preview, then push the migration. Without `--remote` this changes the local database instead.
    ```sh
    bunx supabase db push --remote=<ref> --dry-run
    bunx supabase db push --remote=<ref>
    ```
-2. Allow the owner: `insert into private.allowed_subjects (subject) values ('<sub>');`. It is the `sub` claim of the ID token OpenAI issues to them.
-3. Preview, then push `config.toml`. This turns on the sign-up hook, turns email sign-in off and exposes only the `public` schema. Settings the file doesn't name stay as they are.
+2. Preview, then push `config.toml`. This turns on the sign-up hook, turns email sign-in off and exposes only the `public` schema. Settings the file doesn't name stay as they are.
    ```sh
    bunx supabase config diff --remote=<ref>
    bunx supabase config push --remote=<ref>
    ```
-4. Check the settings:
+3. Check the settings:
 
 | Must be on | Must be off |
 | --- | --- |
@@ -25,8 +24,38 @@ Do this in order. The login provider comes last, because until the guards exist 
 | | Web3 wallets |
 | | every other provider |
 
-5. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
-6. Register a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, the client id OpenAI issues on the first sign-in, and any placeholder as the secret.
+4. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
+5. Sign in from the app. This first try is meant to fail: "Your server doesn't know this app yet", with a client id and a subject to copy.
+6. Register both values from that message:
+   - Allow the subject: `insert into private.allowed_subjects (subject) values ('<subject>');`.
+   - Add a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, that client id, and any placeholder as the secret.
+
+   OpenAI gives a different subject for each client id. So if the app registers again, update both values, not only the client id.
+7. Sign in again.
+
+## Connecting an AI: the OAuth server
+
+Do this in the dashboard after the steps above. Turn dynamic registration on last, after "Before connecting an AI": it lets anyone on the internet register an app.
+
+1. Project Settings > JWT signing keys: the current key is ES256 or RS256.
+2. Access token (JWT) expiry: `600` seconds.
+3. Authentication > URL Configuration: Site URL `https://krishgoel.github.io`.
+4. Authentication > OAuth Server: enable it, with authorization path `/scrubjay/`.
+5. MFA stays off.
+6. The Auth version is 2.198.0 or newer.
+7. Authentication > OAuth Server: allow dynamic client registration.
+
+## Before connecting an AI
+
+An AI you approve holds a token for your account, so check all of these first:
+
+- `bunx supabase migration list --remote=<ref>` shows every migration applied. They hold an AI's token to the eight tools and refuse it once you disconnect it.
+- `select rolconfig from pg_roles where rolname = 'authenticator';` includes `pgrst.db_pre_request=public.check_request`, so that check is in force.
+- The Auth version is at least 2.198.0 (`GET /auth/v1/health`, with the publishable key as `apikey`). Older ones let that token change your account and approve other apps. The app won't approve without it.
+- `select * from pg_publication_tables where pubname = 'supabase_realtime';` returns nothing.
+- `select * from pg_policies where schemaname in ('storage', 'realtime');` returns nothing.
+- Only the `public` schema is exposed.
+- MFA factors, manual linking and every other sign-in provider are off.
 
 ## Remove someone's access
 
@@ -38,4 +67,22 @@ delete from auth.sessions where user_id = (select user_id from auth.identities w
 delete from auth.identities where provider_id = '<sub>';
 ```
 
-Access tokens already issued work until they expire, one hour by default. Don't delete the user: that erases their whole library.
+Access tokens already issued work until they expire, up to 10 minutes with the setting above. Don't delete the user: that erases their whole library.
+
+## Imports
+
+Titles: between imports holding the same messages, the last one wins. A partial export does not rename a fuller record, and a note you or an AI edited keeps its title.
+
+A call that lists one record twice is refused, so send each listing in its own call. A meeting line whose words change is hidden, not overwritten, and the new words get their own part.
+
+## What an AI client may call
+
+A token with a `client_id` may only `POST` to the functions behind the MCP tools: no table, no other function, no GraphQL. `public.check_request` holds the one list, and PostgREST runs it before every request because the migration sets `pgrst.db_pre_request` on the `authenticator` role. A new tool needs adding to that list. The token also works only while the owner's consent for that client stands (`auth.oauth_consents`, read by `public.is_connected`), so Disconnect takes effect on the next request. It covers the Data API only, not Auth or Realtime.
+
+After `db push` on the hosted project, check both halves in the SQL editor:
+
+```sql
+select rolconfig from pg_roles where rolname = 'authenticator';
+```
+
+The answer must include `pgrst.db_pre_request=public.check_request`. Then, with an AI client's token, `GET /rest/v1/memories` must answer 403 "An AI client can only use Scrubjay's tools." If it answers with rows or an empty list, the setting is not live: run `notify pgrst, 'reload config';` and try again.

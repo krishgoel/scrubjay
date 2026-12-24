@@ -6,27 +6,21 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import type {
-	DesktopEvent,
-	ImportedRecord,
-	ImportReport,
-	SourceEvent,
-} from "@scrubjay/core";
-import { failures, leftOut, summarize } from "@scrubjay/sources/summary";
+import type { DesktopEvent, ImportReport } from "@scrubjay/core";
+import {
+	failures,
+	leftOut,
+	summarize,
+	WHOLE_FILES,
+} from "@scrubjay/sources/summary";
 import { type Describers, type Handlers, UserError } from "./bridge.ts";
+import type { Library } from "./library/database.ts";
 import type { createReader } from "./sync/reader.ts";
+import type { send as sendToLibrary } from "./sync/send.ts";
 
 type Kind = "chatgpt" | "claude" | "grok";
 const NAMES = { chatgpt: "ChatGPT", claude: "Claude", grok: "Grok" };
-type Call = (name: string, args: object) => Promise<unknown>;
-/** Lane G's `send`, as far as an import uses it. */
-export type Send = (
-	call: Call,
-	kind: Kind,
-	file: { records: ImportedRecord[]; notes: [] },
-	memory: undefined,
-	options: { account: () => string; partial: boolean },
-) => Promise<{ refused: number; later: number; saved: boolean }>;
+type Call = Library["call"];
 
 const LIFE = 30 * 60_000;
 const ENDED = "That preview has ended. Choose the file again.";
@@ -47,8 +41,9 @@ class Halted extends Error {}
 
 /** What tells a file apart from how it was when it was read. */
 function stamp(path: string) {
-	const { dev, ino, size, mtimeMs } = statSync(path);
-	return { id: `${dev}:${ino}`, size, mtimeMs };
+	const { dev, ino, size, mtimeMs, ctimeMs } = statSync(path);
+	// `ctime` cannot be set back, so a rewrite that restores the rest still shows.
+	return { id: `${dev}:${ino}`, size, mtimeMs, ctimeMs };
 }
 type File = { path: string } & ReturnType<typeof stamp>;
 
@@ -61,10 +56,7 @@ const unchanged = (files: File[]) =>
 		}
 	});
 
-/**
- * The picked files, each once and oldest first: where two exports differ, the
- * last one's words are the ones kept.
- */
+/** The picked files, each once, in the order given. */
 function picked(paths: string[]): File[] {
 	const files = new Map<string, File>();
 	for (const chosen of paths) {
@@ -79,7 +71,7 @@ function picked(paths: string[]): File[] {
 			throw new UserError("That file could not be opened.");
 		}
 	}
-	const all = [...files.values()].sort((a, b) => a.mtimeMs - b.mtimeMs);
+	const all = [...files.values()];
 	if (new Set(all.map(({ path }) => dirname(path))).size > 1)
 		throw new UserError("Choose files from one folder.");
 	return all;
@@ -99,7 +91,7 @@ export function createImports({
 	pick: () => Promise<string[]>;
 	/** A reader of its own, since cancel closes it. */
 	reader: Pick<ReturnType<typeof createReader>, "read" | "close">;
-	send: Send;
+	send: typeof sendToLibrary;
 	call: Call;
 	/** Who `call` is signed in as, if anyone. */
 	account: () => string | undefined;
@@ -114,7 +106,8 @@ export function createImports({
 				until: number;
 				kind: Kind;
 				chats: number;
-				events: SourceEvent[];
+				/** Whole files that could not be read. */
+				broken: number;
 				files: File[];
 		  }
 		| undefined;
@@ -141,6 +134,25 @@ export function createImports({
 		return held;
 	}
 
+	/** Reads the files, which must be the same after as before. */
+	async function read(files: File[]) {
+		const [first = "", ...more] = files.map((file) => file.path);
+		const result = await reader.read({
+			source: "export",
+			root: dirname(first),
+			path: first,
+			more,
+		});
+		if ("error" in result)
+			throw new UserError(
+				result.error.startsWith("ZIP ")
+					? "That file is not a ZIP, or it is damaged."
+					: (SAID.get(result.error) ?? result.error),
+			);
+		if (!unchanged(files)) throw new UserError(CHANGED);
+		return result;
+	}
+
 	async function choose() {
 		const who = account();
 		if (!who) throw new UserError("Sign in to import.");
@@ -150,35 +162,24 @@ export function createImports({
 		const mine = turn;
 		try {
 			const files = picked(await pick());
-			const [first, ...more] = files.map((file) => file.path);
-			if (!first || mine !== turn) return { preview: null };
-			const result = await reader.read({
-				source: "export",
-				root: dirname(first),
-				path: first,
-				more,
+			if (!files.length || mine !== turn) return { preview: null };
+			const result = await read(files).catch((error) => {
+				if (mine !== turn) return undefined;
+				throw error;
 			});
-			if (mine !== turn) return { preview: null };
-			if ("error" in result)
-				throw new UserError(
-					result.error.startsWith("ZIP ")
-						? "That file is not a ZIP, or it is damaged."
-						: (SAID.get(result.error) ?? result.error),
-				);
-			if (!unchanged(files))
-				throw new UserError(
-					"The file changed while it was read. Choose it again.",
-				);
+			if (!result || mine !== turn) return { preview: null };
 			if (account() !== who) throw new UserError(ENDED);
 			const { counts, chats, from, to } = summarize(result.events);
 			const kind = result.kind as Kind;
+			const failed = failures(counts);
+			// Only the counts are kept: the chats are read again on a yes.
 			held = {
 				id: randomUUID(),
 				who,
 				until: now() + LIFE,
 				kind,
 				chats: chats.size,
-				events: result.events,
+				broken: failed.find((f) => f.reason === WHOLE_FILES)?.count ?? 0,
 				files,
 			};
 			// What was read is let go even if nothing asks for it again.
@@ -193,7 +194,7 @@ export function createImports({
 					from: from ?? null,
 					to: to ?? null,
 					leftOut: leftOut(counts),
-					failed: failures(counts),
+					failed,
 				},
 			};
 		} finally {
@@ -203,11 +204,14 @@ export function createImports({
 
 	async function bring(id: string | undefined): Promise<ImportReport> {
 		if (busy) throw new UserError(BUSY);
-		const { who, kind, events, chats } = preview(id);
+		const { who, kind, files, chats } = preview(id);
 		drop();
 		busy = "importing";
 		const mine = turn;
 		const results = new Map<string, string>();
+		/** Chats saved whole, and whether anything was saved at all. */
+		let saved = 0;
+		let kept = false;
 		const goOn = () => {
 			if (mine !== turn || account() !== who) throw new Halted();
 		};
@@ -226,11 +230,12 @@ export function createImports({
 						(result !== "unchanged" && results.get(id) !== "added")
 					)
 						results.set(id, result);
-				emit({ kind, read: results.size, done: false });
 			}
 			return out;
 		};
 		try {
+			const { events } = await read(files);
+			goOn();
 			const records = events.flatMap((e) =>
 				e.type === "record" ? [e.record] : [],
 			);
@@ -240,17 +245,25 @@ export function createImports({
 				kind,
 				{ records, notes: [] },
 				undefined,
-				{ account: () => account() ?? "", partial: unread > 0 },
+				{
+					account: () => account() ?? "",
+					partial: unread > 0,
+					keep(memory) {
+						kept = true;
+						saved = Object.values(memory.records).filter(
+							(record) => record.digest,
+						).length;
+						emit({ kind, read: saved, done: false });
+					},
+				},
 			);
 			if (sent.later)
 				throw new UserError(
-					`${results.size} saved, ${sent.later} not saved yet. Import the same file again to finish.`,
+					`${saved} saved, ${sent.later} not saved yet. Import the same file again to finish.`,
 				);
 			const of = (result: string) =>
 				[...results.values()].filter((r) => r === result).length;
-			const unknown = events.filter(
-				(e) => e.type === "unknown" && !e.what.startsWith("skipped:"),
-			).length;
+			const unknown = summarize(events).counts.get("unrecognised types");
 			return {
 				read: chats,
 				added: of("added"),
@@ -266,8 +279,8 @@ export function createImports({
 			throw error;
 		} finally {
 			busy = undefined;
-			emit({ kind, read: results.size, done: true });
-			if (results.size) changed();
+			emit({ kind, read: saved, done: true });
+			if (kept) changed();
 		}
 	}
 
@@ -275,7 +288,7 @@ export function createImports({
 	function cancel() {
 		turn++;
 		drop();
-		if (busy === "reading") reader.close();
+		if (busy) reader.close();
 	}
 
 	const handlers: Handlers = {
@@ -288,11 +301,15 @@ export function createImports({
 	};
 	const describe: Describers = {
 		"sources.importFile": async ({ id }) => {
-			const { chats, kind } = preview(id);
-			const count = `${chats.toLocaleString("en-US")} chat${chats === 1 ? "" : "s"}`;
+			const { chats, kind, broken } = preview(id);
+			const n = (value: number, of: string) =>
+				`${value.toLocaleString("en-US")} ${of}${value === 1 ? "" : "s"}`;
+			const count = n(chats, "chat");
 			return {
 				message: `Import ${count} from ${NAMES[kind]}?`,
-				detail: "They are added to your library.",
+				detail: broken
+					? `They are added to your library. ${n(broken, "whole file")} couldn't be read, so chats may be missing.`
+					: "They are added to your library.",
 				action: "Import",
 			};
 		},

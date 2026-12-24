@@ -85,7 +85,7 @@ test("counts an export by kind, role, date and reason, naming nothing", () => {
 	expect(lines).toEqual(
 		expect.arrayContaining([
 			"export: chatgpt",
-			"4\tchats: conversation",
+			"3\tchats: conversation",
 			"4\tmessage parts: user",
 			"3\tmessage parts: assistant",
 			"2\tchats with no text",
@@ -360,5 +360,15 @@ test("a folder named like a ZIP is a folder, and blank text is no text", () => {
 			"folders inside were not read",
 			"1\tchats with no text",
 		]),
+	);
+});
+
+test("the dry run also says when a ZIP holds nothing to import", () => {
+	const folder = join(directory, "secret-stray");
+	mkdirSync(folder);
+	zip("conversations.json", [claudeChat("c", "m")], folder);
+	zip("secret-notes.txt", "secret", folder);
+	expect(run(folder).lines).toContain(
+		"1\tfailed: One of the ZIPs holds nothing that can be imported.",
 	);
 });

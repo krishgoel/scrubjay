@@ -11,12 +11,12 @@ import { EditForm, useDraft } from "./editor.tsx";
 import { memoryEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
-import { Notice, Page, Row } from "./parts.tsx";
+import { Menu, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
-const STATUS: Record<MemoryStatus, string> = {
+export const STATUS: Record<MemoryStatus, string> = {
 	active: "",
 	proposed: "New",
 	replaced: "Replaced",
@@ -77,13 +77,12 @@ export function MemoryList({
 				onEnd={pages.failed ? undefined : pages.more}
 				render={(item) =>
 					"topic" in item ? (
-						<h2 className="px-3 pt-5 pb-1.5 font-semibold text-[15px]">
-							{item.topic}
-						</h2>
+						<h2 className="label">{item.topic}</h2>
 					) : (
 						<Row
 							title={item.memory.statement}
 							detail={STATUS[item.memory.status]}
+							marked
 							onClick={() => onOpen({ view: "memory", id: item.memory.id })}
 						/>
 					)
@@ -99,14 +98,12 @@ export function MemoryPage({
 	id,
 	now,
 	onOpen,
-	onBack,
 	onForgotten,
 }: {
 	client: Client;
 	id: MemoryId;
 	now: Date;
 	onOpen: (route: Route) => void;
-	onBack: () => void;
 	onForgotten: () => void;
 }) {
 	const load = useCallback(
@@ -124,7 +121,7 @@ export function MemoryPage({
 
 	if (!data)
 		return (
-			<Page onBack={onBack}>
+			<Page>
 				{failed ? (
 					<Notice onRetry={retry}>Couldn't open this memory.</Notice>
 				) : (
@@ -183,7 +180,7 @@ export function MemoryPage({
 		);
 
 	return (
-		<Page onBack={onBack}>
+		<Page>
 			{draft ? (
 				<EditForm
 					busy={action.busy}
@@ -216,16 +213,24 @@ export function MemoryPage({
 				</EditForm>
 			) : (
 				<>
-					<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
-						{memory.statement}
-					</h1>
+					<h1 className="statement selectable">{memory.statement}</h1>
 					<p className="text-secondary capitalize">
 						{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 					</p>
 					<div className="flex gap-2 pt-3">
-						{memory.status === "proposed" &&
-							act("Keep", () => client.call("memories.approve", ref))}
-						{current && (
+						{memory.status === "proposed" && (
+							<button
+								type="button"
+								className="button button-primary"
+								disabled={action.busy}
+								onClick={() =>
+									action.run(() => client.call("memories.approve", ref))
+								}
+							>
+								Keep
+							</button>
+						)}
+						{memory.status === "active" && (
 							<button
 								type="button"
 								className="button"
@@ -238,11 +243,36 @@ export function MemoryPage({
 								Edit
 							</button>
 						)}
-						{current &&
-							act("Withdraw", () => client.call("memories.withdraw", ref))}
-						{memory.version > 1 &&
-							act("Undo last change", restore(memory.version - 1))}
-						{act("Forget…", forget)}
+						<Menu
+							label="More actions"
+							disabled={action.busy}
+							items={[
+								...(current
+									? [
+											{
+												label: "Withdraw",
+												onSelect: () =>
+													action.run(() =>
+														client.call("memories.withdraw", ref),
+													),
+											},
+										]
+									: []),
+								...(memory.version > 1
+									? [
+											{
+												label: "Undo last change",
+												onSelect: () => action.run(restore(memory.version - 1)),
+											},
+										]
+									: []),
+								{
+									label: "Forget…",
+									danger: true,
+									onSelect: () => action.run(forget),
+								},
+							]}
+						/>
 					</div>
 					{action.failed && (
 						<p role="alert" className="pt-2 text-danger-text">

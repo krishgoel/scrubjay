@@ -43,9 +43,13 @@ function read(path: string) {
 	const opened = open(path);
 	if (typeof opened === "string") return opened;
 	const { zips, notes } = opened;
-	const { kind, problem } = kindOf(zips);
+	const { kind, problem, notes: reported } = kindOf(zips);
 	if (!kind) return problem;
-	const events = SOURCES[kind].parse(zips.flat()) as Iterable<SourceEvent>;
+	// One at a time: a large export's events are not held all at once.
+	const events = (function* () {
+		yield* reported;
+		yield* SOURCES[kind].parse(zips.flat()) as Iterable<SourceEvent>;
+	})();
 	const { counts, chats, messages, from, to } = summarize(events);
 	if (kind === "chatgpt" && !counts.has("broken-branch:all-imported"))
 		counts.set("broken-branch:all-imported", 0);

@@ -202,6 +202,7 @@ export const desktopContract = {
 			clients: z.array(
 				clientRef.extend({
 					name: z.string(),
+					connectedAt: timestamp.nullable().optional(),
 					firstCallAt: timestamp.nullable(),
 					lastCallAt: timestamp.nullable(),
 				}),

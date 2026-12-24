@@ -5,6 +5,7 @@ import {
 	app,
 	BrowserWindow,
 	dialog,
+	type OpenDialogOptions,
 	protocol,
 	type Rectangle,
 	screen,
@@ -192,8 +193,9 @@ export function createWindows() {
 			});
 			void app.dock?.show();
 		} else main.show();
-		void load(main, view);
+		const loaded = load(main, view);
 		app.focus({ steal: true });
+		return loaded;
 	}
 
 	return {
@@ -215,6 +217,23 @@ export function createWindows() {
 							: dialog.showMessageBox(options),
 					question,
 				);
+			} finally {
+				asking = false;
+			}
+		},
+		/** The native file picker. Empty if closed. */
+		async pick() {
+			asking = true;
+			try {
+				const options: OpenDialogOptions = {
+					properties: ["openFile", "multiSelections"],
+					filters: [{ name: "Exports", extensions: ["zip"] }],
+				};
+				const parent = BrowserWindow.getFocusedWindow();
+				const { filePaths } = await (parent
+					? dialog.showOpenDialog(parent, options)
+					: dialog.showOpenDialog(options));
+				return filePaths;
 			} finally {
 				asking = false;
 			}

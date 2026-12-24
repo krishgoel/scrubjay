@@ -57,12 +57,10 @@ export function NotePage({
 	client,
 	id,
 	now,
-	onBack,
 }: {
 	client: Client;
 	id: NoteId;
 	now: Date;
-	onBack: () => void;
 }) {
 	const load = useCallback(
 		(client: Client) => client.call("notes.get", { id }),
@@ -77,10 +75,13 @@ export function NotePage({
 		body: string;
 	}>(id);
 	const day = (time: string) => dayName(dayKey(new Date(time)), now);
+	// An imported summary can arrive first, and can't be saved without its meeting.
+	const unlinked =
+		data?.note.kind === "summary" && data.note.record_id === null;
 	const save = (base: Note, text: { title: string; body: string }) =>
 		client.call("notes.save", noteEdit(base, text));
 	return (
-		<Page onBack={onBack}>
+		<Page>
 			{!data && failed && (
 				<Notice onRetry={retry}>Couldn't open this note.</Notice>
 			)}
@@ -113,7 +114,7 @@ export function NotePage({
 						}
 					/>
 					<textarea
-						className="field h-auto! py-2"
+						className="field reading h-auto! py-2"
 						aria-label="Text"
 						rows={14}
 						maxLength={20_000}
@@ -126,10 +127,8 @@ export function NotePage({
 			)}
 			{data && !draft && (
 				<>
-					<h1 className="selectable font-bold text-[26px] tracking-tight">
-						{data.note.title}
-					</h1>
-					<p className="text-secondary">
+					<h1 className="title selectable">{data.note.title}</h1>
+					<p className="caption">
 						{KINDS[data.note.kind]} · written by{" "}
 						{writerName(data.note.written_by)} · {day(data.note.updated_at)}
 					</p>
@@ -139,6 +138,7 @@ export function NotePage({
 							className="button"
 							// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
 							autoFocus={edited}
+							disabled={unlinked}
 							onClick={() => {
 								const { history: _, ...base } = data.note;
 								setDraft({ base, title: base.title, body: base.body });
@@ -146,13 +146,20 @@ export function NotePage({
 						>
 							Edit
 						</button>
+						{unlinked && (
+							<p className="pt-2 text-secondary">
+								You can edit this summary once its meeting is imported.
+							</p>
+						)}
 						{action.failed && (
 							<p role="alert" className="pt-2 text-danger-text">
 								{action.error}
 							</p>
 						)}
 					</div>
-					<SafeMarkdown text={data.note.body} />
+					<div className="reading selectable">
+						<SafeMarkdown text={data.note.body} />
+					</div>
 					{data.note.history.length > 1 && (
 						<>
 							<h2 className="label px-0">Earlier versions</h2>
@@ -175,7 +182,7 @@ export function NotePage({
 												<button
 													type="button"
 													className="button"
-													disabled={action.busy}
+													disabled={action.busy || unlinked}
 													onClick={() => action.run(() => save(data.note, old))}
 												>
 													Restore this version
