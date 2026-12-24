@@ -7,8 +7,8 @@ import {
 	test,
 } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccount, readConfig } from "./account.ts";
@@ -33,7 +33,10 @@ beforeEach(() => {
 		refreshError: null,
 		refreshDelay: 0,
 		expiresIn: 3600,
+		exchangeDelay: 0,
 		revokeStatus: 200,
+		redirect: false,
+		omit: null,
 		tokenRequests: [],
 		revoked: [],
 	});
@@ -57,11 +60,16 @@ const failing = (full: () => boolean): Cipher => ({
 
 const accounts: ReturnType<typeof createAccount>[] = [];
 afterEach(() => {
-	for (const account of accounts.splice(0)) account.dispose();
+	for (const account of accounts.splice(0)) account.cancel();
 });
 
 async function setUp(
-	options: { cipher?: Cipher; folder?: string; onChange?: () => void } = {},
+	options: {
+		cipher?: Cipher;
+		folder?: string;
+		onChange?: () => void;
+		server?: string;
+	} = {},
 ) {
 	const folder =
 		options.folder ?? (await mkdtemp(join(tmpdir(), "scrubjay-auth-")));
@@ -70,7 +78,10 @@ async function setUp(
 	const account = createAccount({
 		provider: openai.provider,
 		store,
-		config: { url: supabase.url, key: "sb_publishable_test" },
+		config: {
+			url: options.server ?? supabase.url,
+			key: "sb_publishable_test",
+		},
 		openBrowser: async (url) => {
 			browser.push(new URL(url));
 			void fetch(openai.approve(url));
@@ -301,7 +312,10 @@ test("a renewal that can't be saved stays in use and is saved later", async () =
 	expect(await saved()).toContain(`"accessToken":"${renewed}"`);
 });
 
-const left = (folder: string) => existsSync(join(folder, "account.revoking"));
+/** How many sign-outs are still to be finished. */
+const left = (folder: string) =>
+	readdirSync(folder).filter((name) => name.startsWith("account.revoking-"))
+		.length;
 
 test("signing out forgets, tells the windows, then revokes both", async () => {
 	const seen: unknown[] = [];
@@ -322,7 +336,7 @@ test("signing out forgets, tells the windows, then revokes both", async () => {
 	expect(seen).toEqual([[false, false, 0]]);
 	expect(openai.state.revoked).toEqual([latest()]);
 	expect(requests("logout")).toHaveLength(1);
-	expect(left(folder)).toBe(false);
+	expect(left(folder)).toBe(0);
 	await expect(ask(account)).rejects.toThrow(SignedOut);
 	expect(store.registration()).toMatchObject({
 		clientId: CLIENT_ID,
@@ -336,7 +350,7 @@ test("a sign-out that couldn't revoke is finished at the next start", async () =
 	openai.state.revokeStatus = 500;
 	supabase.state.logout = () => 500;
 	expect(await account.signOut()).toEqual({ revoked: false, removed: true });
-	expect(left(folder)).toBe(true);
+	expect(left(folder)).toBe(1);
 
 	openai.state.revokeStatus = 200;
 	openai.state.revoked = [];
@@ -346,7 +360,7 @@ test("a sign-out that couldn't revoke is finished at the next start", async () =
 	await until(() => !left(folder));
 	expect(openai.state.revoked).toEqual([latest()]);
 	expect(requests("logout")).toHaveLength(1);
-	expect(left(folder)).toBe(false);
+	expect(left(folder)).toBe(0);
 }, 10_000);
 
 test("signing out works when the Mac can no longer encrypt", async () => {
@@ -436,7 +450,7 @@ test("signing out with a locked keychain keeps the file to revoke later", async 
 		revoked: false,
 		removed: true,
 	});
-	expect(left(folder)).toBe(true);
+	expect(left(folder)).toBe(1);
 	expect(openai.state.revoked).toEqual([]);
 	// The keychain opens again, and the next start finishes the sign-out.
 	await setUp({ folder });
@@ -447,6 +461,84 @@ test("signing out with a locked keychain keeps the file to revoke later", async 
 test("signing out when already signed out reports nothing left", async () => {
 	const { account } = await setUp();
 	expect(await account.signOut()).toEqual({ revoked: true, removed: true });
+});
+
+test("two sign-outs that fail are both finished at the next start", async () => {
+	const { account, folder } = await setUp();
+	openai.state.revokeStatus = 500;
+	const tokens: string[] = [];
+	for (let turn = 0; turn < 2; turn++) {
+		await account.signIn();
+		tokens.push(latest());
+		await account.signOut();
+	}
+	expect(left(folder)).toBe(2);
+	openai.state.revokeStatus = 200;
+	openai.state.revoked = [];
+	await setUp({ folder });
+	await until(() => !left(folder));
+	expect(openai.state.revoked.sort()).toEqual(tokens.sort());
+}, 20_000);
+
+test("signing out writes down what it gives up when the file is gone", async () => {
+	const { account, folder, store } = await setUp();
+	await account.signIn();
+	await rm(join(folder, "account"));
+	openai.state.revokeStatus = 500;
+	expect((await account.signOut()).revoked).toBe(false);
+	expect(owed(store).map((o) => o?.openai?.refreshToken)).toEqual([latest()]);
+}, 10_000);
+
+test("a renewal that was never saved is still revoked after an offline sign-out", async () => {
+	let full = false;
+	const { account, store } = await setUp({ cipher: failing(() => full) });
+	openai.state.expiresIn = 30;
+	await account.signIn();
+	full = true;
+	await account.accessToken();
+	full = false;
+	openai.state.revokeStatus = 500;
+	await account.signOut();
+	expect(owed(store).map((o) => o?.openai?.refreshToken)).toEqual([latest()]);
+}, 10_000);
+
+test("a file stays until both sides have confirmed", async () => {
+	const { account, folder } = await setUp();
+	await account.signIn();
+	supabase.state.logout = () => 500;
+	expect((await account.signOut()).revoked).toBe(false);
+	expect(left(folder)).toBe(1);
+	// Nor is it deleted by a start that confirms nothing.
+	openai.state.revokeStatus = 500;
+	openai.state.revoked = [];
+	await setUp({ folder });
+	await until(() => openai.state.revoked.length >= 3);
+	await Bun.sleep(50);
+	expect(left(folder)).toBe(1);
+}, 10_000);
+
+test("a server that can't be reached doesn't count as signed out", async () => {
+	const gone = standInSupabase();
+	const { account, folder } = await setUp({ server: gone.url });
+	await account.signIn();
+	gone.stop();
+	expect((await account.signOut()).revoked).toBe(false);
+	expect(left(folder)).toBe(1);
+});
+
+test("signing out leaves other devices signed in", async () => {
+	const { account } = await setUp();
+	await account.signIn();
+	await account.signOut();
+	expect(requests("logout")[0]?.path).toBe("/auth/v1/logout?scope=local");
+});
+
+test("a gateway refusing the key isn't a sign-out that worked", async () => {
+	const { account, folder } = await setUp();
+	await account.signIn();
+	supabase.state.gateway = true;
+	expect((await account.signOut()).revoked).toBe(false);
+	expect(left(folder)).toBe(1);
 });
 
 test("send adds the key and token itself, and a caller can't", async () => {
@@ -521,6 +613,106 @@ test("what arrives after the sign-in ended is not returned", async () => {
 	openai.state.refreshError = "invalid_grant";
 	await expect(account.accessToken()).rejects.toThrow(SignedOut);
 	await expect(asking).rejects.toThrow(SignedOut);
+});
+
+/** What is written down as still to be revoked. */
+const owed = (store: ReturnType<typeof createStore>) =>
+	store.leftovers().map(({ secrets }) => secrets);
+
+test("the windows are told after a sign-in", async () => {
+	const told: unknown[] = [];
+	const made = await setUp({
+		onChange: () => told.push(made.account.state().signedIn),
+	});
+	await made.account.signIn();
+	expect(told).toEqual([true]);
+});
+
+test("a gateway refusing the key doesn't end the sign-in", async () => {
+	const { account } = await setUp();
+	supabase.state.expiresIn = 30;
+	await account.signIn();
+	supabase.state.gateway = true;
+	const failed = await ask(account).catch((error) => error);
+	expect(failed).not.toBeInstanceOf(SignedOut);
+	expect(account.state().signedIn).toBe(true);
+	expect(openai.state.revoked).toEqual([]);
+});
+
+test("no sign-in call follows a redirect", async () => {
+	for (const stand of [openai.state, supabase.state]) {
+		const { account } = await setUp();
+		stand.redirect = true;
+		await expect(account.signIn()).rejects.toThrow();
+		expect(account.state()).toEqual(out);
+		stand.redirect = false;
+	}
+});
+
+test("a sign-in reply that can't be read closes the session it opened", async () => {
+	const { account } = await setUp();
+	supabase.state.garbled = true;
+	await expect(account.signIn()).rejects.toThrow("wasn't understood");
+	const [closed] = requests("logout");
+	expect(closed?.headers.get("authorization")).toBe(
+		"Bearer server-access-garbled",
+	);
+});
+
+test("a revoke that fails after a refused sign-in is written down", async () => {
+	const { account, store } = await setUp();
+	supabase.state.refusal = { status: 400, msg: "no" };
+	openai.state.revokeStatus = 500;
+	await expect(account.signIn()).rejects.toThrow("refused");
+	expect(owed(store).map((o) => o?.openai?.refreshToken)).toEqual([latest()]);
+}, 10_000);
+
+test("so is one that fails after a cancel during the exchange", async () => {
+	const { account, store } = await setUp();
+	openai.state.exchangeDelay = 100;
+	openai.state.revokeStatus = 500;
+	const signingIn = account.signIn();
+	signingIn.catch(() => {});
+	await until(() => openai.state.tokenRequests.length);
+	account.cancel();
+	await expect(signingIn).rejects.toThrow("cancelled");
+	expect(owed(store).map((o) => o?.openai?.refreshToken)).toEqual([latest()]);
+}, 10_000);
+
+test("and one for tokens renewed too late", async () => {
+	const { account, store } = await setUp();
+	openai.state.expiresIn = 30;
+	supabase.state.expiresIn = 30;
+	await account.signIn();
+	openai.state.refreshDelay = 100;
+	openai.state.revokeStatus = 500;
+	const renewing = account.accessToken();
+	renewing.catch(() => {});
+	await until(() => openai.state.tokenRequests.length > 1);
+	supabase.state.refreshStatus = 400;
+	await expect(ask(account)).rejects.toThrow(SignedOut);
+	await expect(renewing).rejects.toThrow(SignedOut);
+	expect(owed(store).map((o) => o?.openai?.refreshToken)).toContain(latest());
+}, 10_000);
+
+test("a sign-in the keychain wouldn't open is set aside, not overwritten", async () => {
+	const first = await setUp();
+	await first.account.signIn();
+	const old = latest();
+	let locked = true;
+	const next = await setUp({
+		folder: first.folder,
+		cipher: {
+			...cipher,
+			decryptString: (data) => {
+				if (locked) throw new Error("locked");
+				return cipher.decryptString(data);
+			},
+		},
+	});
+	locked = false;
+	await next.account.signIn();
+	expect(owed(next.store).map((o) => o?.openai?.refreshToken)).toEqual([old]);
 });
 
 test("the server comes from the build, with a publishable key only", () => {

@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import {
 	closeSync,
 	fsyncSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
@@ -13,7 +15,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
 
-/** Electron's safeStorage, which keeps its key in the macOS keychain. */
+/**
+ * Electron's safeStorage, which keeps its key in the macOS keychain. Electron
+ * plans to remove these synchronous calls, and this design relies on them: see
+ * `createStore`.
+ */
 export type Cipher = {
 	isEncryptionAvailable: () => boolean;
 	encryptString: (text: string) => Buffer;
@@ -44,13 +50,21 @@ const secrets = z.object({
 });
 export type Secrets = z.infer<typeof secrets>;
 
+/** Tokens given up and still to be revoked. Either half may be missing. */
+const parked = secrets.extend({
+	openai: tokens.nullable(),
+	server: tokens.nullable(),
+});
+export type Parked = z.infer<typeof parked>;
+
 /**
  * The account's files. Everything is synchronous, so no write is ever under way
  * while a sign-out moves the secrets aside.
  */
 export function createStore(folder: string, cipher: Cipher) {
 	const account = join(folder, "account");
-	const revoking = join(folder, "account.revoking");
+	/** A new name for each, so none replaces another. */
+	const aside = () => join(folder, `account.revoking-${randomUUID()}`);
 	const registered = join(folder, "registration.json");
 
 	const bytes = (path: string) => {
@@ -63,7 +77,7 @@ export function createStore(folder: string, cipher: Cipher) {
 	/** Null for a file that is damaged, or that the keychain won't open. */
 	const open = (data: Buffer) => {
 		try {
-			return secrets.parse(JSON.parse(cipher.decryptString(data)));
+			return parked.parse(JSON.parse(cipher.decryptString(data)));
 		} catch {
 			return null;
 		}
@@ -82,6 +96,23 @@ export function createStore(folder: string, cipher: Cipher) {
 		}
 		renameSync(temporary, path);
 	}
+
+	const forget = (path: string) => {
+		try {
+			rmSync(path, { force: true });
+		} catch {
+			// It stays, and the next start tries again.
+		}
+	};
+	const files = () => {
+		try {
+			return readdirSync(folder).map((name) => join(folder, name));
+		} catch {
+			return [];
+		}
+	};
+	// A write that a quit cut short may hold tokens nothing will ever read.
+	for (const path of files()) if (path.endsWith(".tmp")) forget(path);
 
 	return {
 		/** Throws if nothing could be saved safely. */
@@ -109,20 +140,31 @@ export function createStore(folder: string, cipher: Cipher) {
 		 */
 		load(): Secrets | null {
 			const data = bytes(account);
-			return data && open(data);
+			// Half a sign-in is only ever something to revoke.
+			return secrets.safeParse(data && open(data)).data ?? null;
 		},
 		save(next: Secrets) {
 			this.check();
 			write(account, cipher.encryptString(JSON.stringify(next)));
 		},
+		/** Writes down what is about to be revoked. Returns how to forget it. */
+		park(next: Parked) {
+			this.check();
+			const path = aside();
+			write(path, cipher.encryptString(JSON.stringify(next)));
+			return () => forget(path);
+		},
 		/**
 		 * Takes the sign-in out of use, keeping it for revoking. A rename needs no
 		 * encryption and almost no disk space. A file that can't be moved or
-		 * deleted is emptied. False if the secrets are still there.
+		 * deleted is emptied. `removed` is false if the secrets are still there;
+		 * `discard` is null if nothing was kept.
 		 */
-		retire() {
+		retire(): { removed: boolean; discard: (() => void) | null } {
+			const path = aside();
 			try {
-				renameSync(account, revoking);
+				renameSync(account, path);
+				return { removed: true, discard: () => forget(path) };
 			} catch {
 				try {
 					rmSync(account, { force: true });
@@ -130,28 +172,24 @@ export function createStore(folder: string, cipher: Cipher) {
 					try {
 						truncateSync(account);
 					} catch {
-						return false;
+						return { removed: false, discard: null };
 					}
 				}
 			}
-			return true;
+			return { removed: true, discard: null };
 		},
-		/** A sign-out that still has to be finished. */
-		leftover() {
-			const data = bytes(revoking);
-			if (!data) return null;
-			return {
-				secrets: open(data),
-				/** Leaves a later sign-out's file alone. */
-				discard() {
-					if (!bytes(revoking)?.equals(data)) return;
-					try {
-						rmSync(revoking, { force: true });
-					} catch {
-						// It stays, and the next start tries again.
-					}
-				},
-			};
+		/** Sign-outs that still have to be finished. */
+		leftovers() {
+			return files()
+				.filter((path) => path.startsWith(`${account}.revoking-`))
+				.map((path) => {
+					const data = bytes(path);
+					return {
+						/** Null if it can't be read now. */
+						secrets: data && open(data),
+						discard: () => forget(path),
+					};
+				});
 		},
 	};
 }

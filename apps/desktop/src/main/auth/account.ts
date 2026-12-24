@@ -10,7 +10,7 @@ import {
 	stillWanted,
 } from "./openai.ts";
 import { SignedOut } from "./signed-out.ts";
-import type { Secrets, Store, Tokens } from "./store.ts";
+import type { Parked, Secrets, Store, Tokens } from "./store.ts";
 import { type Config, createServerAuth } from "./supabase.ts";
 
 /**
@@ -48,7 +48,7 @@ export function createAccount(options: {
 	onChange: (state: State) => void;
 }) {
 	const { provider, store, config } = options;
-	const openai = createOpenAI(provider);
+	const openai = createOpenAI(provider, giveUp);
 	const server = config && createServerAuth(config);
 	let current: Secrets | null = store.load();
 	/** The sign-in under way in the browser, if any. */
@@ -74,50 +74,76 @@ export function createAccount(options: {
 	}
 
 	/** Revokes both halves. False if either went unconfirmed. */
-	async function revoke(session: Secrets) {
+	async function revoke(grant: Parked) {
 		const done = await Promise.all([
-			openai.revoke(session.clientId, session.openai.refreshToken),
-			server?.end(session.server) ?? false,
+			!grant.openai || openai.revoke(grant.clientId, grant.openai.refreshToken),
+			!grant.server || (server?.end(grant.server) ?? false),
 		]);
 		return done.every(Boolean);
 	}
 
 	/**
+	 * Gives up what was issued and won't be used. It is written down first, so a
+	 * quit or a lost connection doesn't leave it alive.
+	 */
+	async function drop(grant: Parked) {
+		let discard = () => {};
+		try {
+			discard = store.park(grant);
+		} catch {
+			// Nothing can be saved, so this try is the only one.
+		}
+		if (await revoke(grant)) discard();
+	}
+
+	/** `drop` for an OpenAI grant that never became part of a sign-in. */
+	function giveUp(clientId: string, refreshToken: string) {
+		return drop({
+			clientId,
+			email: "",
+			openai: { accessToken: "", refreshToken, expiresAt: 0 },
+			server: null,
+		});
+	}
+
+	/**
 	 * Signs out: forget, move the secrets aside, tell the windows, and only then
-	 * go to the network. The file stays until both have confirmed.
+	 * go to the network. What was given up stays on disk until both confirm.
 	 */
 	function end() {
 		const session = current;
+		// The file may be behind memory.
+		if (session && unsaved) keep(session);
+		const behind = unsaved;
 		current = null;
 		unsaved = false;
-		const removed = store.retire();
-		const aside = store.leftover();
+		const { removed, discard } = store.retire();
+		let parked = () => {};
+		if (session && (behind || !discard))
+			try {
+				parked = store.park(session);
+			} catch {
+				// Nothing can be saved, so this try is the only one.
+			}
 		changed();
 		const revoked = (async () => {
 			// A file that couldn't be opened stays, to be revoked at a later start.
-			const confirmed = session ? await revoke(session) : !aside;
-			if (confirmed) aside?.discard();
+			const confirmed = session ? await revoke(session) : !discard;
+			if (confirmed) {
+				discard?.();
+				parked();
+			}
 			return confirmed;
 		})();
 		return { removed, revoked };
 	}
 
-	// A sign-out that a quit or a lost connection cut short.
-	const aside = store.leftover();
-	if (aside?.secrets)
-		void revoke(aside.secrets).then((confirmed) => {
-			if (confirmed) aside.discard();
-		});
-
-	/** Gives up whatever an attempt or a late renewal was issued. */
-	async function drop(
-		clientId: string,
-		half: Half,
-		tokens: Tokens,
-	): Promise<void> {
-		if (half === "openai") await openai.revoke(clientId, tokens.refreshToken);
-		else await server?.logout(tokens.accessToken).catch(() => {});
-	}
+	// Sign-outs that a quit or a lost connection cut short.
+	for (const { secrets, discard } of store.leftovers())
+		if (secrets)
+			void revoke(secrets).then((confirmed) => {
+				if (confirmed) discard();
+			});
 
 	async function renew(session: Secrets, half: Half) {
 		const held = session[half];
@@ -126,7 +152,8 @@ export function createAccount(options: {
 				? await openai.refresh(session.clientId, held.refreshToken)
 				: await server?.refresh(held.refreshToken);
 		if (current !== session) {
-			if (next) await drop(session.clientId, half, next);
+			if (next)
+				await drop({ ...session, openai: null, server: null, [half]: next });
 			throw new SignedOut();
 		}
 		if (!next) {
@@ -175,6 +202,7 @@ export function createAccount(options: {
 			onRegistered: (clientId) =>
 				store.register({ ...store.registration(), clientId }),
 			openBrowser: options.openBrowser,
+			giveUp,
 			signal,
 		});
 		let issued: Tokens | undefined;
@@ -202,12 +230,22 @@ export function createAccount(options: {
 				server: reply.tokens,
 			};
 			store.register({ hostId, clientId, subject });
+			// A file that couldn't be opened still has to be revoked, not replaced.
+			store.retire();
 			store.save(session);
 			current = session;
 		} catch (failure) {
 			// Only what this attempt received: nothing else is touched.
-			if (issued) await drop(grant.clientId, "server", issued);
-			await openai.revoke(grant.clientId, grant.refreshToken);
+			await drop({
+				clientId: grant.clientId,
+				email: grant.email,
+				openai: {
+					accessToken: grant.accessToken,
+					refreshToken: grant.refreshToken,
+					expiresAt: grant.expiresAt,
+				},
+				server: issued ?? null,
+			});
 			throw failure;
 		}
 		changed();
@@ -245,7 +283,6 @@ export function createAccount(options: {
 			if (current !== session) throw new SignedOut();
 		};
 		async function ask(accessToken: string) {
-			stillCurrent();
 			const headers = new Headers(init.headers);
 			headers.set("apikey", config?.key ?? "");
 			headers.set("authorization", `Bearer ${accessToken}`);
@@ -294,10 +331,6 @@ export function createAccount(options: {
 		async accessToken(rejected?: string) {
 			if (!current) throw new SignedOut();
 			return token(current, "openai", rejected);
-		},
-		/** For when the app quits. */
-		dispose() {
-			attempt?.abort();
 		},
 	};
 }

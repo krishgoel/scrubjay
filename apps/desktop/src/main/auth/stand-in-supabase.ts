@@ -12,6 +12,12 @@ export function standInSupabase() {
 		databaseDelay: 0,
 		/** Seconds the next access tokens last. */
 		expiresIn: 3600,
+		/** A gateway that refuses the key: no `error_code`, unlike the auth server. */
+		gateway: false,
+		/** Answer the auth routes with a redirect to one that would work. */
+		redirect: false,
+		/** Open a session, then answer the sign-in with half a reply. */
+		garbled: false,
 		/** Access tokens the database answers 401 to. */
 		rejected: (_token: string): boolean => false,
 		/** What signing out with this access token answers. */
@@ -20,6 +26,11 @@ export function standInSupabase() {
 		requests: [] as { path: string; body: string; headers: Headers }[],
 	});
 	const state = fresh();
+	const refused = (status: number) =>
+		Response.json(
+			{ code: status, error_code: "refresh_token_not_found", msg: "Refused" },
+			{ status },
+		);
 	const tokens = () => {
 		const n = ++state.issued;
 		return Response.json({
@@ -36,10 +47,6 @@ export function standInSupabase() {
 			const body = await request.text();
 			const { headers } = request;
 			state.requests.push({ path: pathname + search, body, headers });
-			if (pathname === "/auth/v1/logout") {
-				const token = headers.get("authorization")?.slice(7) ?? "";
-				return new Response(null, { status: state.logout(token) });
-			}
 			// Somewhere that would answer, if the redirect were followed.
 			if (pathname === "/rest/v1/elsewhere")
 				return new Response(null, {
@@ -53,14 +60,32 @@ export function standInSupabase() {
 					? new Response(null, { status: 401 })
 					: Response.json({ token, body });
 			}
-			if (pathname !== "/auth/v1/token")
+			if (!pathname.startsWith("/auth/v1/"))
 				return new Response(null, { status: 404 });
+			if (state.gateway)
+				return Response.json({ message: "Invalid API key" }, { status: 401 });
+			if (state.redirect && !pathname.startsWith("/auth/v1/moved/"))
+				return new Response(null, {
+					status: 307,
+					headers: {
+						location: `/auth/v1/moved/${pathname.slice(9)}${search}`,
+					},
+				});
+			if (pathname.endsWith("/logout")) {
+				const token = headers.get("authorization")?.slice(7) ?? "";
+				const status = state.logout(token);
+				return status === 401 || status === 403
+					? refused(status)
+					: new Response(null, { status });
+			}
 			if (searchParams.get("grant_type") === "refresh_token") {
 				await Bun.sleep(state.refreshDelay);
 				return state.refreshStatus === 200
 					? tokens()
-					: new Response(null, { status: state.refreshStatus });
+					: refused(state.refreshStatus);
 			}
+			if (state.garbled)
+				return Response.json({ access_token: "server-access-garbled" });
 			const { refusal, delay } = state;
 			state.delay = 0;
 			await Bun.sleep(delay);
