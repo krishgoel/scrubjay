@@ -18,6 +18,26 @@ export function resolveAsset(root: string, url: string): string | null {
 	}
 }
 
+/**
+ * Opening a link sends its address out, so a script must not do it alone: each
+ * real click or Enter, seen by main, is good for one link within a second.
+ */
+export function inputGate(now = Date.now) {
+	let at = Number.NEGATIVE_INFINITY;
+	return {
+		saw(input: { type: string; key?: string }) {
+			const key = input.type === "keyDown" || input.type === "rawKeyDown";
+			if (input.type === "mouseDown" || (key && input.key === "Enter"))
+				at = now();
+		},
+		spend() {
+			const fresh = now() - at <= 1000;
+			at = Number.NEGATIVE_INFINITY;
+			return fresh;
+		},
+	};
+}
+
 /** A link the system browser may open, or null. */
 export function externalUrl(url: string): string | null {
 	try {

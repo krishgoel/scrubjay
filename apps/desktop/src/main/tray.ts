@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { type DesktopCall, sourceKind } from "@scrubjay/core";
 import { dialog, Menu, nativeImage, Tray } from "electron";
 import type { Reply } from "./bridge.ts";
+import { allPaused, setPaused } from "./pause.ts";
 import type { createWindows } from "./windows.ts";
 
 export function createTray(
@@ -14,32 +15,25 @@ export function createTray(
 	const tray = new Tray(icon);
 	tray.setToolTip("Scrubjay");
 
-	/** Runs a call once per source; shows the first refusal. */
-	async function everySource(
-		name: DesktopCall,
-		input: (kind: string) => object,
-	) {
+	const show = (error: string) => dialog.showErrorBox("Scrubjay", error);
+
+	async function syncNow() {
 		for (const kind of sourceKind.options) {
-			const reply = await call(name, input(kind));
-			if (reply.ok) continue;
-			dialog.showErrorBox("Scrubjay", reply.error);
-			return false;
+			const reply = await call("sources.sync", { kind });
+			if (!reply.ok) return show(reply.error);
 		}
-		return true;
 	}
 
 	const menu = Menu.buildFromTemplate([
+		{ label: "Sync now", click: () => void syncNow() },
 		{
-			label: "Sync now",
-			click: () => void everySource("sources.sync", (kind) => ({ kind })),
-		},
-		{
+			id: "pause",
 			label: "Pause",
 			type: "checkbox",
 			click: async (item) => {
-				const paused = item.checked;
-				if (!(await everySource("sources.pause", (kind) => ({ kind, paused }))))
-					item.checked = !paused;
+				const { checked, error } = await setPaused(call, item.checked);
+				item.checked = checked;
+				if (error) show(error);
 			},
 		},
 		{ label: "Settings", click: () => windows.open("settings") },
@@ -55,6 +49,10 @@ export function createTray(
 		windows.toggleDropdown(tray.getBounds());
 	});
 	tray.on("double-click", () => windows.open());
-	tray.on("right-click", () => tray.popUpContextMenu(menu));
+	tray.on("right-click", async () => {
+		const pause = menu.getMenuItemById("pause");
+		if (pause) pause.checked = (await allPaused(call)) ?? pause.checked;
+		tray.popUpContextMenu(menu);
+	});
 	return tray;
 }

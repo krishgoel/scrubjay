@@ -13,7 +13,14 @@ import {
 } from "electron";
 import { eventChannel } from "../channels.ts";
 import type { Question } from "./bridge.ts";
-import { APP_ORIGIN, externalUrl, isAppUrl, resolveAsset } from "./urls.ts";
+import { ask } from "./confirm.ts";
+import {
+	APP_ORIGIN,
+	externalUrl,
+	inputGate,
+	isAppUrl,
+	resolveAsset,
+} from "./urls.ts";
 
 const CSP =
 	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -39,6 +46,15 @@ export function registerAppScheme() {
 	]);
 }
 
+/**
+ * WebRTC and DNS prefetch get around the CSP, so Chromium resolves no names at
+ * all. Main's own requests use Node's fetch, never Electron's net. Must run
+ * before the app is ready.
+ */
+export function cutNetwork() {
+	app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND");
+}
+
 /** The window's files, and the limits every page lives under. */
 export function lockDown(rendererRoot: string) {
 	protocol.handle("app", async (request) => {
@@ -53,25 +69,27 @@ export function lockDown(rendererRoot: string) {
 			},
 		});
 	});
-	const allowed = (permission: string) =>
-		permission === "clipboard-sanitized-write";
-	session.defaultSession.setPermissionRequestHandler((_, permission, done) =>
-		done(allowed(permission)),
+	session.defaultSession.setPermissionRequestHandler((_, __, done) =>
+		done(false),
 	);
-	session.defaultSession.setPermissionCheckHandler((_, permission) =>
-		allowed(permission),
-	);
+	session.defaultSession.setPermissionCheckHandler(() => false);
+	session.defaultSession.on("will-download", (event) => event.preventDefault());
 }
 
 app.on("web-contents-created", (_, contents) => {
+	contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+	const gate = inputGate();
+	contents.on("input-event", (_, input) => gate.saw(input));
 	contents.setWindowOpenHandler(({ url }) => {
+		const window = BrowserWindow.fromWebContents(contents);
 		const link = externalUrl(url);
-		if (link) void shell.openExternal(link);
+		if (link && window?.isVisible() && window.isFocused() && gate.spend())
+			void shell.openExternal(link);
 		return { action: "deny" };
 	});
-	contents.on("will-navigate", (event) => event.preventDefault());
+	// A page can't hold the window, or Quit, open.
+	contents.on("will-prevent-unload", (event) => event.preventDefault());
 	contents.on("will-frame-navigate", (event) => event.preventDefault());
-	contents.on("will-redirect", (event) => event.preventDefault());
 	contents.on("will-attach-webview", (event) => event.preventDefault());
 });
 
@@ -88,43 +106,53 @@ export function createWindows() {
 				sandbox: true,
 				contextIsolation: true,
 				nodeIntegration: false,
+				disableDialogs: true,
 			},
 		});
 	}
 	const load = (window: BrowserWindow, view: string) =>
 		window.loadURL(`${APP_ORIGIN}/index.html#${view}`);
 
-	// Built at launch and only hidden, so a click shows it at once.
-	const dropdown = create({
-		...DROPDOWN,
-		...GLASS,
-		vibrancy: "popover",
-		type: "panel",
-		frame: false,
-		resizable: false,
-		fullscreenable: false,
-		alwaysOnTop: true,
-	});
-	dropdown.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-	dropdown.on("blur", () => {
-		if (!asking) dropdown.hide();
-	});
-	void load(dropdown, "dropdown");
+	let dropdown: BrowserWindow | null = null;
+	/** Built at launch and only hidden, so a click shows it at once. */
+	function warmDropdown() {
+		// A page can close its own window, so it is rebuilt when that happens.
+		if (dropdown && !dropdown.isDestroyed()) return dropdown;
+		const window = create({
+			...DROPDOWN,
+			...GLASS,
+			vibrancy: "popover",
+			type: "panel",
+			frame: false,
+			resizable: false,
+			fullscreenable: false,
+			alwaysOnTop: true,
+		});
+		window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+		window.on("blur", () => {
+			if (!asking) window.hide();
+		});
+		void load(window, "dropdown");
+		dropdown = window;
+		return window;
+	}
+	warmDropdown();
 
 	function showDropdown(anchor: Rectangle, view: string) {
 		const { workArea } = screen.getDisplayMatching(anchor);
 		const centred = anchor.x + anchor.width / 2 - DROPDOWN.width / 2;
 		const right = workArea.x + workArea.width - DROPDOWN.width;
-		dropdown.setPosition(
+		const window = warmDropdown();
+		window.setPosition(
 			Math.round(Math.max(workArea.x, Math.min(centred, right))),
 			workArea.y,
 		);
-		void load(dropdown, view);
-		dropdown.show();
+		void load(window, view);
+		window.show();
 	}
 
 	function open(view = "window") {
-		dropdown.hide();
+		if (dropdown?.isDestroyed() === false) dropdown.hide();
 		if (!main) {
 			main = create({
 				width: 1100,
@@ -153,26 +181,21 @@ export function createWindows() {
 		open,
 		showDropdown,
 		toggleDropdown(anchor: Rectangle) {
-			if (dropdown.isVisible()) dropdown.hide();
+			if (dropdown?.isDestroyed() === false && dropdown.isVisible())
+				dropdown.hide();
 			else showDropdown(anchor, "dropdown");
 		},
-		/** A native question; only its second button says yes. */
-		async confirm({ message, detail, action }: Question) {
+		async confirm(question: Question) {
 			asking = true;
 			try {
-				const options: Electron.MessageBoxOptions = {
-					type: "question",
-					message,
-					detail,
-					buttons: ["Cancel", action],
-					defaultId: 0,
-					cancelId: 0,
-				};
 				const parent = BrowserWindow.getFocusedWindow();
-				const { response } = parent
-					? await dialog.showMessageBox(parent, options)
-					: await dialog.showMessageBox(options);
-				return response === 1;
+				return await ask(
+					(options) =>
+						parent
+							? dialog.showMessageBox(parent, options)
+							: dialog.showMessageBox(options),
+					question,
+				);
 			} finally {
 				asking = false;
 			}

@@ -1,11 +1,16 @@
 import { join } from "node:path";
-import { app, ipcMain, Menu } from "electron";
+import { app, globalShortcut, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
-import { createBridge, type Handlers } from "./bridge.ts";
+import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
-import { createWindows, lockDown, registerAppScheme } from "./windows.ts";
+import {
+	createWindows,
+	cutNetwork,
+	lockDown,
+	registerAppScheme,
+} from "./windows.ts";
 
 async function start() {
 	await app.whenReady();
@@ -21,9 +26,17 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
+	const openSearch = () => windows.showDropdown(tray.getBounds(), "search");
 	const settings = createSettings(
 		join(app.getPath("userData"), "settings.json"),
-		() => windows.showDropdown(tray.getBounds(), "search"),
+		{
+			register: (shortcut) => globalShortcut.register(shortcut, openSearch),
+			unregister: (shortcut) => globalShortcut.unregister(shortcut),
+			// An unpackaged app would register Electron itself as the login item.
+			openAtLogin: (openAtLogin) => {
+				if (app.isPackaged) app.setLoginItemSettings({ openAtLogin });
+			},
+		},
 	);
 	const handlers: Handlers = {
 		"settings.get": async () => settings.get(),
@@ -39,14 +52,7 @@ async function start() {
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
-		bridge(
-			{
-				url: event.senderFrame?.url ?? "",
-				isMainFrame: event.senderFrame === event.sender.mainFrame,
-			},
-			name,
-			input,
-		),
+		bridge(senderOf(event), name, input),
 	);
 	const tray = createTray(windows, (name, input) =>
 		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
@@ -57,6 +63,7 @@ async function start() {
 }
 
 registerAppScheme();
+cutNetwork();
 // The app lives in the menu bar, with or without windows.
 app.on("window-all-closed", () => {});
 if (app.requestSingleInstanceLock()) void start();
