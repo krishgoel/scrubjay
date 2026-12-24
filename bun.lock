@@ -19,6 +19,16 @@
         "@types/bun": "1.5.0",
       },
     },
+    "packages/sources": {
+      "name": "@scrubjay/sources",
+      "dependencies": {
+        "@scrubjay/core": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
     "packages/ui": {
       "name": "@scrubjay/ui",
       "dependencies": {
@@ -54,6 +64,8 @@
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.5.4", "", { "os": "win32", "cpu": "x64" }, "sha512-U1jaluLw1qQc2Tx7/CeSoL9N5XcqIH+GWjpUAy1ouB5nVjSCMNO+NNHdY3RAs8zxNurLWAdj6pehQdCA2zyU+Q=="],
 
     "@scrubjay/core": ["@scrubjay/core@workspace:packages/core"],
+
+    "@scrubjay/sources": ["@scrubjay/sources@workspace:packages/sources"],
 
     "@scrubjay/ui": ["@scrubjay/ui@workspace:packages/ui"],
 
