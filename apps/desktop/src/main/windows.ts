@@ -150,13 +150,6 @@ export function createWindows() {
 		window.on("blur", () => {
 			if (!asking) window.hide();
 		});
-		window.webContents.on("before-input-event", (event, input) => {
-			// An input method uses Escape to drop what is being composed.
-			if (input.type !== "keyDown" || input.key !== "Escape") return;
-			if (input.isComposing) return;
-			event.preventDefault();
-			window.hide();
-		});
 		void load(window, "dropdown");
 		dropdown = window;
 		return window;

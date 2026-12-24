@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { SignedOut } from "../auth/signed-out.ts";
 import { UserError } from "../bridge.ts";
-import { database, Rejected, type Table } from "./database.ts";
+import { after, database, Rejected, type Table, TooSlow } from "./database.ts";
 import { fakePostgrest, type Tables } from "./fake.ts";
 
 // Out of key order, so an order that isn't asked for would show.
@@ -75,48 +75,111 @@ test("no answer at all is one plain message, and signed out stays signed out", a
 	await expect(failing(new SignedOut())).rejects.toBeInstanceOf(SignedOut);
 });
 
-test("only a refusal by the database itself counts against what was sent", async () => {
+const thrownBy = (status: number, body: unknown) => {
 	const { library, state } = app();
-	const thrown = async (status: number, body: unknown) => {
-		state.refusal = { status, body };
-		return library.call("import_records", {}).then(
-			() => null,
-			(error: unknown) => error,
-		);
-	};
+	state.refusal = { status, body };
+	return library.call("import_records", {}).then(
+		() => null,
+		(error: unknown) => error as Error,
+	);
+};
+
+test("only a refusal that would happen again counts against what was sent", async () => {
 	for (const [status, code] of [
 		[400, "PT400"],
 		[409, "PT409"],
 		[409, "23505"],
 		[400, "22P02"],
-		[500, "57014"],
 		[400, "P0001"],
+		[413, undefined],
+		// Half an emoji, say.
+		[400, "PGRST102"],
 	] as const)
-		expect(await thrown(status, { code, message: "m" })).toBeInstanceOf(
+		expect(await thrownBy(status, { code, message: "m" })).toBeInstanceOf(
 			Rejected,
 		);
+});
+
+test("too slow is its own thing: not refused, and not a plain retry", async () => {
+	const error = await thrownBy(500, { code: "57014", message: "canceled" });
+	expect(error).toBeInstanceOf(TooSlow);
+	expect(error).toBeInstanceOf(UserError);
+	expect(error).not.toBeInstanceOf(Rejected);
+});
+
+test("a server that is busy or away can be tried again", async () => {
 	for (const [status, body] of [
-		[429, { code: "PT429", message: "Too many." }],
 		[429, {}],
 		[502, "bad gateway"],
 		[503, { code: "PGRST001", message: "no connection" }],
 		[540, { message: "project paused" }],
-		[404, { code: "42P01", message: "no such table" }],
-		[403, { code: "42501", message: "denied" }],
 	] as const) {
-		const error = await thrown(status, body);
-		expect(error).toBeInstanceOf(Error);
+		const error = await thrownBy(status, body);
+		expect(error).toBeInstanceOf(UserError);
 		expect(error).not.toBeInstanceOf(Rejected);
-		expect(error).not.toBeInstanceOf(SignedOut);
+		expect(error?.message).toBe("Couldn't reach your library.");
 	}
-	const signedOut = await thrown(401, {});
+	const limited = await thrownBy(429, { code: "PT429", message: "Too many." });
+	expect(limited).not.toBeInstanceOf(Rejected);
+	expect(limited?.message).toBe("Too many.");
+});
+
+test("our own mistakes say nothing of the database's", async () => {
+	for (const [status, code] of [
+		[404, "42P01"],
+		[403, "42501"],
+		[500, "42703"],
+	] as const) {
+		const error = await thrownBy(status, { code, message: "secret_table" });
+		expect(error).toBeInstanceOf(Error);
+		// The bridge turns anything that isn't a UserError into one fixed line.
+		expect(error).not.toBeInstanceOf(UserError);
+		expect(error?.message).not.toContain("secret_table");
+	}
+});
+
+test("signed out, and stored words that aren't ours", async () => {
+	const signedOut = await thrownBy(401, {});
 	expect(signedOut).toBeInstanceOf(SignedOut);
-	expect(signedOut).toBeInstanceOf(UserError);
-	// A stored message is shown only when the database wrote it for the owner.
-	expect(
-		((await thrown(409, { code: "23505", message: "Key (x)=(y)" })) as Error)
-			.message,
-	).not.toContain("Key");
+	const taken = await thrownBy(409, { code: "23505", message: "Key (x)=(y)" });
+	expect(taken?.message).not.toContain("Key");
+});
+
+test("a value can't rewrite the filter it sits in", () => {
+	const title = 'a",id.not.is.null),or(id.not.is.null\\';
+	const quoted = '"a\\",id.not.is.null),or(id.not.is.null\\\\"';
+	expect(after(["title", "id"], [title, "x"], "gt").or).toBe(
+		`(title.gt.${quoted},and(title.eq.${quoted},id.gt."x"))`,
+	);
+});
+
+test("an answer that makes no sense is reported, not read", async () => {
+	const answering = (body: string) =>
+		database(async () => new Response(body, { status: 200 }));
+	await expect(answering('{"a":1}').read("memories", null)).rejects.toThrow(
+		"Couldn't reach your library.",
+	);
+	// It may have been saved, so this mustn't claim it wasn't.
+	await expect(answering("<html>").call("save", {})).rejects.toThrow(
+		"Couldn't confirm your library's answer.",
+	);
+});
+
+test("a server that repeats itself can't keep a read going", async () => {
+	const library = database(async () => Response.json([{ id: "a" }]));
+	const first = await library.read("memories", null);
+	await expect(library.read("memories", first.next)).rejects.toThrow(
+		"didn't move",
+	);
+});
+
+test("select takes only the library's own tables", async () => {
+	const { library, requests } = app();
+	for (const table of ["allowed_subjects", "rpc/x", "toString"])
+		await expect(library.select(table as Table, {})).rejects.toThrow(
+			"No such table.",
+		);
+	expect(requests).toEqual([]);
 });
 
 test("functions are called by name, however big the body", async () => {

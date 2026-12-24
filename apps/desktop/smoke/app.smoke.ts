@@ -49,7 +49,8 @@ test("the built app keeps its page boxed in", async () => {
 			signedIn: false,
 			blocked: [],
 		},
-		escape: false,
+		composing: { open: true, query: "hi", cancelled: false },
+		escape: { closed: true, cancelled: true, reopenedQuery: "" },
 		activated: 0,
 		secondLaunch: { code: 0, broughtForward: 1 },
 		process: {

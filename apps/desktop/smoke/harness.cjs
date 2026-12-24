@@ -8,7 +8,9 @@ const net = require("node:net");
 const { join } = require("node:path");
 const { spawn } = require("node:child_process");
 
-// A test run never takes the keyboard from whoever is at this Mac.
+// A test run never takes the keyboard from whoever is at this Mac. The stubbed
+// show and focus below are what see to that: the app's dock.hide() undoes this
+// policy. The count catches an activation that gets past them.
 app.setActivationPolicy?.("prohibited");
 let activated = 0;
 app.on("did-become-active", () => activated++);
@@ -76,6 +78,16 @@ BrowserWindow.prototype.isVisible = function () {
 	return visible && this.shown === true;
 };
 BrowserWindow.prototype.isFocused = () => focused;
+
+// Nothing answers questions yet, so starting one is made up here.
+const calls = [];
+const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+electron.ipcMain.handle = (channel, listener) =>
+	handle(channel, (event, name, input) => {
+		calls.push(name);
+		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
+		return listener(event, name, input);
+	});
 
 let tray;
 const listenOn = electron.Tray.prototype.on;
@@ -360,12 +372,40 @@ async function probe() {
 	}
 	result.screens.blocked = await js("return window.blocked");
 
-	// Escape closes the dropdown.
+	// Escape empties the search, cancels a running answer and puts the dropdown
+	// away. While an input method is composing it does none of that.
+	const inDropdown = (code) =>
+		dropdown().webContents.executeJavaScript(
+			`(() => { const box = document.querySelector('input[aria-label="Search or ask"]'); ${code} })()`,
+		);
 	below.show();
-	for (const type of ["keyDown", "keyUp"])
-		below.webContents.sendInputEvent({ type, keyCode: "Escape" });
-	await sleep(400);
-	result.escape = below.isDestroyed() || below.isVisible();
+	await sleep(500);
+	await inDropdown("box.focus()");
+	for (const keyCode of ["h", "i"])
+		below.webContents.sendInputEvent({ type: "char", keyCode });
+	await sleep(500);
+	await inDropdown(
+		`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Ask")).click()`,
+	);
+	await sleep(500);
+	await inDropdown(
+		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
+	);
+	await sleep(500);
+	result.composing = {
+		open: !below.isDestroyed() && below.isVisible(),
+		query: await inDropdown("return box.value"),
+		cancelled: calls.includes("ask.cancel"),
+	};
+	below.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+	await sleep(500);
+	result.escape = {
+		closed: below.isDestroyed(),
+		cancelled: calls.includes("ask.cancel"),
+	};
+	tray.emit("click");
+	await sleep(1500);
+	result.escape.reopenedQuery = await inDropdown("return box.value");
 
 	// A page that isn't the app's, holding the same bridge.
 	const other = new BrowserWindow({

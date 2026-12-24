@@ -7,7 +7,6 @@ const made: FakeWindow[] = [];
 class FakeWindow extends EventEmitter {
 	static getFocusedWindow = () => null;
 	visible = false;
-	webContents = new EventEmitter();
 	workspaces: unknown;
 	constructor() {
 		super();
@@ -76,22 +75,6 @@ test("the dropdown hides when it loses focus, except during a question", async (
 	expect(blurred()).toBe(false);
 	// Changing the process type would take the Dock icon away with it.
 	expect(dropdown.workspaces).toMatchObject({ skipTransformProcessType: true });
-});
-
-test("Escape closes the dropdown, unless it is ending a composition", () => {
-	const before = made.length;
-	createWindows();
-	const dropdown = made[before] as FakeWindow;
-	const press = (key: string, isComposing = false) => {
-		dropdown.show();
-		const event = { preventDefault: () => {} };
-		const input = { type: "keyDown", key, isComposing };
-		dropdown.webContents.emit("before-input-event", event, input);
-		return dropdown.visible;
-	};
-	expect(press("Escape")).toBe(false);
-	expect(press("Escape", true)).toBe(true);
-	expect(press("Enter")).toBe(true);
 });
 
 test("the menu opens with the latest tick, even if nothing answers", async () => {

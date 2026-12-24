@@ -10,6 +10,12 @@ export type Send = (path: string, init?: RequestInit) => Promise<Response>;
 /** The database answered and refused what was sent, so sending it again won't help. */
 export class Rejected extends UserError {}
 
+/**
+ * Postgres gave up on a slow statement. Not refused: a smaller batch may pass, so
+ * no single record should be blamed for it.
+ */
+export class TooSlow extends UserError {}
+
 export type Row = Record<string, unknown>;
 
 /** Every table of the library, with its primary key. */
@@ -31,6 +37,11 @@ export type Table = keyof typeof TABLES;
 const UNREACHABLE = "Couldn't reach your library.";
 const BAD_CURSOR = "That request wasn't understood.";
 
+const checked = (table: Table) => {
+	if (!Object.hasOwn(TABLES, table)) throw new Error("No such table.");
+	return table;
+};
+
 function refusal(status: number, body: unknown): Error {
 	if (status === 401) return new SignedOut();
 	const { code, message } = (body ?? {}) as Record<string, unknown>;
@@ -39,8 +50,11 @@ function refusal(status: number, body: unknown): Error {
 	const ours = typeof message === "string" && /^PT4\d\d$/.test(state);
 	if (ours)
 		return state === "PT429" ? new UserError(message) : new Rejected(message);
-	// Bad data, a broken constraint, too large, or too slow inside Postgres.
-	if (/^(22|23|54)...$|^57014$|^P0001$/.test(state))
+	if (state === "57014")
+		return new TooSlow("Your library took too long. Try again.");
+	// Bad data, a broken constraint or too large: the same again would fail.
+	// PGRST102 is a body PostgREST can't parse, such as half an emoji.
+	if (status === 413 || /^(22|23|54)...$|^P0001$|^PGRST102$/.test(state))
 		return new Rejected("Your library didn't accept that.");
 	// A missing table or column is our bug. A busy or paused server is not.
 	const down = status >= 500 || status === 429 || state.startsWith("PGRST00");
@@ -81,8 +95,11 @@ export function after(
 	const [first, second] = columns;
 	const [a, b] = values;
 	if (!second) return { [first as string]: `${direction}.${a}` };
+	// Inside `or`, a quote or backslash in a value would end it early.
+	const quoted = (value: unknown) =>
+		`"${String(value).replace(/[\\"]/g, "\\$&")}"`;
 	return {
-		or: `(${first}.${direction}."${a}",and(${first}.eq."${a}",${second}.${direction}."${b}"))`,
+		or: `(${first}.${direction}.${quoted(a)},and(${first}.eq.${quoted(a)},${second}.${direction}.${quoted(b)}))`,
 	};
 }
 
@@ -91,30 +108,39 @@ const isKey = (value: unknown) =>
 	(typeof value === "string" && /^[a-z0-9_]{1,40}$/.test(value));
 
 export function database(send: Send) {
+	/**
+	 * A failure doesn't say whether a write happened: the answer can be lost after
+	 * the database saved. Every caller that writes must be safe to repeat.
+	 */
 	async function request(path: string, init?: RequestInit): Promise<unknown> {
 		let response: Response;
-		let body: unknown;
+		let text: string;
 		try {
 			response = await send(path, init);
-			const text = await response.text();
-			// A gateway or a paused project may not answer in JSON.
-			try {
-				body = text ? JSON.parse(text) : null;
-			} catch (error) {
-				if (response.ok) throw error;
-			}
+			text = await response.text();
 		} catch (error) {
 			if (error instanceof UserError) throw error;
 			throw new UserError(UNREACHABLE);
+		}
+		let body: unknown = null;
+		try {
+			if (text) body = JSON.parse(text);
+		} catch {
+			// A gateway or a paused project may not answer a failure in JSON.
+			if (response.ok)
+				throw new UserError("Couldn't confirm your library's answer.");
 		}
 		if (!response.ok) throw refusal(response.status, body);
 		return body;
 	}
 
-	const select = (table: Table, params: Record<string, string>) =>
-		request(`/rest/v1/${table}?${new URLSearchParams(params)}`) as Promise<
-			Row[]
-		>;
+	async function select(table: Table, params: Record<string, string>) {
+		const rows = await request(
+			`/rest/v1/${checked(table)}?${new URLSearchParams(params)}`,
+		);
+		if (!Array.isArray(rows)) throw new UserError(UNREACHABLE);
+		return rows as Row[];
+	}
 
 	return {
 		select,
@@ -132,8 +158,7 @@ export function database(send: Send) {
 		 * skipped or repeated when others arrive. `next` is null once a page is empty.
 		 */
 		async read(table: Table, next: string | null) {
-			if (!Object.hasOwn(TABLES, table)) throw new Error("No such table.");
-			const key: readonly string[] = TABLES[table];
+			const key: readonly string[] = TABLES[checked(table)];
 			const rows = await select(table, {
 				select: "*",
 				order: key.map((column) => `${column}.asc`).join(),
@@ -150,12 +175,12 @@ export function database(send: Send) {
 						)),
 			});
 			const last = rows.at(-1);
-			return {
-				rows,
-				next: last
-					? encodeCursor([table, ...key.map((column) => last[column])])
-					: null,
-			};
+			const moved = last
+				? encodeCursor([table, ...key.map((column) => last[column])])
+				: null;
+			// Or a server that ignores the filter would be read forever.
+			if (moved && moved === next) throw new Error("The read didn't move.");
+			return { rows, next: moved };
 		},
 	};
 }
