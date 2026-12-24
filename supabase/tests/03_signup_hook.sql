@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(10);
+select plan(19);
 
 -- The payload's shape at sign-up: the server sets app_metadata; identities is still empty.
 create function pg_temp.hook(provider text, metadata jsonb) returns text language sql as $$
@@ -31,6 +31,34 @@ select throws_ok($$insert into private.allowed_subjects values ('mallory')$$, '4
 reset role;
 select ok(has_function_privilege('supabase_auth_admin', 'private.reject_uninvited_signup(jsonb)', 'execute')
   and has_schema_privilege('supabase_auth_admin', 'private', 'usage'), 'the auth server can run the hook');
+
+-- The hook only sees new users. Linking a sign-in to an existing account (same email) skips it,
+-- so the identity itself is checked. (The auth server writes as supabase_auth_admin, which a test
+-- cannot become; the trigger fires for every role.)
+insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'owner@example.com');
+create function pg_temp.link(provider text, subject text) returns text language sql as $$
+  select format('insert into auth.identities (user_id, provider, provider_id, identity_data) values (%L, %L, %L, %L)',
+    'aaaaaaaa-0000-0000-0000-00000000000a', provider, subject,
+    jsonb_build_object('sub', subject, 'email', 'owner@example.com'))
+$$;
+select throws_ok(pg_temp.link('custom:openai', 'subject-stranger'), '42501', 'This account is not allowed here.',
+  'a stranger with the owner''s email cannot join the account');
+select throws_ok(pg_temp.link('custom:other', 'subject-owner'), '42501', 'This account is not allowed here.',
+  'another provider cannot join the account');
+select throws_ok(pg_temp.link('email', 'aaaaaaaa-0000-0000-0000-00000000000a'), '42501', 'This account is not allowed here.',
+  'an email identity cannot join the account');
+select lives_ok(pg_temp.link('custom:openai', 'subject-owner'), 'the owner''s OpenAI identity is accepted');
+select throws_ok($$update auth.identities set provider_id = 'subject-stranger'$$, '42501', 'This account is not allowed here.',
+  'an identity cannot be changed to another subject');
+select throws_ok($$update auth.identities set provider = 'custom:other'$$, '42501', 'This account is not allowed here.',
+  'an identity cannot be changed to another provider');
+delete from private.allowed_subjects;
+select lives_ok($$update auth.identities set last_sign_in_at = now()$$, 'a later sign-in can still be recorded');
+select throws_ok($$update auth.identities set user_id = user_id$$, '42501', 'This account is not allowed here.',
+  'an identity that is no longer allowed cannot be moved');
+set local role authenticated;
+select throws_ok('select * from private.allowed_subjects', '42501', null, 'a session cannot read who is allowed');
+reset role;
 
 select * from finish();
 rollback;

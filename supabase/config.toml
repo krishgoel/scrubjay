@@ -36,10 +36,13 @@ enabled = false
 # Sign-ups stay on for the OpenAI provider; the hook below decides who gets in.
 enable_signup = true
 enable_anonymous_sign_ins = false
+enable_manual_linking = false
 
 # Email and phone off also turns password sign-in off.
 [auth.email]
 enabled = false
+# Without it the auth server treats any provider's email as verified and links accounts by it.
+enable_confirmations = true
 
 [auth.sms]
 enabled = false

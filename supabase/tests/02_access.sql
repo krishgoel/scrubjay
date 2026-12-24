@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(22);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -74,6 +74,14 @@ select results_eq(
 select is_empty('select * from pg_temp.writes_that_work()', 'an AI client cannot update, delete or truncate anything');
 select throws_ok($$insert into public.projects (name) values ('x')$$, '42501', null, 'an AI client cannot add a project');
 select throws_ok($$insert into public.sources (kind) values ('grok')$$, '42501', null, 'an AI client cannot add a source');
+
+-- The claim being there is what counts, whatever it holds.
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated","client_id":null}', true);
+select is_empty('select * from public.sources', 'a null client_id is still an AI client');
+select throws_ok($$insert into public.projects (name) values ('x')$$, '42501', null, 'a null client_id cannot write');
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated","client_id":""}', true);
+select is_empty('select * from public.sources', 'an empty client_id is still an AI client');
+select throws_ok($$insert into public.projects (name) values ('x')$$, '42501', null, 'an empty client_id cannot write');
 
 -- The app's own session.
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);

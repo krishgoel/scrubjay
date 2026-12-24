@@ -109,14 +109,20 @@ create table public.notes (
   day date,
   record_id text,
   project_id text,
+  source_id text, -- with external_id, set on an imported note
+  external_id text check (char_length(external_id) between 1 and 300),
   version int not null default 1 check (version >= 1),
   written_by text not null check (char_length(written_by) between 1 and 200),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  check ((source_id is null) = (external_id is null)),
+  check (kind <> 'daily' or source_id is null),
   check ((kind = 'daily') = (day is not null)),
   check (kind <> 'summary' or record_id is not null),
   unique (owner_id, day),
+  unique (source_id, external_id),
   unique (id, owner_id),
+  foreign key (source_id, owner_id) references public.sources (id, owner_id),
   foreign key (record_id, owner_id) references public.records (id, owner_id) on delete cascade,
   foreign key (project_id, owner_id) references public.projects (id, owner_id) on delete set null (project_id)
 );
@@ -162,7 +168,7 @@ create table public.memory_versions (
   kind text not null check (kind in ('preference', 'fact', 'decision', 'instruction')),
   statement text not null check (char_length(statement) between 1 and 300),
   about text check (char_length(about) <= 100),
-  project_id text,
+  project_id text, -- no foreign key: deleting a project must not rewrite history
   applies_when text check (char_length(applies_when) <= 200),
   basis text not null check (basis in ('entered', 'stated', 'observed', 'inferred')),
   status text not null check (status in ('active', 'proposed', 'replaced', 'withdrawn')),
@@ -173,7 +179,6 @@ create table public.memory_versions (
   created_at timestamptz not null default now(),
   primary key (memory_id, version),
   foreign key (memory_id, owner_id) references public.memories (id, owner_id) on delete cascade,
-  foreign key (project_id, owner_id) references public.projects (id, owner_id) on delete set null (project_id),
   foreign key (run_id, owner_id) references public.runs (id, owner_id)
 );
 
@@ -193,6 +198,7 @@ create table public.memory_evidence (
     or (num_nonnulls(record_id, part_id, quote) = 0 and reported_by is not null)
   ),
   foreign key (memory_id, owner_id) references public.memories (id, owner_id) on delete cascade,
+  foreign key (memory_id, version) references public.memory_versions (memory_id, version) on delete cascade,
   -- The record is part of the key, so the part must belong to it.
   foreign key (part_id, record_id, owner_id) references public.parts (id, record_id, owner_id) on delete cascade
 );
@@ -216,8 +222,7 @@ create index records_project_id_idx on public.records (project_id);
 create index notes_record_id_idx on public.notes (record_id);
 create index notes_project_id_idx on public.notes (project_id);
 create index memories_project_id_idx on public.memories (project_id);
-create index memory_versions_project_id_idx on public.memory_versions (project_id);
-create index memory_evidence_memory_id_idx on public.memory_evidence (memory_id);
+create index memory_evidence_memory_id_idx on public.memory_evidence (memory_id, version);
 create index memory_evidence_part_id_idx on public.memory_evidence (part_id);
 create index operations_run_id_idx on public.operations (run_id);
 
@@ -294,3 +299,19 @@ end;
 $$;
 grant usage on schema private to supabase_auth_admin;
 grant execute on function private.reject_uninvited_signup(jsonb) to supabase_auth_admin;
+
+-- The auth server adds a sign-in to an existing account with the same email without calling the hook,
+-- so every identity is checked too.
+create function private.reject_uninvited_identity() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.provider = 'custom:openai'
+    and exists (select 1 from private.allowed_subjects where subject = new.provider_id) then
+    return new;
+  end if;
+  raise exception using errcode = '42501', message = 'This account is not allowed here.';
+end;
+$$;
+create trigger reject_uninvited_identity before insert or update of provider, provider_id, user_id on auth.identities
+  for each row execute function private.reject_uninvited_identity();

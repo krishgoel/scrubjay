@@ -10,6 +10,8 @@ bun run check     # Biome + TypeScript across all workspaces
 bun run test
 bun run build
 bun run format
+bunx supabase start   # local database, needs Docker
+bunx supabase test db
 ```
 
 ## Monorepo
@@ -23,7 +25,7 @@ bun run format
 | `supabase` | migrations, access rules, tests, MCP function |
 | `site` | static approval page |
 
-Only `packages/core` exists so far.
+Only `packages/core` and `supabase` exist so far.
 
 ## How we work
 
@@ -53,6 +55,7 @@ Changes to access rules, login, tokens, MCP, file parsing, the app's process bou
 |---|---|
 | start a task or scope work | .claude/skills/kickoff/SKILL.md |
 | add a file, a contract or a process boundary | ARCHITECTURE.md |
+| set up or change a hosted Supabase project | supabase/README.md |
 | write, change or review a test, or fix a bug | .claude/skills/writing-tests/SKILL.md |
 | verify, describe or open a PR | .claude/skills/ship-pr/SKILL.md |
 | run the PR review loop or address PR comments | .claude/skills/pr-review-loop/SKILL.md |

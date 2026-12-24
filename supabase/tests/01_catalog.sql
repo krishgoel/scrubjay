@@ -1,7 +1,7 @@
 -- Read from the catalog, so a table or function added later is covered without editing this file.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(11);
 
 -- Stand-ins for what a later migration adds: the default privileges must leave them closed.
 create table public.later_table (id bigint generated always as identity);
@@ -47,6 +47,31 @@ select is_empty(
 select is_empty(
   $$select name from functions where name like '%later_function%' and has_function_privilege('authenticated', oid, 'EXECUTE')$$,
   'a new function starts closed to sessions');
+
+select is_empty(
+  $$select r.name from relations r join pg_class c on c.oid = r.oid cross join (values ('anon'), ('authenticated')) s(role)
+    where r.relkind in ('v', 'm')
+      and (has_table_privilege(s.role, r.oid, 'SELECT, INSERT, UPDATE, DELETE')
+        or has_any_column_privilege(s.role, r.oid, 'SELECT, INSERT, UPDATE'))
+      and not coalesce((select option_value::boolean from pg_options_to_table(c.reloptions)
+        where option_name = 'security_invoker'), false)$$,
+  'no session reaches a view that skips the caller''s row level security');
+-- A security definer function bypasses row level security, so each one a session may call is listed here.
+select is_empty(
+  $$select f.name from functions f join pg_proc p on p.oid = f.oid
+    where p.prosecdef and f.name <> all (array[]::text[])
+      and (has_function_privilege('anon', f.oid, 'EXECUTE') or has_function_privilege('authenticated', f.oid, 'EXECUTE'))$$,
+  'sessions call no unlisted security definer function');
+select is_empty(
+  $$select r.name || '.' || a.attname from relations r join pg_attribute a on a.attrelid = r.oid
+    where r.relkind <> 'S' and a.attname in ('id', 'owner_id', 'created_at') and not a.attisdropped
+      and has_column_privilege('authenticated', r.oid, a.attnum, 'INSERT, UPDATE')$$,
+  'no session chooses an id, an owner or a creation time');
+select is_empty(
+  $$select name from relations where name like 'private.%' and relkind <> 'S'
+      and (has_table_privilege('authenticated', oid, 'SELECT, INSERT, UPDATE, DELETE')
+        or has_any_column_privilege('authenticated', oid, 'SELECT, INSERT, UPDATE'))$$,
+  'no session can read or change private tables, the allowed subjects included');
 
 select * from finish();
 rollback;
