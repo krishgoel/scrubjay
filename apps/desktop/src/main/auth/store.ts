@@ -6,6 +6,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -116,7 +117,8 @@ export function createStore(folder: string, cipher: Cipher) {
 		},
 		/**
 		 * Takes the sign-in out of use, keeping it for revoking. A rename needs no
-		 * encryption and almost no disk space. False if it is still there.
+		 * encryption and almost no disk space. A file that can't be moved or
+		 * deleted is emptied. False if the secrets are still there.
 		 */
 		retire() {
 			try {
@@ -125,7 +127,11 @@ export function createStore(folder: string, cipher: Cipher) {
 				try {
 					rmSync(account, { force: true });
 				} catch {
-					return false;
+					try {
+						truncateSync(account);
+					} catch {
+						return false;
+					}
 				}
 			}
 			return true;
@@ -138,7 +144,12 @@ export function createStore(folder: string, cipher: Cipher) {
 				secrets: open(data),
 				/** Leaves a later sign-out's file alone. */
 				discard() {
-					if (bytes(revoking)?.equals(data)) rmSync(revoking, { force: true });
+					if (!bytes(revoking)?.equals(data)) return;
+					try {
+						rmSync(revoking, { force: true });
+					} catch {
+						// It stays, and the next start tries again.
+					}
 				},
 			};
 		},
