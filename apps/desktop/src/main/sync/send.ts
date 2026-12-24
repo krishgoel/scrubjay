@@ -486,7 +486,9 @@ export async function send(
 	// A note's pages go in one call: a later page missing from it counts as gone.
 	const paged = new Map<string, ImportedNote[]>();
 	for (const note of notable) {
-		if (older.has(note.recordExternalId ?? "")) continue;
+		const owner = note.recordExternalId ?? "";
+		// Nor are those of a meeting whose stored state could not be asked.
+		if (older.has(owner) || unknown.has(owner)) continue;
 		const name = note.externalId.replace(/:\d+$/, "");
 		const key = JSON.stringify([note.recordExternalId, name]);
 		paged.set(key, [...(paged.get(key) ?? []), note]);

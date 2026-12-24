@@ -887,3 +887,32 @@ test("a meeting named like a prototype still has its owning file", async () => {
 	await from("old", 1, 2);
 	expect(texts(db, "__proto__")).toEqual(ids(0, 4));
 });
+
+// Until the database says what it holds, nobody knows whose notes are newer.
+test("notes wait with a meeting the database was too slow to describe", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (call: Call, name: string, when: number) =>
+		send(
+			call,
+			"codex",
+			{
+				records: [meeting()],
+				notes: [{ ...note("m:notes", name), recordExternalId: "m" }],
+			},
+			undefined,
+			{ meetings: { from: name, at: when, held } },
+		);
+	await from(db.call, "new", 2);
+	const slow: Call = async (name, args) => {
+		if (name === "import_state") throw new TooSlow("slow");
+		return db.call(name, args);
+	};
+	const old = await from(slow, "old", 1);
+	expect(old).toMatchObject({ later: 1, saved: false });
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["new"]);
+	// Once it answers, the file's notes are its to send if it is the newer one.
+	const next = await from(db.call, "newest", 3);
+	expect(next.saved).toBe(true);
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["newest"]);
+});
