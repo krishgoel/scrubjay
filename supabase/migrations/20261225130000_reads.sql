@@ -59,14 +59,14 @@ begin
       into item, next_cursor
       from public.notes n where n.owner_id = owner and n.id = wanted and n.superseded_at is null;
     if item is not null and include ? 'history' then
-      -- The newest versions whose bodies fit in max_chars together.
+      -- The newest versions whose bodies fit in what the body left of max_chars.
       item := item || jsonb_build_object('history', (
         select coalesce(jsonb_agg(jsonb_build_object('version', v.version, 'title', v.title, 'body', v.body,
           'written_by', v.written_by, 'run_id', v.run_id, 'created_at', v.created_at) order by v.version), '[]')
         from (select x.*, sum(char_length(x.body)) over (order by x.version desc) as total
           from public.note_versions x where x.owner_id = owner and x.note_id = wanted
           order by x.version desc limit 20) v
-        where v.total <= budget));
+        where v.total <= budget - char_length(item ->> 'body')));
     end if;
 
   elsif wanted like 'rec\_%' then
@@ -131,7 +131,7 @@ as $$
 declare
   wanted text := input ->> 'project';
   chosen text;
-  -- A token is about four bytes of English and fewer of most other scripts, so three keeps within the budget.
+  -- An estimate, not a count: a token is about four bytes of English and fewer of most other scripts, so three keeps within the budget.
   budget int;
   result text;
 begin

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(43);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -89,6 +89,8 @@ select is(jsonb_array_length(pg_temp.fetch('note_000000000001', '{"include":["hi
   'history that would not fit is left out');
 select is(jsonb_array_length(pg_temp.fetch('note_000000000001', '{"include":["history"],"max_chars":40000}') #> '{item,history}'), 1,
   'and is there when it does');
+select is(jsonb_array_length(pg_temp.fetch('note_000000000001', '{"include":["history"],"max_chars":4000}') #> '{item,history}'),
+  0, 'the body and its history share max_chars');
 select ok(not (pg_temp.fetch('mem_000000000001') -> 'item' ?| array['evidence', 'history']), 'evidence only on request');
 select results_eq($$select r #>> '{item,evidence,0,quote}', r #>> '{item,history,0,reason}'
   from pg_temp.fetch('mem_000000000001', '{"include":["evidence","history"]}') r$$,
