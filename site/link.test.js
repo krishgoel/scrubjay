@@ -27,6 +27,7 @@ test.each([
 	`?authorization_id=${id}&authorization_id=${id}`,
 	`?authorization_id=${id}&`,
 	`?Authorization_id=${id}`,
+	`?next=1?authorization_id=${id}`,
 ])("refuses %j", (search) => {
 	expect(approvalLink(search)).toBeNull();
 });
