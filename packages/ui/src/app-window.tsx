@@ -12,7 +12,6 @@ import { Settings } from "./settings.tsx";
 import { Sources } from "./sources.tsx";
 import { Timeline } from "./timeline.tsx";
 
-/** Views that open over the list the user was reading. */
 /** The places with a list of their own. Anything else opens over one. */
 const SECTIONS = [
 	"today",
