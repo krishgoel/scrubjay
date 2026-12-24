@@ -20,8 +20,25 @@ html[data-backdrop="dark"] {
 	background: #000;
 }
 
+/* What macOS puts between the desktop and a window: a strong blur and a wash. */
+html {
+	--material: rgb(228 228 228 / 80%);
+}
+
+@media (prefers-color-scheme: dark) {
+	html {
+		--material: rgb(55 55 55 / 80%);
+	}
+}
+
+#root,
+.popover {
+	background: var(--material);
+	backdrop-filter: blur(60px) saturate(1.8);
+}
+
 #root {
-	backdrop-filter: blur(40px) saturate(1.6);
+	min-height: 100vh;
 }
 
 .popover {
@@ -29,11 +46,12 @@ html[data-backdrop="dark"] {
 	overflow: hidden;
 	border-radius: 12px;
 	box-shadow: var(--shadow);
-	backdrop-filter: blur(40px) saturate(1.6);
 }
 
 #root:has(.popover) {
 	width: fit-content;
+	min-height: 0;
 	margin: 24px;
+	background: none;
 	backdrop-filter: none;
 }
