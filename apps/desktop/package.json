@@ -5,6 +5,7 @@
 	"main": "./out/main/index.js",
 	"scripts": {
 		"build": "electron-vite build",
+		"smoke": "electron-vite build && bun test ./smoke/app.smoke.ts",
 		"start": "electron-vite build && electron .",
 		"test": "bun test",
 		"typecheck": "tsc --noEmit"

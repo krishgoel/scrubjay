@@ -32,12 +32,9 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.applyInstructions",
 ]);
 
+// Only for calls whose input says everything. The others need a handler's
+// describer that loads what is at stake, and are refused without one.
 const describers: Describers = {
-	"memories.forget": async () => ({
-		message: "Forget this memory?",
-		detail: "Its text and history are erased. This can't be undone.",
-		action: "Forget",
-	}),
 	"connect.applyInstructions": async ({ target }) => ({
 		message: `Add Scrubjay to your ${target === "codex" ? "Codex" : "Claude Code"} instructions?`,
 		detail: "Scrubjay writes its own text into that tool's instruction file.",
@@ -45,12 +42,24 @@ const describers: Describers = {
 	}),
 };
 
+/** Who is calling, from an IPC event. */
+export function senderOf<Frame extends { url: string }>(event: {
+	senderFrame: Frame | null;
+	sender: { mainFrame: Frame };
+}) {
+	return {
+		url: event.senderFrame?.url ?? "",
+		isMainFrame: event.senderFrame === event.sender.mainFrame,
+	};
+}
+
 export function createBridge(options: {
 	handlers: Handlers;
 	describe: Describers;
 	confirm: (question: Question) => Promise<boolean>;
 }) {
 	const describe: Describers = { ...describers, ...options.describe };
+	let asking = false;
 
 	async function run(name: DesktopCall, raw: unknown): Promise<unknown> {
 		const contract = desktopContract[name];
@@ -66,8 +75,15 @@ export function createBridge(options: {
 				| ((input: unknown) => Promise<Question>)
 				| undefined;
 			if (!ask) throw new UserError("That isn't ready yet.");
-			if (!(await options.confirm(await ask(input.data))))
-				throw new UserError("Cancelled.");
+			// One question at a time, so a page can't stack them up.
+			if (asking) throw new UserError("Answer the open question first.");
+			asking = true;
+			try {
+				if (!(await options.confirm(await ask(input.data))))
+					throw new UserError("Cancelled.");
+			} finally {
+				asking = false;
+			}
 		}
 		return contract.output.parse(await handler(input.data));
 	}

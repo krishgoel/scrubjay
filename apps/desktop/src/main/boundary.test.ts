@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { createBridge, type Handlers, UserError } from "./bridge.ts";
-import { externalUrl, resolveAsset } from "./urls.ts";
+import { createBridge, type Handlers, senderOf, UserError } from "./bridge.ts";
+import { ask } from "./confirm.ts";
+import { externalUrl, inputGate, resolveAsset } from "./urls.ts";
 
 const window = { url: "app://scrubjay/index.html#window", isMainFrame: true };
 const memory = { id: "mem_000000000001", version: 1 };
@@ -29,11 +30,13 @@ test("only contract calls from the app's own main frame run", async () => {
 	for (const sender of [
 		{ url: "https://evil.example/", isMainFrame: true },
 		{ url: "app://evil/index.html", isMainFrame: true },
+		{ url: "app://scrubjay.evil/", isMainFrame: true },
 		{ url: "file:///tmp/index.html", isMainFrame: true },
 		{ url: window.url, isMainFrame: false },
 	])
 		expect((await call(sender, "auth.state", {})).ok).toBe(false);
-	for (const name of ["shell.open", "toString", "__proto__", 7])
+	// An array would pass a lookup by name, and dodge the confirmation list.
+	for (const name of ["shell.open", "toString", "__proto__", 7, ["auth.state"]])
 		expect((await call(window, name, {})).ok).toBe(false);
 	expect((await call(window, "auth.state", { extra: 1 })).ok).toBe(false);
 	expect(ran).toBe(0);
@@ -62,7 +65,7 @@ test("answers that break the contract and internal errors never reach the window
 	});
 });
 
-test("a window can't forget a memory or edit instructions on its own", async () => {
+test("a window can't do a confirmed call on its own", async () => {
 	let ran = 0;
 	const run = async () => {
 		ran++;
@@ -74,18 +77,82 @@ test("a window can't forget a memory or edit instructions on its own", async () 
 		"connect.approve": run,
 	};
 	const declined = bridge(handlers, false);
-	await declined.call(window, "memories.forget", memory);
 	await declined.call(window, "connect.applyInstructions", { target: "codex" });
-	expect(declined.asked).toHaveLength(2);
-	// With nothing to show the user, a confirmed call is refused.
-	await declined.call(window, "connect.approve", { requestId: "a" });
-	expect(ran).toBe(0);
-
+	expect(declined.asked).toHaveLength(1);
 	const accepted = bridge(handlers);
-	expect((await accepted.call(window, "memories.forget", memory)).ok).toBe(
-		true,
+	// With nothing that names what is at stake, the call is refused unasked.
+	await accepted.call(window, "memories.forget", memory);
+	await accepted.call(window, "connect.approve", { requestId: "a" });
+	await accepted.call(window, ["memories.forget"] as never, memory);
+	expect(accepted.asked).toEqual([]);
+	expect(ran).toBe(0);
+});
+
+test("only one question is open at a time", async () => {
+	let asked = 0;
+	const answers: ((yes: boolean) => void)[] = [];
+	const call = createBridge({
+		handlers: { "connect.applyInstructions": async () => ({}) },
+		describe: {},
+		confirm: () => {
+			asked++;
+			return new Promise<boolean>((answer) => answers.push(answer));
+		},
+	});
+	const input = { target: "codex" };
+	const calls = Array.from({ length: 20 }, () =>
+		call(window, "connect.applyInstructions", input),
 	);
-	expect(ran).toBe(1);
+	await Bun.sleep(0);
+	expect(asked).toBe(1);
+	answers[0]?.(true);
+	const replies = await Promise.all(calls);
+	expect(replies.filter((reply) => reply.ok)).toHaveLength(1);
+});
+
+test("only the second button of a native question means yes", async () => {
+	const question = { message: "m", detail: "d", action: "Add" };
+	for (const response of [0, 1]) {
+		const yes = await ask(async (options) => {
+			expect(options).toMatchObject({
+				buttons: ["Cancel", "Add"],
+				defaultId: 0,
+				cancelId: 0,
+			});
+			return { response };
+		}, question);
+		expect(yes).toBe(response === 1);
+	}
+});
+
+test("a subframe is not the main frame", () => {
+	const mainFrame = { url: window.url };
+	const frame = { url: window.url };
+	expect(senderOf({ senderFrame: mainFrame, sender: { mainFrame } })).toEqual(
+		window,
+	);
+	expect(senderOf({ senderFrame: frame, sender: { mainFrame } })).toEqual({
+		url: window.url,
+		isMainFrame: false,
+	});
+});
+
+test("one real click or Enter opens one link, for a second", () => {
+	let now = 0;
+	const gate = inputGate(() => now);
+	expect(gate.spend()).toBe(false);
+	for (const input of [
+		{ type: "mouseMove" },
+		{ type: "keyDown", key: "a" },
+		{ type: "mouseWheel" },
+	])
+		gate.saw(input);
+	expect(gate.spend()).toBe(false);
+	gate.saw({ type: "mouseDown" });
+	expect([gate.spend(), gate.spend()]).toEqual([true, false]);
+	gate.saw({ type: "rawKeyDown", key: "Enter" });
+	now = 1001;
+	expect(gate.spend()).toBe(false);
 });
 
 test("a call another lane owns says it isn't ready", async () => {
@@ -112,14 +179,21 @@ test("the app serves only its own files", () => {
 		expect(resolveAsset(root, url)).toBeNull();
 });
 
-test("only https links leave the app", () => {
+test("only plain web links leave the app, as parsed", () => {
 	expect(externalUrl("https://example.com/a")).toBe("https://example.com/a");
+	expect(externalUrl("http://example.com/a")).toBe("http://example.com/a");
+	// What opens is what was parsed, not the string as written.
+	expect(externalUrl(" HTTPS://Example.com ")).toBe("https://example.com/");
 	for (const url of [
-		"http://example.com",
+		"mailto:someone@example.com",
 		"file:///etc/passwd",
 		"javascript:alert(1)",
+		"data:text/html,x",
 		"scrubjay://oauth/approve",
 		"smb://host/share",
+		"https://user@example.com/",
+		"http://user:secret@example.com/",
+		"https://:secret@example.com/",
 		"not a url",
 	])
 		expect(externalUrl(url)).toBeNull();
