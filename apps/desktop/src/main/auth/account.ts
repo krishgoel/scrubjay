@@ -117,8 +117,8 @@ export function createAccount(options: {
 					supabase: {},
 				};
 			}, true)
-			// Memory has forgotten; revoking covers what stayed on disk.
-			.catch(() => {});
+			// Memory has forgotten. The disk mustn't remember for the next start.
+			.catch(() => store.erase().catch(() => {}));
 		return tokens && registration
 			? { clientId: registration.clientId, refreshToken: tokens.refreshToken }
 			: null;

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
 import { writePrivate } from "../files.ts";
@@ -86,6 +87,12 @@ export function createStore(file: string, cipher: Cipher) {
 				current = next;
 				ahead = false;
 			});
+			queue = done.catch(() => {});
+			return done;
+		},
+		/** Removes the file, for when what was forgotten can't be written over. */
+		erase() {
+			const done = queue.then(() => rm(file, { force: true }));
 			queue = done.catch(() => {});
 			return done;
 		},
