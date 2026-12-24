@@ -88,6 +88,22 @@ test("a window can't do a confirmed call on its own", async () => {
 	expect(ran).toBe(0);
 });
 
+test("only a real input in the window brings it forward", async () => {
+	let ran = 0;
+	const { call } = bridge({
+		"app.openWindow": async () => {
+			ran++;
+			return {};
+		},
+	});
+	const open = (spendInput?: () => boolean) =>
+		call({ ...window, spendInput }, "app.openWindow", {});
+	for (const none of [undefined, () => false])
+		expect((await open(none)).ok).toBe(false);
+	expect(ran).toBe(0);
+	expect((await open(() => true)).ok).toBe(true);
+});
+
 test("only one question is open at a time", async () => {
 	let asked = 0;
 	const answers: ((yes: boolean) => void)[] = [];
@@ -137,7 +153,7 @@ test("a subframe is not the main frame", () => {
 	});
 });
 
-test("one real click or Enter opens one link, for a second", () => {
+test("one released click or fresh Enter opens one link, for a second", () => {
 	let now = 0;
 	const gate = inputGate(() => now);
 	expect(gate.spend()).toBe(false);
@@ -145,10 +161,14 @@ test("one real click or Enter opens one link, for a second", () => {
 		{ type: "mouseMove" },
 		{ type: "keyDown", key: "a" },
 		{ type: "mouseWheel" },
+		{ type: "mouseDown" },
+		// A held key, however Electron spells the flag.
+		{ type: "keyDown", key: "Enter", modifiers: ["isautorepeat"] },
+		{ type: "rawKeyDown", key: "Enter", modifiers: ["isAutoRepeat"] },
 	])
 		gate.saw(input);
 	expect(gate.spend()).toBe(false);
-	gate.saw({ type: "mouseDown" });
+	gate.saw({ type: "mouseUp" });
 	expect([gate.spend(), gate.spend()]).toEqual([true, false]);
 	gate.saw({ type: "rawKeyDown", key: "Enter" });
 	now = 1001;
@@ -180,6 +200,10 @@ test("the app serves only its own files", () => {
 });
 
 test("only plain web links leave the app, as parsed", () => {
+	// One click mustn't carry a large amount of data out.
+	const longest = `https://example.com/${"a".repeat(2028)}`;
+	expect(externalUrl(longest)).toBe(longest);
+	expect(externalUrl(`${longest}a`)).toBeNull();
 	expect(externalUrl("https://example.com/a")).toBe("https://example.com/a");
 	expect(externalUrl("http://example.com/a")).toBe("http://example.com/a");
 	// What opens is what was parsed, not the string as written.

@@ -32,6 +32,9 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.applyInstructions",
 ]);
 
+// These take the user's focus, so each needs a real click or key in the window.
+const GESTURE: ReadonlySet<DesktopCall> = new Set(["app.openWindow"]);
+
 // Only for calls whose input says everything. The others need a handler's
 // describer that loads what is at stake, and are refused without one.
 const describers: Describers = {
@@ -61,7 +64,11 @@ export function createBridge(options: {
 	const describe: Describers = { ...describers, ...options.describe };
 	let asking = false;
 
-	async function run(name: DesktopCall, raw: unknown): Promise<unknown> {
+	async function run(
+		name: DesktopCall,
+		raw: unknown,
+		spendInput?: (() => boolean) | undefined,
+	): Promise<unknown> {
 		const contract = desktopContract[name];
 		const input = contract.input.safeParse(raw);
 		if (!input.success) throw new UserError("That request wasn't understood.");
@@ -70,6 +77,8 @@ export function createBridge(options: {
 			| ((input: unknown) => Promise<unknown>)
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
+		if (GESTURE.has(name) && !spendInput?.())
+			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = describe[name] as
 				| ((input: unknown) => Promise<Question>)
@@ -89,7 +98,11 @@ export function createBridge(options: {
 	}
 
 	return async (
-		sender: { url: string; isMainFrame: boolean },
+		sender: {
+			url: string;
+			isMainFrame: boolean;
+			spendInput?: (() => boolean) | undefined;
+		},
 		name: unknown,
 		input: unknown,
 	): Promise<Reply> => {
@@ -101,7 +114,8 @@ export function createBridge(options: {
 		)
 			return { ok: false, error: "Not allowed." };
 		try {
-			return { ok: true, value: await run(name as DesktopCall, input) };
+			const value = await run(name as DesktopCall, input, sender.spendInput);
+			return { ok: true, value };
 		} catch (error) {
 			if (error instanceof UserError)
 				return { ok: false, error: error.message };
