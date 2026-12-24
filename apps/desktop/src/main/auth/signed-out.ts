@@ -1,8 +1,9 @@
 import { UserError } from "../bridge.ts";
 
-// Stands in until sign-in brings its own file here, which replaces this one.
+/** There is no session to act for: none, one being signed out, or one that ended. */
 export class SignedOut extends UserError {
-	constructor(message = "Sign in to Scrubjay first.") {
-		super(message);
+	constructor() {
+		super("You're signed out. Sign in again.");
+		this.name = "SignedOut";
 	}
 }
