@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(47);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -143,6 +143,8 @@ select pg_temp.revise(id, 'support') from m where name = 'seen';
 select is(pg_temp.quotes(), '2 1', 'support keeps the earlier quote');
 select pg_temp.revise(id, 'replace', '{"statement":"Ada drinks rice milk","basis":"stated"}') from m where name = 'seen';
 select is(pg_temp.quotes(), '3 0', 'new wording starts without them');
+select is(pg_temp.remember('Ada drinks rice milk daily') #>> '{matches,0,evidence}' ~ 'oat milk', false,
+  'a match never carries the quotes of earlier wording');
 select pg_temp.revise(id, 'restore', '{"to_version":1}') from m where name = 'seen';
 select is(pg_temp.quotes(), '4 1', 'and restoring brings them back');
 

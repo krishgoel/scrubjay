@@ -101,13 +101,15 @@ as $$
   values (memory.owner_id, run, private.writer(), action, 'memory', memory.id, from_version, memory.version);
 $$;
 
+-- The quotes behind the current wording; those of earlier wordings would read as support for this one.
 create function private.evidence_json(memory_id text) returns jsonb
 language sql stable set search_path = ''
 as $$
   select coalesce(jsonb_agg(jsonb_build_object('record_id', e.record_id, 'part_id', 'part_' || e.part_id,
     'quote', e.quote, 'version', e.version, 'reported_at', e.reported_at, 'reported_by', e.reported_by)), '[]')
-  from (select * from public.memory_evidence v where v.memory_id = evidence_json.memory_id
-    order by v.id desc limit 20) e
+  from (select v.* from public.memory_evidence v
+    join public.memories m on m.id = v.memory_id and m.version = v.version
+    where v.memory_id = evidence_json.memory_id order by v.id desc limit 20) e
 $$;
 
 create function private.words(statement text) returns text[]
