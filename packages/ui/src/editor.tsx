@@ -1,0 +1,82 @@
+import { useState } from "react";
+import { dropDraft, keepDraft, readDraft } from "./drafts.ts";
+
+export function useDraft<T>(key: string) {
+	const [draft, setDraft] = useState(() => readDraft(key) as T | undefined);
+	// Once a form has closed, focus goes back to the button that opened it.
+	const [used, setUsed] = useState(false);
+	const keep = (next: T | undefined) => {
+		keepDraft(key, next);
+		setDraft(next);
+		setUsed(true);
+	};
+	/** Closes the form once what it sent is saved. */
+	const saved = (sent: T) => {
+		dropDraft(key, sent);
+		setDraft((now) => (now === sent ? undefined : now));
+		setUsed(true);
+	};
+	return [draft, keep, used, saved] as const;
+}
+
+/** Fields with Save and Cancel. ⌘Return saves from any field. */
+export function EditForm({
+	busy,
+	failed,
+	ready,
+	changed,
+	onSave,
+	onCancel,
+	children,
+}: {
+	busy: boolean;
+	failed: boolean;
+	ready: boolean;
+	changed: boolean;
+	onSave: () => void;
+	onCancel: () => void;
+	children: React.ReactNode;
+}) {
+	return (
+		<form
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (ready && !busy) onSave();
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" && event.metaKey) {
+					event.preventDefault();
+					event.currentTarget.requestSubmit();
+				}
+				// Escape would leave the page. Here it closes an untouched form, and
+				// never throws away typing.
+				if (event.key === "Escape") {
+					event.stopPropagation();
+					if (!changed) onCancel();
+				}
+			}}
+		>
+			<fieldset disabled={busy} className="flex flex-col gap-2">
+				{children}
+				<div className="flex gap-2">
+					<button
+						type="submit"
+						className="button button-primary"
+						disabled={!ready}
+					>
+						Save
+					</button>
+					<button type="button" className="button" onClick={onCancel}>
+						Cancel
+					</button>
+				</div>
+			</fieldset>
+			{failed && (
+				<p role="alert" className="pt-2 text-danger-text">
+					Couldn't save. It may have changed since you started editing. Your
+					text is still here.
+				</p>
+			)}
+		</form>
+	);
+}

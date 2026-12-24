@@ -1,17 +1,22 @@
 import { join } from "node:path";
-import { app, ipcMain, Menu } from "electron";
+import { app, globalShortcut, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
+import { createSettings } from "./settings.ts";
+import { createTray } from "./tray.ts";
+import { APP_ORIGIN } from "./urls.ts";
 import {
 	createWindows,
 	cutNetwork,
 	lockDown,
 	registerAppScheme,
+	spendInput,
 } from "./windows.ts";
 
 async function start() {
 	await app.whenReady();
+	app.dock?.hide();
 	// No reload or developer tools in the menu.
 	Menu.setApplicationMenu(
 		Menu.buildFromTemplate([
@@ -24,24 +29,53 @@ async function start() {
 
 	const windows = createWindows();
 	const connect = createConnect(app.getPath("home"));
-	const handlers: Handlers = { ...connect.handlers };
+	const openSearch = () => windows.showDropdown(tray.getBounds(), "search");
+	const settings = createSettings(
+		join(app.getPath("userData"), "settings.json"),
+		{
+			register: (shortcut) => globalShortcut.register(shortcut, openSearch),
+			unregister: (shortcut) => globalShortcut.unregister(shortcut),
+			// An unpackaged app would register Electron itself as the login item.
+			openAtLogin: (openAtLogin) => {
+				if (app.isPackaged) app.setLoginItemSettings({ openAtLogin });
+			},
+		},
+	);
+	const handlers: Handlers = {
+		...connect.handlers,
+		"settings.get": async () => settings.get(),
+		"settings.save": (next) => settings.save(next),
+		"app.openWindow": async () => {
+			windows.open();
+			return {};
+		},
+	};
 	const bridge = createBridge({
 		handlers,
 		describe: connect.describe,
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
-		bridge(senderOf(event), name, input),
+		bridge(
+			{
+				...senderOf(event),
+				spendInput: (space: boolean) => spendInput(event.sender, space),
+			},
+			name,
+			input,
+		),
+	);
+	const tray = createTray(windows, (name, input) =>
+		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
 	);
 
-	windows.open();
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());
 }
 
 registerAppScheme();
 cutNetwork();
-// Closing the window leaves the app running, as Mac apps do.
+// The app lives in the menu bar, with or without windows.
 app.on("window-all-closed", () => {});
 if (app.requestSingleInstanceLock()) void start();
 else app.quit();

@@ -1,9 +1,9 @@
 // A page to look at the screens:
-// index.html?view=window|dropdown&state=empty|loading|error&rows=50000&backdrop=light|dark
+// index.html?view=window|dropdown|signin&state=empty|loading|error&rows=50000&backdrop=light|dark
 import type { DesktopOutput } from "@scrubjay/core";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AppWindow, Dropdown, type Route } from "../src/index.ts";
+import { AppWindow, Dropdown, type Route, SignIn } from "../src/index.ts";
 import { type SampleState, sampleClient } from "./sample-client.ts";
 
 /** The sample data's "today". */
@@ -16,13 +16,21 @@ const client = sampleClient(
 	Number(params.get("rows")),
 );
 
-// ?broken=empty|error makes opening a record come back with nothing, or it and Ask fail.
+// ?broken=empty|error: a record comes back with nothing, or reading it, Ask and saving fail.
 const broken = params.get("broken");
 const call = client.call;
+// ?slow=ms holds back forgetting, to see what can happen meanwhile.
+const slow = Number(params.get("slow"));
+if (slow)
+	client.call = async (name, input) => {
+		if (name === "memories.forget")
+			await new Promise((done) => setTimeout(done, slow));
+		return call(name, input);
+	};
 if (broken)
 	client.call = async (name, input) => {
-		if (broken === "error" && (name === "record.get" || name === "ask.start"))
-			throw new Error("broken");
+		const fails = ["record.get", "ask.start", "memories.save", "notes.save"];
+		if (broken === "error" && fails.includes(name)) throw new Error("broken");
 		if (name !== "record.get") return call(name, input);
 		const found = (await call(name, input)) as DesktopOutput<"record.get">;
 		return { ...found, record: { ...found.record, parts: [] } } as never;
@@ -30,6 +38,7 @@ if (broken)
 
 function Page() {
 	const [route, setRoute] = useState<Route>({ view: "today" });
+	if (params.get("view") === "signin") return <SignIn client={client} />;
 	if (params.get("view") !== "window")
 		return (
 			<div className="popover">
