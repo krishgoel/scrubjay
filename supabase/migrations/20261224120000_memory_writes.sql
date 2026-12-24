@@ -405,3 +405,19 @@ $$;
 
 grant execute on function public.remember(jsonb), public.revise_memory(jsonb), public.write_note(jsonb)
   to authenticated;
+
+-- core's `search` answers a bad argument as the writes do. Left to Postgres, the error would log the value. The
+-- search itself moves out of reach and is called from here.
+alter function public.search(jsonb) set schema private;
+revoke execute on function private.search(jsonb) from authenticated;
+
+create function public.search(input jsonb) returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  return private.search(input);
+exception when data_exception or integrity_constraint_violation or program_limit_exceeded then
+  raise sqlstate 'PT400' using message = 'Check the arguments against the tool''s input schema.';
+end;
+$$;
+grant execute on function public.search(jsonb) to authenticated;
