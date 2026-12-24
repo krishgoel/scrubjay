@@ -6,6 +6,7 @@ import {
 } from "@scrubjay/core";
 import { chatgptNames } from "../detect.ts";
 import {
+	cleanId,
 	cut,
 	failed,
 	isoTime,
@@ -26,10 +27,12 @@ const CONVERSATIONS = /^conversations(-\d+)?\.json$/;
 
 const skipped = (what: string) => unknown(`skipped:${what}`);
 
-const sentAt = (node: Node) => {
-	const message = node.message as { create_time?: unknown } | null | undefined;
-	return Date.parse(isoTime(message?.create_time) ?? "") || 0;
-};
+/** The little of a node's message that choosing a branch needs. */
+const peek = (node: Node | undefined) =>
+	node?.message as
+		| { create_time?: unknown; author?: { role?: unknown } | null }
+		| null
+		| undefined;
 
 function* conversation(raw: unknown): Generator<SourceEvent> {
 	const read = schema.conversation.safeParse(raw);
@@ -38,14 +41,25 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		return;
 	}
 	const chat = read.data;
-	const tree = nodes(chat.mapping);
-	const path = branch(tree, chat.current_node, sentAt);
-	const ids = [chat.conversation_id, chat.id];
-	const given = ids.find((id) => id);
-	if (!path) {
+	const { tree, unreadable } = nodes(chat.mapping);
+	for (let n = 0; n < unreadable; n++) yield skipped("unreadable-node");
+	const found = branch(
+		tree,
+		chat.current_node,
+		(node) => Date.parse(isoTime(peek(tree.get(node))?.create_time) ?? "") || 0,
+		(node) => {
+			const role = peek(tree.get(node))?.author?.role;
+			return role === "user" || role === "assistant";
+		},
+	);
+	const ids = [chat.conversation_id, chat.id].map(cleanId);
+	const given = ids.find(Boolean);
+	if (!found) {
 		yield failed("conversation is too deep", given);
 		return;
 	}
+	const { path, broken } = found;
+	if (broken) yield unknown("broken-branch:all-imported");
 	const messages = [...tree].filter(([, node]) => node.message);
 	if (!path.length && messages.length) {
 		yield failed("conversation has no current message", given);
@@ -55,7 +69,8 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	for (const [node] of messages)
 		if (!kept.has(node)) yield skipped("other-branch");
 
-	const found: ImportedPart[] = [];
+	const spoken: ImportedPart[] = [];
+	const used = new Set<string>();
 	for (const node of path) {
 		const value = tree.get(node)?.message;
 		if (!value) continue;
@@ -69,14 +84,18 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		for (const type of result.unknown) yield unknown(type);
 		if (!result.text) continue;
 		const saidAt = isoTime(message.data.create_time);
-		found.push({
-			externalId: stableId([message.data.id, node], node),
+		// A repeated message id gives way to the node's, which cannot repeat.
+		let id = stableId([message.data.id, node], node);
+		if (used.has(id)) id = stableId([node], node);
+		used.add(id);
+		spoken.push({
+			externalId: id,
 			role: message.data.author.role === "user" ? "user" : "assistant",
 			...(saidAt && { saidAt }),
 			text: result.text,
 		});
 	}
-	const { parts, repeats } = uniqueParts(found);
+	const { parts, repeats } = uniqueParts(spoken);
 	for (let n = 0; n < repeats; n++) yield failed("repeated message id", given);
 	const first = parts[0];
 	if (!first) {

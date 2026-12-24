@@ -13,7 +13,7 @@ export interface ChatMatch {
 }
 
 /** Stand-ins for files, which the two sources write differently. */
-const MARKERS = /\[(image|attachment|\d+ attachments|file: [^\]\n]*)\]/g;
+const MARKERS = /\[(image|attachment|\d+ attachments|file: [^\]\n]{0,300})\]/g;
 
 function key(part: ImportedPart) {
 	const words = cleanMarkers(part.text)

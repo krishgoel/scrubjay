@@ -92,16 +92,24 @@ function speech(message: Message): Said {
 		if (kind === "audio_transcription") transcript = true;
 		if (kind === "image_asset_pointer") return "[image]";
 		if (kind?.includes("audio")) voice ||= kind !== "audio_transcription";
-		if (kind?.endsWith("asset_pointer")) return "";
+		if (kind?.endsWith("asset_pointer")) {
+			if (!kind.includes("audio")) result.skipped.push("asset");
+			return "";
+		}
 		// Take the words even of a part with no type, or a type we do not know.
 		if (kind && kind !== "text" && kind !== "audio_transcription")
 			result.unknown.push(`part:${kind}`);
-		else if (!piece?.text) result.unknown.push("part:unreadable");
+		else if (piece?.text == null) result.unknown.push("part:unreadable");
 		return piece?.text ?? "";
 	});
 	if (voice && !transcript) result.skipped.push("voice-without-transcript");
-	let text = metadata?.model_dil_v2?.fallbackMarkdown;
-	text ||= pieces.filter(Boolean).join("\n") || content.text || "";
+	let text = pieces.filter(Boolean).join("\n");
+	const readable = metadata?.model_dil_v2?.fallbackMarkdown;
+	if (readable?.trim()) text = readable;
+	else if (content.text && !text.includes(content.text)) {
+		if (text) result.unknown.push("text-differs-from-parts");
+		text = [text, content.text].filter(Boolean).join("\n");
+	}
 	if (message.author.role === "assistant") text = cleanMarkers(text);
 	const files = (metadata?.attachments ?? []).map((value) => {
 		const file = attachment.safeParse(value).data;
@@ -139,7 +147,9 @@ function read(message: Message): Said {
 		return nothing("tool-call");
 	}
 	if (type === "code") {
-		if (recipient === "all") return { ...nothing(), text: raw(message) };
+		// Only a reply can be a call with its recipient left off.
+		if (recipient === "all" || author.role === "user")
+			return { ...nothing(), text: raw(message) };
 		// Newer exports drop the recipient, leaving a call and a canvas alike.
 		const document = parsed(raw(message));
 		return typeof document.content === "string" &&

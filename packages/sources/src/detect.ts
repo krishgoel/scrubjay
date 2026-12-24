@@ -20,9 +20,12 @@ const holds = (names: string[]) =>
 	names.some((name) => name === "conversations.json" || numbered(name));
 const chatgptMark = (name: string) => CHATGPT.has(name) || numbered(name);
 
-/** True only when the names alone are enough. */
+/** True only when the names alone are enough. Only ChatGPT numbers its files. */
 export const chatgptNames = (names: string[]) =>
-	holds(names) && names.some(chatgptMark) && !names.some((n) => CLAUDE.has(n));
+	names.some(numbered) ||
+	(holds(names) &&
+		names.some(chatgptMark) &&
+		!names.some((n) => CLAUDE.has(n)));
 
 /** A lone `conversations.json` counts: Claude's split export is just that. */
 export const claudeNames = (names: string[]) =>
@@ -39,11 +42,15 @@ export function exportKind(
 	const file = entries.find((entry) => entry.name === "conversations.json");
 	if (!file) return undefined;
 	try {
-		const list = parseJson(file.read());
-		const first = Array.isArray(list) ? list.find((chat) => chat) : list;
-		if (first && "mapping" in first) return "chatgpt";
-		if (first && ("chat_messages" in first || "messages" in first))
-			return "claude";
+		const json = parseJson(file.read()) as { conversations?: unknown } | null;
+		const chats = [json?.conversations ?? json].flat();
+		// Any chat will do: exports can hold junk entries.
+		const has = (key: string) =>
+			chats.some(
+				(chat) => !!chat && typeof chat === "object" && key in (chat as object),
+			);
+		if (has("mapping")) return "chatgpt";
+		if (has("chat_messages") || has("messages")) return "claude";
 	} catch {
 		// Unreadable: the parser that tries it will say so.
 	}

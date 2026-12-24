@@ -91,7 +91,7 @@ const cases: Case[] = [
 		"one unreadable node",
 		{ u: q, n: ok, z: null, y: { parent: 5 } },
 		["Q", "A"],
-		[],
+		["skipped:unreadable-node"],
 	],
 	[
 		"a node called __proto__",
@@ -326,6 +326,145 @@ const cases: Case[] = [
 		{ title: 5, update_time: {}, create_time: T * 1e6 },
 	],
 	[
+		"a current node on the empty root",
+		{ r: { parent: null }, u: user("r", "Q"), n: ok },
+		["Q", "A"],
+		[],
+		{ current_node: "r" },
+	],
+	[
+		"a current node whose path holds only a tool message",
+		{
+			u: q,
+			n: ok,
+			s: { parent: null },
+			t: node("s", "tool", words("out")),
+		},
+		["Q", "A"],
+		["skipped:other-branch"],
+		{ current_node: "t" },
+	],
+	[
+		"an older branch with a time and a newer one without",
+		{
+			u: q,
+			old: bot("u", "old"),
+			n: bot("u", "new", { create_time: null }),
+		},
+		["Q", "new"],
+		["skipped:other-branch"],
+		{ current_node: undefined },
+	],
+	[
+		"a later tool message on an abandoned branch",
+		{
+			u: q,
+			old: bot("u", "old"),
+			t: node("old", "tool", words("out"), { create_time: T + 99 }),
+			n: bot("u", "new", { create_time: T + 9 }),
+		},
+		["Q", "new"],
+		["skipped:other-branch", "skipped:other-branch"],
+		{ current_node: undefined },
+	],
+	[
+		"a system message",
+		{ u: q, s: node("u", "system", words("rules")), n: bot("s", "A") },
+		["Q", "A"],
+		["role:system"],
+	],
+	[
+		"known tool traffic",
+		{
+			u: q,
+			t: bot("u", { content_type: "tether_quote", text: "quoted" }),
+			n: bot("t", "A"),
+		},
+		["Q", "A"],
+		["skipped:tool-message"],
+	],
+	[
+		"a canvas that is not JSON",
+		{ u: q, n: canvasCall({ content_type: "code", text: "raw doc {" }) },
+		["Q", "raw doc {"],
+		[],
+	],
+	[
+		"a message with nothing in it",
+		{ u: q, e: bot("u", ""), n: bot("e", "A") },
+		["Q", "A"],
+		["skipped:message-without-text"],
+	],
+	[
+		"a blank plain form",
+		{
+			u: q,
+			n: bot("u", "real answer", {
+				metadata: { model_dil_v2: { fallbackMarkdown: " \n " } },
+			}),
+		},
+		["Q", "real answer"],
+		[],
+	],
+	[
+		"a video beside words",
+		{
+			u: node(null, "user", {
+				content_type: "multimodal_text",
+				parts: ["see", { content_type: "video_container_asset_pointer" }],
+			}),
+			n: ok,
+		},
+		["see", "A"],
+		["skipped:asset"],
+	],
+	[
+		"an empty text part",
+		{
+			u: node(null, "user", {
+				content_type: "text",
+				parts: [{ content_type: "text", text: "" }, "hi"],
+			}),
+			n: ok,
+		},
+		["hi", "A"],
+		[],
+	],
+	[
+		"`text` that differs from the parts",
+		{
+			u: node(null, "user", {
+				content_type: "text",
+				parts: ["one"],
+				text: "two",
+			}),
+			n: ok,
+		},
+		["one\ntwo", "A"],
+		["text-differs-from-parts"],
+	],
+	[
+		"code the user sent",
+		{
+			u: node(null, "user", { content_type: "code", text: "x = 1" }),
+			n: ok,
+		},
+		["x = 1", "A"],
+		[],
+	],
+	[
+		"an indented first line",
+		marked("    indented \ue200cite\ue202a\ue201"),
+		["Q", "    indented"],
+		[],
+	],
+	[
+		"blank lines left before the words",
+		marked("\ue200cite\ue202a\ue201\n\n    x"),
+		["Q", "    x"],
+		[],
+	],
+	[
 		"an empty chat",
 		{ r: { parent: null, message: null } },
 		[],
@@ -347,7 +486,7 @@ describe("ids and times", () => {
 	const ids = (events: SourceEvent[]) =>
 		records(events).flatMap((r) => r.parts.map((p) => p.externalId));
 
-	test("empty or overlong ids are replaced, and repeats reported", () => {
+	test("empty, overlong and repeated ids are replaced", () => {
 		const long = "x".repeat(400);
 		const events = parse(
 			chat({ u: user(null, "Q", { id: "" }), n: bot("u", "A", { id: long }) }),
@@ -359,8 +498,9 @@ describe("ids and times", () => {
 				n: bot("u", "A", { id: "same" }),
 			}),
 		);
-		expect(texts(twice)).toEqual(["Q"]);
-		expect(reasons(twice)).toEqual(["repeated message id"]);
+		expect(ids(twice)).toEqual(["same", "n"]);
+		const nul = parse(chat({ n: user(null, "Q", { id: "\0" }) }));
+		expect(ids(nul)).toEqual(["n"]);
 		const unnamed = parse({ ...chat({ n: q }), conversation_id: undefined });
 		expect(records(unnamed)[0]?.externalId).toBe("chat:n");
 	});
@@ -396,6 +536,69 @@ describe("ids and times", () => {
 		expect(texts(events)).toEqual(["ab \ufffd c"]);
 		expect(records(events)[0]?.title).toBe("x".repeat(499));
 	});
+});
+
+test("`conversation_id` is the id, before `id`", () => {
+	const events = parse(chat({ n: q }, { id: "other" }));
+	expect(records(events)[0]?.externalId).toBe("c");
+});
+
+const q1 = user(null, "Q1");
+const a1 = bot("q1", "A1", { create_time: T + 1 });
+const q2 = user("a1", "Q2", { create_time: T + 2 });
+const a2 = bot("q2", "A2", { create_time: T + 3 });
+test.each([
+	["a null node", { a2, q1, q2, a1: null }],
+	["an absent node", { a2, q1, q2 }],
+	["a parent of the wrong type", { a2, q1, a1, q2: { ...q2, parent: 5 } }],
+	["no parent message", { a2, q1, q2: { ...q2, parent: "gone" } }],
+])("a path broken by %s imports every message, in time order", (_, mapping) => {
+	for (const current_node of ["a2", undefined]) {
+		const events = parse(chat(mapping, { current_node }));
+		const all = "a1" in mapping && mapping.a1 ? ["A1"] : [];
+		expect(texts(events)).toEqual(["Q1", ...all, "Q2", "A2"]);
+		expect(counted(events)).toContain("broken-branch:all-imported");
+		expect(counted(events)).not.toContain("skipped:other-branch");
+	}
+});
+
+test.each([
+	["a stray reply", { s: bot("gone", "stray") }],
+	[
+		"a chain under a broken tool message",
+		{ t: node("gone", "tool", words("out")), s: bot("t", "stray") },
+	],
+])("without a current node, %s is kept beside the real chat", (_, extra) => {
+	const mapping = { u: q, n: bot("u", "A", { create_time: T + 9 }), ...extra };
+	const events = parse(chat(mapping, { current_node: undefined }));
+	expect(texts(events)).toEqual(["Q", "stray", "A"]);
+	expect(counted(events)).toContain("broken-branch:all-imported");
+});
+
+test("a message from neither side is reported for what it is", () => {
+	const odd = { parent: null, message: { author: {}, content: words("x") } };
+	const events = parse(chat({ u: odd }, { current_node: undefined }));
+	expect(reasons(events)).toEqual(["message: author.role: invalid_type"]);
+});
+
+test("a tool message after the last reply does not lose it", () => {
+	const mapping = { u: q, n: ok, t: node("n", "tool", words("out")) };
+	const events = parse(chat(mapping, { current_node: undefined }));
+	expect(texts(events)).toEqual(["Q", "A"]);
+});
+
+test("in a broken chat, a message without a time stays after its neighbour", () => {
+	const events = parse(
+		chat(
+			{
+				x: user("gone", "later", { create_time: T + 5 }),
+				y: bot("gone", "undated", { create_time: null }),
+				n: user("gone", "earlier"),
+			},
+			{ current_node: "n" },
+		),
+	);
+	expect(texts(events)).toEqual(["earlier", "later", "undated"]);
 });
 
 test("a loop with no current message is reported, never silent", () => {
@@ -438,6 +641,21 @@ test("gaps, unread files and a missing list are reported", () => {
 });
 
 const claudeShape = [{ chat_messages: [] }];
+test.each([
+	["a junk first entry", ["conversations.json"], [{}, 5, { mapping: {} }]],
+	[
+		"a wrapping object",
+		["conversations.json"],
+		{ conversations: [{ mapping: {} }] },
+	],
+	[
+		"numbered files beside memories",
+		["conversations-000.json", "memories.json"],
+		[],
+	],
+])("a ChatGPT export with %s is recognised", (_, names, list) => {
+	expect(exportKind(names.map((name) => entry(name, list)))).toBe("chatgpt");
+});
 test.each([
 	[["conversations.json", "export_manifest.json"], [], "chatgpt"],
 	[["conversations.json", "users.json"], [], "claude"],

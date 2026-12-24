@@ -27,8 +27,10 @@ export function cleanMarkers(text: string): string {
 		const at = piece.lastIndexOf(OPEN);
 		return at < 0 ? piece : piece.slice(0, at) + label(piece.slice(at + 1));
 	});
+	// The first line keeps its indent.
 	return [...kept, tail]
 		.join("")
 		.replace(/[\ue200-\ue204]/g, "")
-		.trim();
+		.replace(/^\s*\n/, "")
+		.trimEnd();
 }
