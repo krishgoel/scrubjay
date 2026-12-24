@@ -84,7 +84,7 @@ jobs:
   # Mac runners can queue for a long time, so this runs on main only and Check doesn't wait for it.
   desktop:
     name: Desktop
-    if: true # temporary: proves a machine picks the job up
+    if: github.event_name == 'push'
     # The smoke test starts the built app, and the app is a Mac app.
     runs-on: macos-26
     timeout-minutes: 15
