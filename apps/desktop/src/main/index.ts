@@ -4,6 +4,7 @@ import { CALL } from "../channels.ts";
 import { SignedOut } from "./auth/signed-out.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
+import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { writes } from "./library/writes.ts";
@@ -49,10 +50,13 @@ async function start() {
 	const library = database(async () => {
 		throw new SignedOut();
 	});
+	const changed = () => windows.emit("data.changed", {});
+	const asked = confirmed(library, changed);
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
-		...writes(library, () => windows.emit("data.changed", {})),
+		...writes(library, changed),
+		...asked.handlers,
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
@@ -62,7 +66,7 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: connect.describe,
+		describe: { ...connect.describe, ...asked.describe },
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>

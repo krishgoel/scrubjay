@@ -32,6 +32,8 @@ export type Reply = { ok: true; value: unknown } | { ok: false; error: string };
 const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.approve",
 	"memories.forget",
+	// Keeping a proposal can turn on an instruction an AI suggested.
+	"memories.approve",
 	"connect.applyInstructions",
 ]);
 
