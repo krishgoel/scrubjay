@@ -36,3 +36,18 @@ test("a session that is no record is reported without its content", () => {
 		{ type: "failed", reason: "The session does not fit a record." },
 	]);
 });
+
+test("ids hold nothing the database refuses", () => {
+	const [event] = session({
+		id: "s\0\ud800",
+		title: undefined,
+		folder: undefined,
+		origin: "main",
+		messages: [
+			{ id: "m\0\ud800", role: "user", at: "2026-03-01T09:00:00Z", text: "a" },
+		],
+	});
+	expect(event).toMatchObject({
+		record: { externalId: "s\ufffd", parts: [{ externalId: "m\ufffd" }] },
+	});
+});

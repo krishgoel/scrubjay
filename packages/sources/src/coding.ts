@@ -188,7 +188,8 @@ export function* session(input: {
 }): Iterable<SourceEvent> {
 	// Resumed and compacted sessions can repeat a message.
 	const unique = new Map<string, Message>();
-	for (const message of input.messages) {
+	for (const raw of input.messages) {
+		const message = { ...raw, id: storable(raw.id) };
 		const kept = unique.get(message.id);
 		if (!kept) unique.set(message.id, message);
 		else if (kept.text === message.text) yield skipped("repeat");
@@ -210,7 +211,7 @@ export function* session(input: {
 	const opening = messages.find((m) => m.role === "user") ?? first;
 	const title = input.title || opening.text.split("\n", 1)[0] || "";
 	const record = importedRecord.safeParse({
-		externalId: input.id,
+		externalId: storable(input.id),
 		kind: "conversation",
 		origin: input.origin,
 		title: cut(redact(storable(title)), LIMITS.title),

@@ -1,0 +1,250 @@
+/**
+ * The fake against the real functions, over a few hundred random histories.
+ * Skipped unless `SCRUBJAY_TEST_DB` points at a local database with the
+ * migrations applied. It adds one invented user and the rows it imports.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { SQL } from "bun";
+import { type Call, Rejected } from "./call.ts";
+import { fakeDatabase } from "./testing/database.ts";
+
+const url = process.env.SCRUBJAY_TEST_DB;
+// Nothing but this machine: the test writes to whatever it is given.
+const local = url && ["127.0.0.1", "localhost"].includes(new URL(url).hostname);
+const owner = crypto.randomUUID();
+let sql: SQL;
+
+beforeAll(async () => {
+	if (!local) return;
+	sql = new SQL(url);
+	await sql`insert into auth.users (id) values (${owner})`;
+});
+afterAll(async () => {
+	if (!local) return;
+	await sql`delete from auth.users where id = ${owner}`;
+	await sql.end();
+});
+
+/** `run` as the signed-in owner. */
+const signedIn = <T>(run: (tx: SQL) => Promise<T>) =>
+	sql.begin(async (tx) => {
+		const claims = JSON.stringify({ sub: owner, role: "authenticated" });
+		await tx`select set_config('request.jwt.claims', ${claims}, true)`;
+		await tx`set local role authenticated`;
+		return run(tx);
+	}) as Promise<T>;
+
+const json = (value: unknown) => JSON.stringify(value);
+const real: Call = async (name, args) => {
+	try {
+		return await signedIn(async (tx) => {
+			const [row] =
+				name === "import_records"
+					? await tx`select public.import_records(${args.source_kind as string},
+						${json(args.records)}::text::jsonb, ${json(args.notes)}::text::jsonb) as out`
+					: await tx`select public.import_state(${args.source_kind as string}, array(
+						select jsonb_array_elements_text(${json(args.external_ids)}::text::jsonb))) as out`;
+			return row.out;
+		});
+	} catch (error) {
+		const state = String((error as { errno?: unknown }).errno);
+		if (/^(PT400|22...|23...|54...)$/.test(state)) throw new Rejected(state);
+		throw error;
+	}
+};
+
+/** What the owner would see of one record. */
+async function seen(id: string) {
+	const [record] = await signedIn(
+		(
+			tx,
+		) => tx`select id, title, origin, to_char(started_at at time zone 'UTC', 'HH24') as hour
+			from public.records where external_id = ${id}`,
+	);
+	if (!record) return null;
+	const parts = await signedIn(
+		(tx) => tx`select external_id, role, speaker, text,
+				to_char(said_at at time zone 'UTC', 'HH24') as hour
+			from public.parts where record_id = ${record.id} and superseded_at is null
+			order by position, id`,
+	);
+	const notes = await signedIn(
+		(tx) => tx`select external_id, body from public.notes
+			where record_id = ${record.id} and superseded_at is null order by external_id`,
+	);
+	return {
+		title: record.title,
+		origin: record.origin,
+		hour: record.hour,
+		parts: parts.map((p: Record<string, unknown>) => [
+			p.external_id,
+			p.role,
+			p.speaker,
+			p.hour,
+			p.text,
+		]),
+		notes: notes.map((n: Record<string, unknown>) => [n.external_id, n.body]),
+	};
+}
+
+/** The same view of the fake. */
+function faked(db: ReturnType<typeof fakeDatabase>, id: string) {
+	const record = db.records.get(`codex/${id}`);
+	if (!record) return null;
+	const hour = (at?: string) => at?.slice(11, 13) ?? null;
+	return {
+		title: record.title,
+		origin: record.origin,
+		hour: hour(record.startedAt),
+		parts: db
+			.read("codex", id)
+			.map((p) => [
+				p.externalId,
+				p.role,
+				p.speaker ?? null,
+				hour(p.saidAt),
+				p.text,
+			]),
+		notes: db.pages("codex", id).map((n) => [n.externalId, n.body]),
+	};
+}
+
+/** Seeded, so a failure names a history that can be run again. */
+function random(seed: number) {
+	let state = seed;
+	const below = (n: number) => {
+		state = (state * 48271) % 2147483647;
+		return state % n;
+	};
+	return {
+		below,
+		pick: <T>(from: T[]) => from[below(from.length)] as T,
+		chance: (of: number) => below(of) === 0,
+	};
+}
+
+const TEXTS = [
+	"one",
+	"one two",
+	"one two ",
+	"one two three",
+	"two",
+	"",
+	"  ",
+	"one.",
+	"one\u2026",
+	"\u00a0one",
+	"one\r\ntwo",
+	"one\ntwo three",
+];
+const at = (hour: number) => `2026-03-01T0${hour}:00:00Z`;
+
+function history(seed: number) {
+	const { below, pick, chance } = random(seed);
+	const id = `r${seed}`;
+	const kind = pick(["meeting", "conversation"]);
+	const part = () => ({
+		externalId: `p${below(5)}`,
+		role: pick(["user", "assistant"]),
+		text: pick(TEXTS),
+		...(chance(2) && { speaker: pick(["Sam", "", "Ana"]) }),
+		...(chance(2) && { saidAt: at(1 + below(4)) }),
+	});
+	const record = () => {
+		const unique = new Map(
+			Array.from({ length: pick([0, 0, 1, 2, 3, 4]) }, part).map((p) => [
+				p.externalId,
+				p,
+			]),
+		);
+		const parts = [...unique.values()];
+		// Now and then a message is listed twice.
+		if (parts.length && chance(6))
+			parts.push({ ...part(), externalId: parts[0]?.externalId ?? "p0" });
+		return {
+			externalId: id,
+			kind,
+			title: pick(["T1", "T2", ""]),
+			startedAt: at(pick([8, 9])),
+			origin: pick(["main", "routine", "meeting"]),
+			parts,
+		};
+	};
+	const pages = () =>
+		Array.from({ length: below(4) }, (_, i) => ({
+			externalId: `${id}:notes${i ? `:${i + 1}` : ""}`,
+			kind: "note",
+			title: "Notes",
+			body: pick(["a", "b", "", " \n"]),
+			recordExternalId: id,
+			writtenAt: at(9),
+		}));
+	return {
+		id,
+		steps: Array.from({ length: 4 }, () => ({
+			source_kind: "codex",
+			// And now and then a meeting is listed twice in one batch.
+			records: chance(8) ? [record(), record()] : [record()],
+			notes: chance(3) ? pages() : [],
+		})),
+	};
+}
+
+const outcome = async (call: Call, step: Record<string, unknown>) => {
+	try {
+		await call("import_records", structuredClone(step));
+		return "saved";
+	} catch (error) {
+		if (error instanceof Rejected) return "refused";
+		throw error;
+	}
+};
+
+const state = async (call: Call, ids: string[]) => {
+	try {
+		const rows = (await call("import_state", {
+			source_kind: "codex",
+			external_ids: ids,
+		})) as { externalId: string; parts: Record<string, string> }[];
+		return rows.map((row) => [
+			row.externalId,
+			Object.entries(row.parts).sort(),
+		]);
+	} catch (error) {
+		if (error instanceof Rejected) return "refused";
+		throw error;
+	}
+};
+
+test.skipIf(!local)(
+	"the fake saves, refuses and shows what the database does",
+	async () => {
+		const db = fakeDatabase();
+		const differences: unknown[] = [];
+		const base = Math.floor(Math.random() * 1_000_000) * 1000;
+		for (let n = 1; n <= 400 && differences.length < 6; n++) {
+			const { id, steps } = history(base + n);
+			const done: unknown[] = [];
+			for (const step of steps) {
+				done.push(step);
+				const theirs = [
+					await outcome(real, step),
+					await seen(id),
+					await state(real, [id]),
+				];
+				const ours = [
+					await outcome(db.call, step),
+					faked(db, id),
+					await state(db.call, [id]),
+				];
+				if (json(theirs) === json(ours)) continue;
+				differences.push({ seed: base + n, done, theirs, ours });
+				break;
+			}
+		}
+		expect(differences).toEqual([]);
+		for (const ids of [["a\0b"], ["a\ud800"]])
+			expect(await state(db.call, ids)).toEqual(await state(real, ids));
+	},
+	120_000,
+);

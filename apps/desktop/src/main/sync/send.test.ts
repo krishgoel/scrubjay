@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { type ImportedRecord, importedRecord } from "@scrubjay/core";
-import { type Memory, Rejected, send } from "./send.ts";
+import {
+	AccountChanged,
+	type Call,
+	type Memory,
+	Rejected,
+	send,
+	memory as shape,
+	TooSlow,
+} from "./send.ts";
 import { fakeDatabase } from "./testing/database.ts";
 
 const at = "2026-03-01T09:00:00Z";
@@ -185,20 +193,6 @@ test("one refused record costs only itself, and is tried again", async () => {
 	expect(db.calls).toEqual([{ records: 1, parts: 2, notes: 0 }]);
 });
 
-test("after a refused piece no later piece is sent", async () => {
-	const db = fakeDatabase();
-	let calls = 0;
-	const second: typeof db.call = (name, args) => {
-		if (name === "import_records" && ++calls === 2) throw new Rejected("no");
-		return db.call(name, args);
-	};
-	const sent = await send(second, "codex", file(record("a", many(5000))));
-	expect(sent).toMatchObject({ refused: 1, memory: { records: {} } });
-	expect(texts(db, "a")).toHaveLength(2000);
-	await send(db.call, "codex", file(record("a", many(5000))), sent.memory);
-	expect(texts(db, "a")).toEqual(many(5000).map((p) => p.externalId));
-});
-
 test("an unreachable database remembers nothing and refuses nothing", async () => {
 	const db = fakeDatabase();
 	db.state.down = true;
@@ -292,4 +286,571 @@ test("an empty file asks for nothing", async () => {
 	const db = fakeDatabase();
 	await send(db.call, "codex", file(), unused);
 	expect(db.calls).toEqual([]);
+});
+
+type Db = ReturnType<typeof fakeDatabase>;
+interface Batch {
+	records: ImportedRecord[];
+	notes: ReturnType<typeof note>[];
+}
+/** The fake, with every `import_records` asked for, and a way to fail some. */
+const watched = (
+	db: Db,
+	fail: (batch: Batch) => Error | undefined = () => undefined,
+) => {
+	const asked: Batch[] = [];
+	const call: Call = async (name, args) => {
+		if (name === "import_records") {
+			const batch = args as unknown as Batch;
+			asked.push(batch);
+			const error = fail(batch);
+			if (error) throw error;
+		}
+		return db.call(name, args);
+	};
+	return { call, asked };
+};
+const holding = (id: string) => (batch: Batch) =>
+	batch.records.some((r) => r.parts.some((p) => p.externalId === id));
+const ids = (from: number, count: number) =>
+	many(count, from).map((p) => p.externalId);
+const raw = (
+	id: string,
+	parts: ReturnType<typeof part>[],
+	kind = "conversation",
+) =>
+	({
+		externalId: id,
+		kind,
+		origin: "main",
+		title: "Kettle",
+		startedAt: at,
+		parts,
+	}) as ImportedRecord;
+
+test("an id that cannot be stored leaves out only its own record", async () => {
+	const db = fakeDatabase();
+	const sent = await send(db.call, "codex", {
+		records: [
+			record("good"),
+			raw("ba\0d", [part(0)]),
+			raw("ba\ud800d", [part(0)]),
+			raw("x", [{ ...part(0), externalId: "p\0" }, part(1)]),
+		],
+		notes: [note("n\0", "x"), note("n", "y")],
+	});
+	expect(sent.refused).toBe(4);
+	expect([...db.records.keys()]).toEqual(["codex/good"]);
+	expect(db.notes.size).toBe(1);
+});
+
+test("no null or half a pair reaches the database, in any string", async () => {
+	const db = fakeDatabase();
+	const seen: string[] = [];
+	const call: Call = (name, args) => {
+		seen.push(JSON.stringify(args));
+		return db.call(name, args);
+	};
+	const dirty = "a\0b\ud800";
+	const file = {
+		records: [raw("a", [{ ...part(0, dirty), speaker: dirty } as never])].map(
+			(r) => ({ ...r, title: dirty, participants: [dirty] }),
+		),
+		notes: [{ ...note("n", dirty), title: dirty }],
+	};
+	const first = await send(call, "codex", file);
+	expect(first.refused).toBe(0);
+	expect(seen.join()).not.toMatch(/\\u0000|\\ud800/);
+	expect(db.read("codex", "a")[0]?.text).toBe("ab\ufffd");
+	seen.length = 0;
+	await send(call, "codex", file, first.memory);
+	expect(seen.join()).not.toContain('"records":[{');
+});
+
+test.each([1, 2500])(
+	"a text written over since is sent again (%i parts)",
+	async (count) => {
+		const db = fakeDatabase();
+		const chat = (text: string) =>
+			file(record("a", [part(0, text), ...many(count - 1, 1)]));
+		const first = await send(db.call, "codex", chat("final"));
+		await send(db.call, "codex", chat("draft"));
+		await send(db.call, "codex", chat("final"), first.memory);
+		expect(db.read("codex", "a")[0]?.text).toBe("final");
+	},
+);
+
+test.each([1, 2500])(
+	"a longer stored text is accepted until it changes (%i parts)",
+	async (count) => {
+		const db = fakeDatabase();
+		const stored = (text: string) =>
+			send(
+				db.call,
+				"codex",
+				file(record("a", [part(0, text), ...many(count - 1, 1)])),
+			);
+		await stored("one two three");
+		const mine = file(record("a", [part(0, "one"), ...many(count - 1, 1)]));
+		const first = await send(db.call, "codex", mine);
+		const { call, asked } = watched(db);
+		const again = await send(call, "codex", mine, first.memory);
+		expect(asked).toEqual([]);
+		await stored("one two three four");
+		await send(call, "codex", mine, again.memory);
+		expect(asked.length).toBeGreaterThan(0);
+		asked.length = 0;
+	},
+);
+
+test("a meeting listed twice in a file keeps every part", async () => {
+	for (const copies of [
+		[2, 3],
+		[3, 2],
+	]) {
+		const db = fakeDatabase();
+		const twice = file(...copies.map((n) => meeting(many(n))));
+		const first = await send(db.call, "codex", twice);
+		await send(db.call, "codex", twice, first.memory);
+		expect(texts(db, "m")).toEqual(ids(0, 3));
+		expect(db.calls).toHaveLength(1);
+	}
+});
+
+test("of two files holding a meeting, the older is not sent", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (name: string, when: number, count: number) =>
+		send(
+			db.call,
+			"codex",
+			{
+				records: [meeting(many(count))],
+				notes: [{ ...note("m:notes", name), recordExternalId: "m" }],
+			},
+			undefined,
+			{ meetings: { from: name, at: when, held } },
+		);
+	await from("new", 2, 4);
+	const old = await from("old", 1, 2);
+	expect(old).toMatchObject({ saved: false, refused: 0 });
+	expect(texts(db, "m")).toEqual(ids(0, 4));
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["new"]);
+	// Gone from the database: the older copy is better than none.
+	db.records.clear();
+	await from("old", 1, 2);
+	expect(texts(db, "m")).toEqual(ids(0, 2));
+	// And the newer one still wins when it comes back.
+	await from("new", 2, 4);
+	expect(texts(db, "m")).toEqual(ids(0, 4));
+});
+
+test("notes are sent again when a record of theirs is gone", async () => {
+	const db = fakeDatabase();
+	const both = { records: [meeting()], notes: [note("m:notes", "one")] };
+	const first = await send(db.call, "codex", both);
+	db.records.clear();
+	db.notes.clear();
+	await send(db.call, "codex", both, first.memory);
+	expect(db.notes.size).toBe(1);
+});
+
+test("a change of account stops the send and remembers nothing more", async () => {
+	const db = fakeDatabase();
+	let who = "a";
+	const kept: Memory[] = [];
+	const { call, asked } = watched(db);
+	const switching: Call = async (name, args) => {
+		const out = await call(name, args);
+		if (asked.length === 2) who = "b";
+		return out;
+	};
+	const sending = send(
+		switching,
+		"codex",
+		file(record("x", many(5000))),
+		undefined,
+		{
+			account: () => who,
+			keep: (memory) => kept.push(structuredClone(memory)),
+		},
+	);
+	await expect(sending).rejects.toThrow(AccountChanged);
+	expect(asked).toHaveLength(2);
+	expect(Object.keys(kept.at(-1)?.records.x?.parts ?? {})).toHaveLength(2000);
+});
+
+test("lost answers do not restart a long chat", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db);
+	let n = 0;
+	// Saves, then loses every other answer.
+	const lossy: Call = async (name, args) => {
+		const out = await call(name, args);
+		if (name === "import_records" && ++n % 2 === 0) throw new Error("offline");
+		return out;
+	};
+	let memory: Memory | undefined;
+	const chat = file(record("x", many(9000)));
+	for (let tries = 0; tries < 9; tries++)
+		try {
+			memory = (
+				await send(lossy, "codex", chat, memory, {
+					keep: (m) => (memory = structuredClone(m)),
+				})
+			).memory;
+			break;
+		} catch {}
+	expect(texts(db, "x")).toEqual(ids(0, 9000));
+	expect(asked.length).toBeLessThan(10);
+});
+
+test.each([
+	["short", 30, 20],
+	["long", 5000, 2500],
+])("one refused message is all a %s chat loses", async (_, count, bad) => {
+	const db = fakeDatabase();
+	const chat = file(record("x", many(count)));
+	const { call } = watched(db, (b) =>
+		holding(`p${bad}`)(b) ? new Rejected("no") : undefined,
+	);
+	const sent = await send(call, "codex", chat);
+	expect(sent).toMatchObject({ refused: 1, later: 0 });
+	const without = ids(0, count).filter((id) => id !== `p${bad}`);
+	expect(texts(db, "x")).toEqual(without);
+	// Repaired: a long chat can only append it.
+	const repaired = await send(db.call, "codex", chat, sent.memory);
+	expect(texts(db, "x")).toHaveLength(count);
+	expect(repaired.misplaced).toBe(count > 2000 ? 1 : 0);
+	expect(texts(db, "x").at(-1)).toBe(
+		count > 2000 ? `p${bad}` : `p${count - 1}`,
+	);
+});
+
+test("a record refused for itself is not split message by message", async () => {
+	const db = fakeDatabase();
+	db.state.poison.add("x");
+	const { call, asked } = watched(db);
+	const sent = await send(call, "codex", file(record("x", many(2000))));
+	expect(sent).toMatchObject({ refused: 1, memory: { records: {} } });
+	expect(asked).toHaveLength(2);
+});
+
+test.each([
+	null,
+	{},
+	[],
+	"x",
+	{ records: null },
+	{ records: { a: null } },
+	{ records: { a: { digest: 5, parts: "no" } }, notes: 7 },
+])("memory damaged as %j counts as none", async (damaged) => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a")), damaged as never);
+	expect(texts(db, "a")).toEqual(["p0", "p1"]);
+});
+
+test("ids named like object fields are not taken as stored or remembered", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("constructor", [part(0)])));
+	const more = file(
+		record("constructor", [part(0), { ...part(1), externalId: "constructor" }]),
+	);
+	const sent = await send(db.call, "codex", more);
+	expect(texts(db, "constructor")).toEqual(["p0", "constructor"]);
+	const { call, asked } = watched(db);
+	await send(call, "codex", more, JSON.parse(JSON.stringify(sent.memory)));
+	expect(asked).toEqual([]);
+});
+
+test("a meeting with a message listed twice is sent once", async () => {
+	const db = fakeDatabase();
+	const twice = file(meeting([part(0), part(0), part(1)]));
+	const first = await send(db.call, "codex", twice);
+	await send(db.call, "codex", twice, first.memory);
+	expect(db.calls).toHaveLength(1);
+});
+
+test("a refused page costs its whole note, and no other", async () => {
+	const db = fakeDatabase();
+	const pages = (name: string) =>
+		[1, 2, 3].map((n) => note(n > 1 ? `${name}:${n}` : name, `${name} ${n}`));
+	const before = {
+		records: [],
+		notes: [...pages("a:notes"), ...pages("b:notes")],
+	};
+	const first = await send(db.call, "codex", before);
+	const edited = {
+		records: [],
+		notes: before.notes.map((n) => ({ ...n, body: `${n.body}!` })),
+	};
+	const { call, asked } = watched(db, (b) =>
+		b.notes.some((n) => n.externalId === "a:notes:2")
+			? new Rejected("no")
+			: undefined,
+	);
+	const sent = await send(call, "codex", edited, first.memory);
+	expect(sent.refused).toBe(1);
+	for (const batch of asked)
+		for (const name of ["a:notes", "b:notes"])
+			expect([0, 3]).toContain(
+				batch.notes.filter((n) => n.externalId.startsWith(name)).length,
+			);
+	expect(db.notes.get("codex/b:notes:3")?.body).toBe("b:notes 3!");
+	expect(db.notes.get("codex/a:notes")?.body).toBe("a:notes 1");
+});
+
+test("a call too slow is halved until it goes through", async () => {
+	const db = fakeDatabase();
+	const all = file(...Array.from({ length: 40 }, (_, n) => record(`r${n}`)));
+	const { call } = watched(db, (b) =>
+		b.records.length > 5 ? new TooSlow("slow") : undefined,
+	);
+	expect(await send(call, "codex", all)).toMatchObject({
+		refused: 0,
+		later: 0,
+	});
+	expect(db.records.size).toBe(40);
+});
+
+test("what is too slow even alone waits for another sync", async () => {
+	const db = fakeDatabase();
+	const all = {
+		records: [
+			record("a"),
+			meeting(many(3)),
+			record("x", many(5000)),
+			record("b"),
+		],
+		notes: [note("slow:notes", "x"), note("n", "y")],
+	};
+	const { call } = watched(db, (b) =>
+		b.records.some((r) => r.externalId === "m") ||
+		holding("p2500")(b) ||
+		b.notes.some((n) => n.externalId === "slow:notes")
+			? new TooSlow("slow")
+			: undefined,
+	);
+	const sent = await send(call, "codex", all);
+	expect(sent).toMatchObject({ refused: 0, later: 3 });
+	expect(Object.keys(sent.memory.records).sort()).toEqual(["a", "b", "x"]);
+	expect(sent.memory.records.x?.digest).toBe("");
+	expect(sent.memory.notes).toBeUndefined();
+	// Nothing after the slow message went ahead of it.
+	expect(texts(db, "x")).toEqual(ids(0, 2500));
+	const next = await send(db.call, "codex", all, sent.memory);
+	expect(next).toMatchObject({ refused: 0, later: 0, misplaced: 0 });
+	expect(texts(db, "x")).toEqual(ids(0, 5000));
+	expect(texts(db, "m")).toEqual(ids(0, 3));
+});
+
+test("asking what is stored is halved too", async () => {
+	const db = fakeDatabase();
+	const call: Call = async (name, args) => {
+		const asked = args.external_ids as string[] | undefined;
+		if (asked && (asked.length > 1 || asked[0] === "b"))
+			throw new TooSlow("slow");
+		return db.call(name, args);
+	};
+	const sent = await send(
+		call,
+		"codex",
+		file(record("a"), record("b"), record("c")),
+	);
+	expect(sent).toMatchObject({ later: 1, refused: 0 });
+	expect([...db.records.keys()].sort()).toEqual(["codex/a", "codex/c"]);
+});
+
+// Each of these rules could be broken without any earlier test noticing.
+test.each([
+	["role", { role: "assistant" as const }],
+	["speaker", { speaker: "Sam" }],
+	["time", { saidAt: "2026-03-01T10:00:00Z" }],
+])("a long chat sends a message whose %s alone changed", async (_, change) => {
+	const db = fakeDatabase();
+	const parts = many(2500);
+	const first = await send(db.call, "codex", file(record("a", parts)));
+	db.calls.length = 0;
+	parts[7] = { ...part(7), ...change };
+	await send(db.call, "codex", file(record("a", parts)), first.memory);
+	expect(db.calls.map((c) => c.parts)).toEqual([1]);
+});
+
+test("a long chat's new title is sent with no message", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(record("a", many(2500))));
+	db.calls.length = 0;
+	await send(
+		db.call,
+		"codex",
+		file(record("a", many(2500), { title: "Lid" })),
+		first.memory,
+	);
+	expect(db.calls).toEqual([{ records: 1, parts: 0, notes: 0 }]);
+});
+
+test("a meeting over the part limit is not even asked for", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db);
+	await send(call, "codex", file(meeting(many(20_001))));
+	expect(asked).toEqual([]);
+});
+
+// Just under 7 MB of JSON, so that the allowance per part or the title tips it.
+test.each([
+	["each part's allowance", 100, 0],
+	["the title", 7, 400],
+])("a record's size counts %s", async (_, count, title) => {
+	const db = fakeDatabase();
+	const empty = JSON.stringify(part(0, "")).length;
+	const each = Math.floor((7_000_000 - 200) / count) - empty;
+	const parts = many(count).map((p) => ({ ...p, text: "x".repeat(each) }));
+	const sent = await send(
+		db.call,
+		"codex",
+		file(record("a", parts, { title: "t".repeat(title || 1) })),
+	);
+	// Too big to send whole, so it is remembered message by message.
+	expect(sent.memory.records.a?.parts).toBeDefined();
+});
+
+test("records share a call only within the part limit", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db);
+	await send(
+		call,
+		"codex",
+		file(...["a", "b", "c"].map((id) => record(id, many(900)))),
+	);
+	expect(asked.map((b) => b.records.length)).toEqual([2, 1]);
+});
+
+test("a conversation holding more than this file does is left alone", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a", many(2, 50))));
+	const mine = file(record("a", many(2)));
+	const first = await send(db.call, "codex", mine);
+	db.calls.length = 0;
+	await send(db.call, "codex", mine, first.memory);
+	expect(db.calls).toEqual([]);
+});
+
+test("a record with no message is sent again once the database lacks it", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(record("a", [])));
+	db.records.clear();
+	await send(db.call, "codex", file(record("a", [])), first.memory);
+	expect(db.records.size).toBe(1);
+});
+
+test("a chat left incomplete is not also counted as misplaced", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a", many(2500, 1))));
+	const { call } = watched(db, (b) =>
+		holding("p0")(b) ? new Rejected("no") : undefined,
+	);
+	const sent = await send(
+		call,
+		"codex",
+		file(record("a", [part(0), ...many(2500, 1)])),
+	);
+	expect(sent).toMatchObject({ refused: 1, misplaced: 0 });
+});
+
+test("messages a long chat has lost from the database are sent again", async () => {
+	const db = fakeDatabase();
+	const chat = file(record("a", many(2500)));
+	const first = await send(db.call, "codex", chat);
+	db.records.get("codex/a")?.parts.delete("p7");
+	await send(db.call, "codex", chat, first.memory);
+	expect(texts(db, "a")).toHaveLength(2500);
+});
+
+test("copies of a meeting that share no message are all kept", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(meeting(many(2)), meeting(many(2, 5))));
+	expect(texts(db, "m").sort()).toEqual(["p0", "p1", "p5", "p6"]);
+});
+
+test("the same file is sent though it now looks older", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (name: string, when: number, count: number) =>
+		send(db.call, "codex", file(meeting(many(count))), undefined, {
+			meetings: { from: name, at: when, held },
+		});
+	await from("a", 5, 4);
+	await from("a", 1, 3);
+	expect(texts(db, "m")).toEqual(ids(0, 3));
+	// And that is what another file now has to be newer than.
+	await from("b", 2, 2);
+	expect(texts(db, "m")).toEqual(ids(0, 2));
+});
+
+test("what is handed back to keep is always well formed", async () => {
+	const db = fakeDatabase();
+	const damaged = { records: { other: { digest: 5, parts: "no" } } };
+	const kept: Memory[] = [];
+	await send(db.call, "codex", file(record("a")), damaged as never, {
+		keep: (memory) => kept.push(memory),
+	});
+	expect(kept.map((m) => shape.safeParse(m).success)).toEqual([true, true]);
+});
+
+test("a new message named like an object field is seen as new", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a", many(2500))));
+	const early = { ...part(0), externalId: "constructor" };
+	const sent = await send(
+		db.call,
+		"codex",
+		file(record("a", [early, ...many(2500)])),
+	);
+	expect(sent.misplaced).toBe(1);
+});
+
+test("a meeting is never split, whatever is wrong with it", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db, (b) =>
+		holding("p1")(b) ? new Rejected("no") : undefined,
+	);
+	const sent = await send(call, "codex", file(meeting()));
+	expect(sent).toMatchObject({ refused: 1, memory: { records: {} } });
+	expect(asked).toHaveLength(1);
+});
+
+test("calls are filled to the limits, not past them", async () => {
+	const db = fakeDatabase();
+	const { call, asked } = watched(db);
+	const big = many(12).map((p) => ({ ...p, text: "é".repeat(500_000) }));
+	await send(call, "codex", file(record("big", big)));
+	expect(asked.map((b) => b.records[0]?.parts.length)).toEqual([6, 6]);
+	asked.length = 0;
+	const notes = Array.from({ length: 60 }, (_, n) => [
+		note(`n${n}`, "one"),
+		note(`n${n}:2`, "two"),
+	]).flat();
+	await send(call, "codex", { records: [], notes });
+	expect(asked.map((b) => b.notes.length)).toEqual([100, 20]);
+});
+
+test("of a meeting's copies of one message, the longer is sent", async () => {
+	const db = fakeDatabase();
+	const short = meeting([part(0, "words"), part(1)]);
+	const long = meeting([part(0, "words and more")]);
+	await send(db.call, "codex", file(long, short));
+	expect(db.read("codex", "m")[0]?.text).toBe("words and more");
+});
+
+test("a file that was newer keeps the meeting after an older one had it", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const from = (name: string, when: number, count: number) =>
+		send(db.call, "codex", file(meeting(many(count))), undefined, {
+			meetings: { from: name, at: when, held },
+		});
+	await from("old", 1, 2);
+	await from("new", 2, 4);
+	await from("old", 1, 3);
+	expect(texts(db, "m")).toEqual(ids(0, 4));
 });
