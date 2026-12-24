@@ -17,7 +17,7 @@ as $$
 $$;
 
 -- One write at a time per owner, so checks made before a write still hold when it lands. An AI client may
--- make 300 writes an hour; a routine's largest run is 70.
+-- make 600 writes an hour: a routine's run is at most 70, and it starts another while records remain.
 create function private.lock_writes(owner uuid) returns void
 language plpgsql set search_path = ''
 as $$
@@ -25,7 +25,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('write:' || owner, 0));
   if private.is_ai_client() and (
     select count(*) from public.operations o
-    where o.owner_id = owner and o.actor = private.writer() and o.created_at > now() - interval '1 hour') >= 300 then
+    where o.owner_id = owner and o.actor = private.writer() and o.created_at > now() - interval '1 hour') >= 600 then
     raise sqlstate 'PT429' using message = 'Too many writes. Wait an hour, then retry.';
   end if;
 end;
@@ -187,6 +187,8 @@ declare
   stored public.memories;
   next public.memories;
   earlier public.memory_versions;
+  -- The version whose quotes still stand behind the wording: none after new wording.
+  quotes_from int;
 begin
   select * into stored from public.memories m where m.owner_id = owner and m.id = input ->> 'id' for update;
   if stored.id is null then
@@ -200,6 +202,8 @@ begin
   end if;
   perform private.check_evidence(owner, coalesce(evidence, '[]'));
   next := stored;
+  quotes_from := case action when 'replace' then null when 'restore' then (input ->> 'to_version')::int
+    else stored.version end;
 
   if action = 'replace' then
     if input ->> 'statement' is null or coalesce(input ->> 'basis', '') not in ('stated', 'observed', 'inferred')
@@ -243,6 +247,9 @@ begin
     valid_from = next.valid_from, version = next.version, written_by = next.written_by, updated_at = now()
   where m.id = stored.id;
   perform private.log_memory(next, action, stored.version, input ->> 'reason', run);
+  insert into public.memory_evidence (owner_id, memory_id, version, record_id, part_id, quote, reported_by, reported_at)
+  select e.owner_id, e.memory_id, next.version, e.record_id, e.part_id, e.quote, e.reported_by, e.reported_at
+  from public.memory_evidence e where e.memory_id = stored.id and e.version = quotes_from order by e.id;
   if action in ('replace', 'support') then
     perform private.add_evidence(next, evidence);
   end if;
@@ -286,6 +293,9 @@ begin
     end if;
     if stored.kind is distinct from input ->> 'kind' then
       raise sqlstate 'PT400' using message = 'An edit cannot change the kind of a note.';
+    end if;
+    if stored.day is distinct from (input ->> 'day')::date then
+      raise sqlstate 'PT400' using message = 'An edit cannot change the day of a daily note.';
     end if;
     update public.notes n set title = input ->> 'title', body = input ->> 'body',
       record_id = coalesce(record, n.record_id),

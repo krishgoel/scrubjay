@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(46);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -66,6 +66,11 @@ select is((select split_part(pg_temp.state(id), ' ', 1) from m where name = 'rul
   'and an AI cannot reactivate it');
 select is((select count(*) from public.memories where kind = 'instruction' and status = 'active'), 0::bigint, 'none is active');
 
+insert into m select 'said', pg_temp.remember('Call me Kit', '{"kind":"instruction"}') ->> 'id';
+select pg_temp.revise(id, 'support', jsonb_build_object('evidence', pg_temp.planted())) from m where name = 'said';
+select is((select split_part(pg_temp.state(id), ' ', 1) from m where name = 'said'), 'active',
+  'a quote in support changes no wording, so it cannot switch off what the user said');
+
 -- Quotes and claims.
 select throws_ok($$select pg_temp.remember('x', jsonb_build_object('basis', 'observed', 'evidence',
   pg_temp.ev('rec_000000000002', 'Ada takes soy milk')))$$, 'PT400', null, 'an invented quote is refused');
@@ -122,6 +127,25 @@ select throws_ok($$select pg_temp.note('{"kind":"daily","day":"2026-03-01"}')$$,
 select throws_ok($$select pg_temp.note('{"kind":"summary"}')$$, 'PT400', null, 'a summary needs a record');
 select throws_ok($$select pg_temp.note('{"kind":"nonsense"}')$$, 'PT400', null, 'bad input is refused plainly');
 
+select throws_ok(format('select pg_temp.note(%L)', jsonb_build_object('id', n.id, 'version', 1, 'kind', 'daily',
+  'day', '2026-03-02')), 'PT400', 'An edit cannot change the day of a daily note.', 'a daily note keeps its day')
+from public.notes n where n.day = '2026-03-01';
+
+-- A version carries the quotes behind its wording.
+insert into m select 'seen', pg_temp.remember('Ada drinks oat milk', jsonb_build_object('basis', 'observed',
+  'evidence', pg_temp.ev('rec_000000000002', 'oat milk in coffee'))) ->> 'id';
+create function pg_temp.quotes() returns text language sql as $$
+  select concat_ws(' ', x.version, count(e.quote)) from public.memories x
+  join m on m.id = x.id and m.name = 'seen'
+  left join public.memory_evidence e on e.memory_id = x.id and e.version = x.version group by x.version
+$$;
+select pg_temp.revise(id, 'support') from m where name = 'seen';
+select is(pg_temp.quotes(), '2 1', 'support keeps the earlier quote');
+select pg_temp.revise(id, 'replace', '{"statement":"Ada drinks rice milk","basis":"stated"}') from m where name = 'seen';
+select is(pg_temp.quotes(), '3 0', 'new wording starts without them');
+select pg_temp.revise(id, 'restore', '{"to_version":1}') from m where name = 'seen';
+select is(pg_temp.quotes(), '4 1', 'and restoring brings them back');
+
 -- Another owner.
 select pg_temp.as_user('b', 'client-2');
 select throws_ok(format($$select public.revise_memory('{"id":"%s","version":1,"action":"withdraw"}')$$, id), 'PT404', null,
@@ -139,7 +163,7 @@ select throws_ok($$select pg_temp.remember('x')$$, 'PT403', null, 'no user, no w
 -- Rate limit, per AI client.
 reset role;
 insert into public.operations (owner_id, actor, action, target_type, target_id, to_version)
-  select 'aaaaaaaa-0000-0000-0000-00000000000a', 'client-9', 'remember', 'memory', 'mem_000000000000', 1 from generate_series(1, 300);
+  select 'aaaaaaaa-0000-0000-0000-00000000000a', 'client-9', 'remember', 'memory', 'mem_000000000000', 1 from generate_series(1, 600);
 set local role authenticated;
 select pg_temp.as_user('a', 'client-9');
 select throws_ok($$select pg_temp.remember('One more thing entirely')$$, 'PT429', null, 'a busy client is slowed');
