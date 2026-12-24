@@ -257,6 +257,11 @@ test.each([
 		["Q1", "Q2", "A2"],
 	],
 	[
+		"an untimed question inside the tie",
+		[bot("a", "A"), say("u", "U", { create_time: null }), say("c", "C")],
+		["C", "A", "U"],
+	],
+	[
 		"an answer whose question has no time",
 		[bot("a", "A"), say("q", "Q", { create_time: null })],
 		["A", "Q"],
@@ -332,3 +337,13 @@ test("very many tied answers are ordered quickly", () => {
 	parse(chat(answers));
 	expect(performance.now() - start).toBeLessThan(3000);
 }, 60_000);
+
+test("a file that is not an object is reported, not thrown", () => {
+	const events = [
+		...(grok.parse([
+			entry("prod-grok-backend.json", JSON.stringify("x".repeat(1_000_000))),
+		]) as Iterable<SourceEvent>),
+	];
+	expect(reasons(events)).toEqual(["not a list of conversations"]);
+	expect(counted(events)).toEqual([]);
+});

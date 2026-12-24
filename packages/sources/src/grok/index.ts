@@ -33,6 +33,8 @@ const NAMED = new Map([
 function size(value: unknown): number {
 	if (value == null || value === "") return 0;
 	if (typeof value !== "object") return 1;
+	// A huge list's keys would double what it takes to hold it.
+	if (Array.isArray(value)) return value.length;
 	return Object.keys(value).length;
 }
 
@@ -42,45 +44,19 @@ interface Timed {
 	part: ImportedPart;
 }
 
-/**
- * By time. At a shared time, answers listed before their question are put after
- * it, unless a question of that time, or one still unanswered, came before.
- */
+/** By time, and at a shared time its first question leads. */
 function inOrder(messages: Timed[]): ImportedPart[] {
-	messages.sort((a, b) => a.at - b.at);
-	const ordered: ImportedPart[] = [];
-	let askedAt: string | undefined;
-	for (let i = 0; i < messages.length; i++) {
-		const { part } = messages[i] as Timed;
-		const tied = (role: string, index: number) => {
-			const other = messages[index]?.part;
-			return other?.role === role && other.saidAt === part.saidAt;
-		};
-		// An answer right after a question is that question's, so it stays.
-		const open = ordered.at(-1)?.role === "user";
-		if (
-			part.role === "assistant" &&
-			part.saidAt &&
-			part.saidAt !== askedAt &&
-			!open
-		) {
-			// Taken as one run, so it is only walked once.
-			let end = i + 1;
-			while (tied("assistant", end)) end++;
-			const question = tied("user", end) ? messages[end]?.part : undefined;
-			if (question) {
-				ordered.push(question);
-				askedAt = question.saidAt;
-			}
-			for (; i < end; i++) ordered.push((messages[i] as Timed).part);
-			// The loop steps past the question, or back to what follows the run.
-			if (!question) i--;
-		} else {
-			ordered.push(part);
-			if (part.role === "user") askedAt = part.saidAt;
-		}
+	const first = new Map<string, Timed>();
+	for (const message of messages) {
+		const { role, saidAt } = message.part;
+		if (role === "user" && saidAt && !first.has(saidAt))
+			first.set(saidAt, message);
 	}
-	return ordered;
+	const leads = (message: Timed) =>
+		Number(first.get(message.part.saidAt ?? "") === message);
+	return messages
+		.sort((a, b) => a.at - b.at || leads(b) - leads(a))
+		.map(({ part }) => part);
 }
 
 /**
@@ -230,7 +206,11 @@ export const grok: FileSource<ZipEntry[]> = {
 				yield file.event;
 				continue;
 			}
-			const data = (file.json ?? {}) as Record<string, unknown>;
+			if (typeof file.json !== "object" || !file.json) {
+				yield failed("not a list of conversations");
+				continue;
+			}
+			const data = file.json as Record<string, unknown>;
 			for (const [key, value] of Object.entries(data)) {
 				if (key === "conversations") continue;
 				const what = NAMED.get(key) ?? "other-data";
