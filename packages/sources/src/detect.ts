@@ -1,6 +1,6 @@
 /**
- * ChatGPT and Claude exports both hold `conversations.json`. The files beside it
- * tell them apart; alone, only its content can.
+ * Which export a ZIP is. ChatGPT and Claude both hold `conversations.json`: the
+ * files beside it tell them apart; alone, only its content can.
  */
 import { parseJson, type ZipEntry } from "./zip.ts";
 
@@ -31,9 +31,14 @@ export const chatgptNames = (names: string[]) =>
 export const claudeNames = (names: string[]) =>
 	names.includes("conversations.json") && !names.some(chatgptMark);
 
+/** `memories.json`, or in newer exports `memories/<account>.json`. */
+const MEMORY = /(^|\/)(memories\.json|memories\/[^/]+\.json)$/;
+const GROK = "prod-grok-backend.json";
+
 /** Claude's memory export, on its own: nothing in it is imported yet. */
-export const memoryOnly = (names: string[]) =>
-	names.includes("memories.json") && !holds(names);
+export const memoryOnly = (paths: string[]) =>
+	paths.some((path) => MEMORY.test(path)) &&
+	!holds(paths.map((path) => path.split("/").at(-1) ?? ""));
 
 /** The export a conversations file belongs to, going by what is in it. */
 function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
@@ -59,14 +64,17 @@ function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
  */
 export function exportKind(
 	entries: ZipEntry[],
-): "chatgpt" | "claude" | undefined {
+): "chatgpt" | "claude" | "grok" | undefined {
 	for (const file of entries) {
 		if (file.name !== "conversations.json" && !numbered(file.name)) continue;
 		const kind = contentOf(file);
 		if (kind) return kind;
 	}
 	const names = entries.map((entry) => entry.name);
+	if (names.includes(GROK)) return "grok";
 	if (chatgptNames(names)) return "chatgpt";
 	const claude = names.some((name) => CLAUDE.has(name)) && claudeNames(names);
-	return claude || memoryOnly(names) ? "claude" : undefined;
+	return claude || memoryOnly(entries.map((entry) => entry.path))
+		? "claude"
+		: undefined;
 }

@@ -626,3 +626,56 @@ test("a gap in numbered files is reported", () => {
 		"a numbered conversations file is missing",
 	]);
 });
+
+test("an answer and the next question at one time stay in place", () => {
+	const said = (id: string, sender: string, second: number) =>
+		msg(id, sender, { text: id, created_at: at(second) });
+	const events = parse(
+		chat([
+			said("q1", "human", 1),
+			said("a1", "assistant", 2),
+			said("q2", "human", 2),
+			said("a2", "assistant", 3),
+		]),
+	);
+	expect(texts(events)).toEqual(["q1", "a1", "q2", "a2"]);
+});
+
+test("a title taken from the first prompt is kept to 80 characters", () => {
+	const long = msg("q", "human", { text: "p".repeat(200) });
+	const [record] = records(parse(chat([long], { name: "" })));
+	expect(record?.title).toBe("p".repeat(80));
+});
+
+test("a memory-only export in the newer layout is recognised", () => {
+	const entries = [entry("memories/0a1b.json", {}), entry("users.json", [])];
+	expect(exportKind(entries)).toBe("claude");
+	expect(
+		reasons([...(claude.parse(entries) as Iterable<SourceEvent>)]),
+	).toEqual(["this export holds only memory, which is not imported"]);
+	const beside = [
+		entry("memories/0a1b.json", {}),
+		entry("conversations.json", []),
+	];
+	expect(reasons([...(claude.parse(beside) as Iterable<SourceEvent>)])).toEqual(
+		[],
+	);
+});
+
+test.each([
+	["on its own", [["ttl/x/prod-grok-backend.json", {}]], "grok"],
+	[
+		"beside a Claude conversations file",
+		[
+			["prod-grok-backend.json", {}],
+			["conversations.json", [{ chat_messages: [] }]],
+		],
+		"claude",
+	],
+] as [string, [string, unknown][], string][])(
+	"a Grok file %s",
+	(_, files, kind) => {
+		const entries = files.map(([name, value]) => entry(name, value));
+		expect(exportKind(entries)).toBe(kind as "grok");
+	},
+);

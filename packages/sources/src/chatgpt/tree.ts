@@ -61,8 +61,8 @@ function anchors(tree: Map<string, Node>) {
 		while (!end) {
 			walked.add(id);
 			const parent = parentOf(tree.get(id));
-			if (parent && !tree.has(parent)) end = `missing:${parent}`;
-			else if (!parent || walked.has(parent)) end = `node:${id}`;
+			// A missing parent ends the next round, under its own id.
+			if (!parent || walked.has(parent)) end = id;
 			else {
 				id = parent;
 				end = known.get(id);
@@ -104,8 +104,8 @@ function everything(tree: Map<string, Node>, time: (id: string) => number) {
 			above.push(id);
 			id = parentOf(tree.get(id));
 		}
-		for (const each of above.reverse())
-			if (tree.get(each)?.message) ordered.push(each);
+		// Not `push(...above)`: a long chain would overflow the stack.
+		for (const each of above.reverse()) ordered.push(each);
 	}
 	return ordered;
 }
