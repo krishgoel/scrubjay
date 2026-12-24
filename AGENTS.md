@@ -25,8 +25,6 @@ bunx supabase test db
 | `supabase` | migrations, access rules, tests, MCP function |
 | `site` | static approval page |
 
-Only `packages/core` and `supabase` exist so far.
-
 ## How we work
 
 - **Every line is a dependency.** Write the simplest thing that works, and keep each fact in one file.
