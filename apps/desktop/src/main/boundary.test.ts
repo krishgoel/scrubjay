@@ -63,12 +63,13 @@ test("answers that break the contract and internal errors never reach the window
 			throw new UserError("Sign-in was cancelled.");
 		},
 	});
-	for (const name of ["auth.state", "auth.signIn"]) {
-		const reply = await call(window, name, {});
-		expect(reply.ok).toBe(false);
-		expect(JSON.stringify(reply)).not.toContain("secret-value");
-	}
-	expect(await call(window, "auth.cancel", {})).toEqual({
+	// With a real input, so each handler does run.
+	for (const name of ["auth.state", "auth.signIn"])
+		expect(await call(clicked, name, {})).toEqual({
+			ok: false,
+			error: "Something went wrong.",
+		});
+	expect(await call(clicked, "auth.cancel", {})).toEqual({
 		ok: false,
 		error: "Sign-in was cancelled.",
 	});
@@ -122,7 +123,7 @@ test("only a real input in the window brings it forward", async () => {
 	expect((await open(() => true)).ok).toBe(true);
 });
 
-test("opening or ending a sign-in needs a real input", async () => {
+test("starting, stopping or ending a sign-in needs a real input", async () => {
 	let ran = 0;
 	const signedOut = async () => {
 		ran++;
@@ -130,18 +131,23 @@ test("opening or ending a sign-in needs a real input", async () => {
 	};
 	const { call } = bridge({
 		"auth.signIn": signedOut,
+		"auth.cancel": async () => {
+			ran++;
+			return {};
+		},
 		"auth.signOut": async () => {
 			ran++;
 			return {};
 		},
 	});
-	for (const name of ["auth.signIn", "auth.signOut"]) {
+	const calls = ["auth.signIn", "auth.cancel", "auth.signOut"];
+	for (const name of calls) {
 		for (const spendInput of [undefined, () => false])
 			expect((await call({ ...window, spendInput }, name, {})).ok).toBe(false);
 	}
 	expect(ran).toBe(0);
-	expect((await call(clicked, "auth.signIn", {})).ok).toBe(true);
-	expect((await call(clicked, "auth.signOut", {})).ok).toBe(true);
+	for (const name of calls)
+		expect((await call(clicked, name, {})).ok).toBe(true);
 });
 
 test("saving settings and every question need a real input", async () => {

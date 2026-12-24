@@ -40,8 +40,10 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"app.openWindow",
 	"settings.save",
-	// A script could otherwise fill the browser with sign-in tabs.
+	// A script could otherwise fill the browser with sign-in tabs, or end the
+	// sign-in the person is in the middle of.
 	"auth.signIn",
+	"auth.cancel",
 	"auth.signOut",
 	...CONFIRMED,
 ]);

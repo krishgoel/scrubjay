@@ -72,12 +72,19 @@ async function start() {
 			return {};
 		},
 		"auth.signOut": async () => {
-			const { revoked } = await account.signOut();
-			if (!revoked)
+			const { revoked, removed } = await account.signOut();
+			const left = [
+				!removed &&
+					"The saved sign-in couldn't be removed from this Mac, so it may return after a restart. Check the disk and keychain access. If you are signed in again after a restart, sign out then.",
+				!revoked &&
+					"OpenAI didn't confirm the sign-out. You can disconnect Scrubjay in ChatGPT's settings.",
+			].filter(Boolean);
+			if (left.length)
 				void dialog.showMessageBox({
-					message: "Signed out on this Mac",
-					detail:
-						"OpenAI didn't confirm it. You can disconnect Scrubjay in ChatGPT's settings.",
+					message: removed
+						? "Signed out on this Mac"
+						: "Sign-out isn't complete",
+					detail: left.join("\n\n"),
 				});
 			return {};
 		},
