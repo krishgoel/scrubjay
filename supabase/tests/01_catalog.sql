@@ -29,8 +29,10 @@ select is_empty(
       else has_table_privilege('anon', oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
         or has_any_column_privilege('anon', oid, 'SELECT, INSERT, UPDATE, REFERENCES') end$$,
   'anon has no privilege on any table, view or sequence');
-select is_empty($$select name from functions where has_function_privilege('anon', oid, 'EXECUTE')$$,
-  'anon cannot execute any function');
+-- The one exception: PostgREST calls it before every request, anonymous ones included, and it only refuses.
+select is_empty($$select name from functions where has_function_privilege('anon', oid, 'EXECUTE')
+    and name <> 'check_request()'$$,
+  'anon cannot execute any other function');
 select is_empty(
   $$select nspname from pg_namespace where nspname in ('public', 'private')
       and has_schema_privilege('anon', oid, 'USAGE, CREATE')$$,
@@ -59,7 +61,10 @@ select is_empty(
 -- A security definer function bypasses row level security, so each one a session may call is listed here.
 select is_empty(
   $$select f.name from functions f join pg_proc p on p.oid = f.oid
-    where p.prosecdef and f.name <> all (array['import_records(text,jsonb,jsonb)', 'search(jsonb)'])
+    where p.prosecdef and f.name <> all (array['import_records(text,jsonb,jsonb)', 'search(jsonb)', 'remember(jsonb)',
+      'revise_memory(jsonb)', 'write_note(jsonb)', 'private.ai_can_read(text)', 'approve_memory(text,integer,integer)',
+      'get_pending(jsonb)', 'submit_run(jsonb)',
+      'save_memory(jsonb)', 'save_note(jsonb)', 'save_project(jsonb)'])
       and (has_function_privilege('anon', f.oid, 'EXECUTE') or has_function_privilege('authenticated', f.oid, 'EXECUTE'))$$,
   'sessions call no unlisted security definer function');
 select is_empty(

@@ -20,14 +20,15 @@ export class Refused extends Error {}
 /** A longer file would not fit in one string. */
 export const MAX_BYTES = 400_000_000;
 const TOO_LARGE = "The file is too large to read.";
+export const OUTSIDE = "The file points outside its folder.";
+export const NOT_A_FILE = "That is not a file.";
 
 /** The real path, if it is a regular file inside `root`. */
 export function inside(root: string, path: string): string {
 	const real = realpathSync(path);
-	if (!real.startsWith(realpathSync(root) + sep))
-		throw new Refused("The file points outside its folder.");
+	if (!real.startsWith(realpathSync(root) + sep)) throw new Refused(OUTSIDE);
 	// Before any open: opening a pipe waits for a writer.
-	if (!statSync(real).isFile()) throw new Refused("That is not a file.");
+	if (!statSync(real).isFile()) throw new Refused(NOT_A_FILE);
 	return real;
 }
 
@@ -56,7 +57,7 @@ export function openInside(root: string, path: string, open = openSync) {
 		const there = whereNow(root, real);
 		if (opened.dev !== there?.dev || opened.ino !== there.ino)
 			throw new Refused("The file changed while it was being opened.");
-		if (!opened.isFile()) throw new Refused("That is not a file.");
+		if (!opened.isFile()) throw new Refused(NOT_A_FILE);
 		return file;
 	} catch (error) {
 		closeSync(file);

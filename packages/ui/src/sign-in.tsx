@@ -12,7 +12,7 @@ export function SignInStatus({
 	onCancel: () => void;
 }) {
 	return (
-		<div role="status" className="min-h-16 pt-3">
+		<div role="status" className="min-h-16 w-full pt-3">
 			{state === "idle" && (
 				<p className="text-secondary text-xs">
 					Signing in happens in your browser.
@@ -28,7 +28,9 @@ export function SignInStatus({
 			)}
 			{typeof state === "object" && (
 				// It may hold ids to copy.
-				<p className="selectable break-words text-danger-text">{state.error}</p>
+				<p className="selectable wrap-anywhere text-danger-text">
+					{state.error}
+				</p>
 			)}
 		</div>
 	);
