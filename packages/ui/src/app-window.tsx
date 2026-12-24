@@ -1,23 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
-import { BackIcon } from "./icons.tsx";
-import { arrowKeys, Notice } from "./parts.tsx";
+import { MemoryList, MemoryPage } from "./memory.tsx";
+import { NoteList, NotePage } from "./notes.tsx";
+import { arrowKeys, Notice, Page } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** The places with a list of their own. Anything else opens over one. */
-const SECTIONS = ["today", "meetings", "conversations", "project"];
-const isPage = (route: Route) => !SECTIONS.includes(route.view);
+const SECTIONS = [
+	"today",
+	"meetings",
+	"conversations",
+	"project",
+	"notes",
+	"memory",
+];
+// A memory with an id is one memory's page, not the Memory section.
+const isPage = (route: Route) =>
+	!SECTIONS.includes(route.view) || (route.view === "memory" && "id" in route);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
 	today: "Today",
 	meetings: "Meetings",
 	conversations: "Conversations",
+	notes: "Notes",
+	memory: "Memory",
 };
 
 const loadProjects = (client: Client) => client.call("projects.list", {});
+const loadProposed = (client: Client) =>
+	client.call("memories.list", { status: "proposed" });
 
 /** The full window. The caller holds the route, so the menu can open it anywhere. */
 export function AppWindow({
@@ -45,6 +59,7 @@ export function AppWindow({
 	}
 
 	const projects = useLoad(client, loadProjects);
+	const proposed = useLoad(client, loadProposed).data;
 	const project =
 		list.view === "project"
 			? projects.data?.projects.find((p) => p.id === list.id)
@@ -66,7 +81,9 @@ export function AppWindow({
 	// Going back returns focus to the row that was opened.
 	const opener = useRef<HTMLElement>(null);
 	const open = (next: Route) => {
-		if (isPage(next)) opener.current = document.activeElement as HTMLElement;
+		// Jumping between pages keeps the row in the list as the way back.
+		if (isPage(next) && !isPage(route))
+			opener.current = document.activeElement as HTMLElement;
 		setQuery("");
 		onRoute(next);
 	};
@@ -79,7 +96,7 @@ export function AppWindow({
 		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
-	const nav = (to: Route, label: string) => (
+	const nav = (to: Route, label: string, badge?: string) => (
 		<button
 			key={label}
 			type="button"
@@ -92,7 +109,10 @@ export function AppWindow({
 			}
 			onClick={() => open(to)}
 		>
-			<span className="truncate">{label}</span>
+			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{badge && (
+				<span className="text-accent-text tabular-nums">{badge} new</span>
+			)}
 		</button>
 	);
 
@@ -120,6 +140,14 @@ export function AppWindow({
 					{nav({ view: "today" }, "Today")}
 					{nav({ view: "meetings" }, "Meetings")}
 					{nav({ view: "conversations" }, "Conversations")}
+					{nav({ view: "notes" }, "Notes")}
+					{nav(
+						{ view: "memory" },
+						"Memory",
+						proposed?.memories.length
+							? `${proposed.memories.length}${proposed.nextCursor ? "+" : ""}`
+							: undefined,
+					)}
 					<h2 className="label">Projects</h2>
 					{projects.failed && (
 						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
@@ -158,21 +186,31 @@ export function AppWindow({
 						<h1 className="mx-auto w-full max-w-[712px] px-3 pt-2 font-bold text-[26px] tracking-tight">
 							{project?.name ?? TITLES[list.view]}
 						</h1>
-						<Timeline
-							client={client}
-							filter={{
-								kind:
-									list.view === "meetings"
-										? "meeting"
-										: list.view === "conversations"
-											? "conversation"
-											: undefined,
-								project: list.view === "project" ? list.id : undefined,
-							}}
-							daily={list.view === "today"}
-							now={now}
-							onOpen={open}
-						/>
+						{list.view === "notes" ? (
+							<NoteList client={client} onOpen={open} />
+						) : list.view === "memory" ? (
+							<MemoryList
+								client={client}
+								projects={projects.data?.projects ?? []}
+								onOpen={open}
+							/>
+						) : (
+							<Timeline
+								client={client}
+								filter={{
+									kind:
+										list.view === "meetings"
+											? "meeting"
+											: list.view === "conversations"
+												? "conversation"
+												: undefined,
+									project: list.view === "project" ? list.id : undefined,
+								}}
+								daily={list.view === "today"}
+								now={now}
+								onOpen={open}
+							/>
+						)}
 					</div>
 					{covered && (
 						<div className="absolute inset-0 flex flex-col">
@@ -194,22 +232,30 @@ export function AppWindow({
 									client={client}
 									id={route.id}
 									now={now}
+									onOpen={open}
+									onBack={() => onRoute(list)}
+								/>
+							) : route.view === "note" ? (
+								<NotePage
+									key={route.id}
+									client={client}
+									id={route.id}
+									now={now}
+									onBack={() => onRoute(list)}
+								/>
+							) : route.view === "memory" && "id" in route ? (
+								<MemoryPage
+									key={route.id}
+									client={client}
+									id={route.id}
+									now={now}
+									onOpen={open}
 									onBack={() => onRoute(list)}
 								/>
 							) : (
-								<div className="px-6 py-3">
-									<button
-										type="button"
-										className="button button-ghost"
-										// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
-										autoFocus
-										onClick={() => onRoute(list)}
-									>
-										<BackIcon />
-										Back
-									</button>
+								<Page onBack={() => onRoute(list)}>
 									<Notice>This screen isn't built yet.</Notice>
-								</div>
+								</Page>
 							)}
 						</div>
 					)}
