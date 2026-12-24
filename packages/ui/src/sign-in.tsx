@@ -56,7 +56,7 @@ export function SignIn({ client }: { client: Client }) {
 			<div className="drag h-[52px] shrink-0" />
 			<div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 pb-[52px]">
 				<div className="flex w-full max-w-[424px] flex-col items-center rounded-[28px] bg-surface px-8 pt-8 pb-6 text-center">
-					<h1 className="font-bold text-[26px] tracking-tight">Scrubjay</h1>
+					<h1 className="title">Scrubjay</h1>
 					<p className="pt-1 text-secondary">
 						Your meetings and AI chats, in one place you own.
 					</p>
@@ -64,7 +64,7 @@ export function SignIn({ client }: { client: Client }) {
 					<button
 						type="button"
 						data-oai-siwc-button
-						className="mt-6 h-11 w-full rounded-xl bg-foreground font-semibold text-[14px] text-white disabled:opacity-60 dark:text-black"
+						className="mt-6 h-11 w-full rounded-xl bg-foreground font-medium text-[14px] text-white disabled:opacity-60 dark:text-black"
 						disabled={state === "waiting"}
 						onClick={signIn}
 					>
