@@ -1,3 +1,4 @@
+/* Tailwind source, not plain CSS: whoever imports it compiles it with Tailwind. */
 @import "tailwindcss";
 
 @source "./";
@@ -19,17 +20,12 @@
 	--font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-/*
- * The page is clear so that the window's native blur shows. `--tint` is a
- * translucent wash over it, strong enough for text to stay readable whatever
- * is behind the window.
- */
+/* The page is clear: the window's native blur is its background. */
 :root {
 	--background: transparent;
-	--tint: oklch(0.985 0 0 / 82%);
-	--foreground: oklch(0.2 0 0);
-	--secondary: oklch(0.39 0 0);
-	--tertiary: oklch(0.43 0 0);
+	--foreground: oklch(0.22 0 0);
+	--secondary: oklch(0.5 0 0);
+	--tertiary: oklch(0.6 0 0);
 	--surface: oklch(0 0 0 / 4%);
 	--surface-strong: oklch(0 0 0 / 8%);
 	--control: oklch(1 0 0 / 70%);
@@ -48,10 +44,9 @@
 
 @media (prefers-color-scheme: dark) {
 	:root {
-		--tint: oklch(0.23 0 0 / 86%);
-		--foreground: oklch(0.96 0 0);
-		--secondary: oklch(0.85 0 0);
-		--tertiary: oklch(0.82 0 0);
+		--foreground: oklch(0.94 0 0);
+		--secondary: oklch(0.8 0 0);
+		--tertiary: oklch(0.77 0 0);
 		--surface: oklch(1 0 0 / 6%);
 		--surface-strong: oklch(1 0 0 / 11%);
 		--control: oklch(1 0 0 / 10%);
@@ -62,7 +57,7 @@
 		--accent-soft: oklch(0.64 0.17 256 / 18%);
 		--accent-text: oklch(0.83 0.09 252);
 		--danger: oklch(0.68 0.18 25);
-		--danger-text: oklch(0.83 0.09 22);
+		--danger-text: oklch(0.85 0.08 22);
 		--backdrop: oklch(0 0 0 / 45%);
 		--shadow: 0 0 0 0.5px oklch(1 0 0 / 14%), 0 16px 48px oklch(0 0 0 / 50%);
 		color-scheme: dark;
@@ -73,7 +68,6 @@
 @media (prefers-reduced-transparency: reduce) {
 	:root {
 		--background: #fff;
-		--tint: #fbfbfb;
 		--surface: oklch(0.97 0 0);
 		--surface-strong: oklch(0.935 0 0);
 		--control: #fff;
@@ -85,13 +79,18 @@
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
 	:root {
 		--background: #1e1e1e;
-		--tint: #1e1e1e;
 		--surface: oklch(0.27 0 0);
 		--surface-strong: oklch(0.31 0 0);
 		--control: oklch(0.34 0 0);
 		--control-hover: oklch(0.38 0 0);
 		--panel: oklch(0.25 0 0);
 	}
+}
+
+/* The screens scroll inside themselves. A scrolling page would fight a window sized to it. */
+html,
+body {
+	overflow: hidden;
 }
 
 body {
@@ -104,6 +103,12 @@ body {
 	-webkit-font-smoothing: antialiased;
 	user-select: none;
 	cursor: default;
+}
+
+/* An opaque scrollbar track would cut a stripe out of the clear window. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--line) transparent;
 }
 
 ::selection {
@@ -125,10 +130,6 @@ body {
 }
 
 @layer components {
-	.tint {
-		background: var(--tint);
-	}
-
 	.panel {
 		background: var(--panel);
 		backdrop-filter: blur(40px) saturate(1.6);
@@ -266,22 +267,32 @@ body {
 }
 
 @layer components {
-	.button-primary {
-		border-color: transparent;
-		background: var(--accent);
-		color: #fff;
-	}
-
-	.button-primary:hover {
-		background: var(--accent);
-		filter: brightness(1.08);
-	}
-
 	.list-row {
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
-		padding: 0.6rem 0;
-		border-bottom: 1px solid var(--line);
+		padding: 0.6rem 0.75rem;
+	}
+
+	/* The sheet that asks before an AI is let in. */
+	.sheet {
+		box-shadow: var(--shadow);
+	}
+
+	.sheet::backdrop {
+		background: var(--backdrop);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.sheet[open] {
+		animation: sheet-in 160ms ease-out;
+	}
+}
+
+@keyframes sheet-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.99);
 	}
 }

@@ -22,36 +22,41 @@ export function Settings({ client }: { client: Client }) {
 	const { settings, auth } = data;
 	return (
 		<>
-			<label className="list-row">
-				<span className="flex-1">Open at login</span>
-				<input
-					type="checkbox"
-					checked={settings.openAtLogin}
-					disabled={action.busy}
-					onChange={(event) => {
-						const openAtLogin = event.target.checked;
-						action.run(async () => {
-							await client.call("settings.save", { ...settings, openAtLogin });
-							retry();
-						});
-					}}
-				/>
-			</label>
-			<div className="list-row">
-				<span className="min-w-0 flex-1 truncate">
-					{auth.email ?? "Signed in"}
-				</span>
-				<button
-					type="button"
-					className="button"
-					disabled={action.busy}
-					onClick={() => action.run(() => client.call("auth.signOut", {}))}
-				>
-					Sign out
-				</button>
+			<div className="grouped">
+				<label className="list-row">
+					<span className="flex-1">Open at login</span>
+					<input
+						type="checkbox"
+						checked={settings.openAtLogin}
+						disabled={action.busy}
+						onChange={(event) => {
+							const openAtLogin = event.target.checked;
+							action.run(async () => {
+								await client.call("settings.save", {
+									...settings,
+									openAtLogin,
+								});
+								retry();
+							});
+						}}
+					/>
+				</label>
+				<div className="list-row">
+					<span className="min-w-0 flex-1 truncate">
+						{auth.email ?? "Signed in"}
+					</span>
+					<button
+						type="button"
+						className="button"
+						disabled={action.busy}
+						onClick={() => action.run(() => client.call("auth.signOut", {}))}
+					>
+						Sign out
+					</button>
+				</div>
 			</div>
 			{action.failed && (
-				<p role="alert" className="text-danger">
+				<p role="alert" className="pt-2 text-danger-text">
 					That didn't work.
 				</p>
 			)}

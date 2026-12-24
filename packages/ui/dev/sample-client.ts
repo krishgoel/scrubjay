@@ -203,19 +203,24 @@ export function sampleClient(state: SampleState, rows = 0): Client {
 	};
 	const table = handlers(state === "empty", rows, emit);
 	/** A pretend answer, a word at a time. */
+	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
 	table["ask.start"] = () => {
-		const askId = "ask_1";
+		const askId = `ask_${answers.size + 1}`;
 		const words = ANSWER.split(/(?<= )/);
-		words.forEach((text, i) => {
-			setTimeout(() => emit("ask.delta", { askId, text }), 60 * (i + 1));
-		});
-		setTimeout(
-			() => emit("ask.done", { askId, error: null }),
-			60 * (words.length + 1),
-		);
+		const later = (step: number, run: () => void) => setTimeout(run, 60 * step);
+		answers.set(askId, [
+			...words.map((text, i) =>
+				later(i + 1, () => emit("ask.delta", { askId, text })),
+			),
+			later(words.length + 1, () => emit("ask.done", { askId, error: null })),
+		]);
 		return { askId };
 	};
-	table["ask.cancel"] = () => ({});
+	table["ask.cancel"] = (input) => {
+		const { askId } = input as { askId: string };
+		for (const timer of answers.get(askId) ?? []) clearTimeout(timer);
+		return {};
+	};
 	return {
 		async call(name, input) {
 			if (state === "loading") await new Promise(() => {});

@@ -53,7 +53,7 @@ export function Sources({ client, now }: { client: Client; now: Date }) {
 				{importing.busy ? "Importing…" : "Import a file…"}
 			</button>
 			{importing.failed && (
-				<p role="alert" className="pt-2 text-danger">
+				<p role="alert" className="pt-2 text-danger-text">
 					Couldn't import that file.
 				</p>
 			)}
@@ -63,7 +63,7 @@ export function Sources({ client, now }: { client: Client; now: Date }) {
 				</p>
 			)}
 			{data.sources.length === 0 && <Notice>No sources yet.</Notice>}
-			<ul className="pt-2">
+			<ul className={data.sources.length ? "grouped mt-3" : ""}>
 				{data.sources.map((source) => (
 					<SourceRow
 						key={source.kind}
@@ -103,7 +103,7 @@ function SourceRow({
 			<span className="min-w-0 flex-1">
 				<span className="font-semibold">{SOURCE_NAMES[kind]}</span>
 				<span
-					className={`selectable block ${problem ? "text-danger" : "text-tertiary"}`}
+					className={`selectable block ${problem ? "text-danger-text" : "text-secondary"}`}
 				>
 					{state}
 				</span>

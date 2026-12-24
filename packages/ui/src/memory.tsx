@@ -75,7 +75,7 @@ export function MemoryList({
 				onEnd={pages.failed ? undefined : pages.more}
 				render={(item) =>
 					"topic" in item ? (
-						<h2 className="px-2 pt-6 pb-2 font-semibold text-[15px]">
+						<h2 className="px-3 pt-5 pb-1.5 font-semibold text-[15px]">
 							{item.topic}
 						</h2>
 					) : (
@@ -137,6 +137,11 @@ export function MemoryPage({
 	);
 	const restore = (toVersion: number) => () =>
 		client.call("memories.restore", { ...ref, toVersion });
+	// A quote backs the wording of its own version, which may not be today's.
+	const earlier = (version: number) => {
+		const then = memory.history.find((old) => old.version === version);
+		return then && then.statement !== memory.statement ? then.statement : null;
+	};
 	const proof = (evidence: Evidence) =>
 		evidence.record_id === null ? (
 			<p>
@@ -148,7 +153,7 @@ export function MemoryPage({
 				<blockquote className="selectable">“{evidence.quote}”</blockquote>
 				<button
 					type="button"
-					className="text-accent underline"
+					className="text-accent-text underline"
 					onClick={() => onOpen({ view: "record", id: evidence.record_id })}
 				>
 					Show where this was said
@@ -158,7 +163,9 @@ export function MemoryPage({
 
 	return (
 		<Page onBack={onBack}>
-			<h1 className="selectable font-bold text-2xl">{memory.statement}</h1>
+			<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
+				{memory.statement}
+			</h1>
 			<p className="text-secondary capitalize">
 				{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 			</p>
@@ -171,7 +178,7 @@ export function MemoryPage({
 					act("Undo last change", restore(memory.version - 1))}
 			</div>
 			{action.failed && (
-				<p role="alert" className="pt-2 text-danger">
+				<p role="alert" className="pt-2 text-danger-text">
 					That didn't work. It may have changed since you opened it.
 				</p>
 			)}
@@ -187,6 +194,11 @@ export function MemoryPage({
 						key={`${evidence.version} ${evidence.part_id} ${evidence.reported_at}`}
 						className="pb-3"
 					>
+						{earlier(evidence.version) && (
+							<p className="text-secondary">
+								For an earlier wording: {earlier(evidence.version)}
+							</p>
+						)}
 						{proof(evidence)}
 					</li>
 				))}

@@ -1,3 +1,5 @@
+import { BackIcon } from "./icons.tsx";
+
 /** A screen's loading, empty or error state, in plain words. */
 export function Notice({
 	children,
@@ -37,7 +39,11 @@ export function Row({
 					{lead}
 				</span>
 			)}
-			<span className="min-w-0 flex-1 truncate">{title || "Untitled"}</span>
+			<span
+				className={`min-w-0 flex-1 truncate ${lead === undefined ? "" : "font-semibold"}`}
+			>
+				{title || "Untitled"}
+			</span>
 			<span className="shrink-0 text-tertiary tabular-nums">{detail}</span>
 		</button>
 	);
@@ -66,15 +72,16 @@ export function Page({
 }) {
 	return (
 		<div className="h-full overflow-y-auto px-6 py-3">
-			<div className="mx-auto max-w-2xl">
+			<div className="mx-auto max-w-[712px] px-3 pb-6">
 				<button
 					type="button"
-					className="button mb-4"
+					className="button button-ghost -ml-2.5 mb-2"
 					// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
 					autoFocus
 					onClick={onBack}
 				>
-					‹ Back
+					<BackIcon />
+					Back
 				</button>
 				{children}
 			</div>

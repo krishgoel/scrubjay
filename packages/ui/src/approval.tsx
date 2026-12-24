@@ -48,7 +48,7 @@ export function ApprovalContent({
 				{to.href}
 			</p>
 			{failed && (
-				<p role="alert" className="pt-2 text-danger">
+				<p role="alert" className="pt-2 text-danger-text">
 					That didn't work. Try again, or deny.
 				</p>
 			)}
@@ -82,7 +82,7 @@ export function ApprovalSheet({
 			ref={dialog}
 			tabIndex={-1}
 			aria-labelledby="approval"
-			className="m-auto w-[28rem] rounded-xl border border-line bg-background p-5 text-foreground shadow-2xl backdrop:bg-black/30"
+			className="sheet panel m-auto w-[28rem] rounded-xl p-5 text-foreground"
 			onClose={onClose}
 		>
 			<ApprovalContent

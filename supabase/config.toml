@@ -51,3 +51,7 @@ enabled = false
 [auth.hook.before_user_created]
 enabled = true
 uri = "pg-functions://postgres/private/reject_uninvited_signup"
+
+# The function checks OAuth tokens itself, and its metadata must be readable without one.
+[functions.mcp]
+verify_jwt = false

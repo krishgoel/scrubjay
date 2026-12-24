@@ -33,7 +33,7 @@ export function ConnectedAI({
 	return (
 		<>
 			<p className="text-secondary">Add this address to an AI to connect it:</p>
-			<div className="flex items-center gap-3 pt-1 pb-4">
+			<div className="grouped list-row mt-2 mb-4">
 				<code className="selectable min-w-0 flex-1 break-all">
 					{data.serverUrl}
 				</code>
@@ -46,19 +46,21 @@ export function ConnectedAI({
 				</button>
 			</div>
 			{action.failed && (
-				<p role="alert" className="text-danger">
+				<p role="alert" className="text-danger-text">
 					Couldn't disconnect it.
 				</p>
 			)}
 			{data.requests.length + data.clients.length === 0 && (
 				<Notice>No AI is connected yet.</Notice>
 			)}
-			<ul>
+			<ul
+				className={data.requests.length + data.clients.length ? "grouped" : ""}
+			>
 				{data.requests.map((request) => (
 					<li key={request.requestId} className="list-row">
 						<span className="min-w-0 flex-1">
 							<bdi className="font-semibold">{visible(request.clientName)}</bdi>
-							<span className="block text-accent">Waiting for you</span>
+							<span className="block text-accent-text">Waiting for you</span>
 						</span>
 						<button
 							type="button"
@@ -73,7 +75,7 @@ export function ConnectedAI({
 					<li key={ai.clientId} className="list-row">
 						<span className="min-w-0 flex-1">
 							<bdi className="font-semibold">{visible(ai.name)}</bdi>
-							<span className="block text-tertiary">
+							<span className="block text-secondary">
 								{ai.lastCallAt
 									? `Last used ${ago(ai.lastCallAt, now)}`
 									: "Not used yet"}
