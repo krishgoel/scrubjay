@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(20);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);
@@ -86,12 +86,27 @@ begin
 end $$;
 grant execute on function pg_temp.cut(text) to authenticated;
 select is(pg_temp.cut(t), 'the whole message', 'kept against ' || quote_literal(t))
-from unnest(array[U&'the whole\202F', U&'the whole\2009', E'the whole\x0b', U&'the whole\00AD', 'the whole。',
-  U&'the whole\2028']) t;
-select pg_temp.import('{"externalId":"sep","kind":"conversation","title":"T","startedAt":"2026-01-02T10:00:00Z","parts":[{"externalId":"s","role":"user","text":"first line\nsecond line"}]}');
-select is(pg_temp.import(jsonb_build_object('externalId', 'sep', 'kind', 'conversation', 'title', 'T',
-  'startedAt', '2026-01-02T10:00:00Z', 'parts', jsonb_build_array(jsonb_build_object('externalId', 's', 'role', 'user',
-  'text', U&'first line\2028second')))), 'unchanged', 'a line separator in the middle is a line end');
+from unnest(array[U&'the whole\202F', U&'the whole\2009', E'the whole\x0b', U&'the whole\00AD',
+  U&'the whole\2028', U&'the whole\200A']) t;
+create function pg_temp.line(id text, body text) returns text language sql as $$
+  select pg_temp.import(jsonb_build_object('externalId', id, 'kind', 'conversation', 'title', 'T',
+    'startedAt', '2026-01-02T10:00:00Z', 'parts',
+    jsonb_build_array(jsonb_build_object('externalId', id, 'role', 'user', 'text', body))))
+$$;
+grant execute on function pg_temp.line(text, text) to authenticated;
+select pg_temp.line('sep', E'first line\nsecond line');
+select is(pg_temp.line('sep', t), 'unchanged', 'a line end in the middle: ' || quote_literal(t))
+from unnest(array[U&'first line\2028second', U&'first line\2029second', E'first line\rsecond']) t;
+
+-- Where the verb comes last, a shorter sentence is an edit, not a cut.
+select pg_temp.line('ja', '行くつもりはない。');
+select pg_temp.line('ja', '行く。');
+select is((select text from public.parts where external_id = 'ja'), '行く。', 'the edit is stored');
+
+-- A copy with parts is not a rename of an empty recording.
+select pg_temp.import('{"externalId":"hush","kind":"meeting","title":"Recording 2","startedAt":"2026-01-02T10:00:00Z","parts":[]}');
+select pg_temp.import('{"externalId":"hush","kind":"meeting","title":"Other","startedAt":"2026-01-02T10:00:00Z","parts":[{"externalId":"1","role":"speaker","text":"hello"}]}');
+select is((select title from public.records where external_id = 'hush'), 'Recording 2', 'it keeps its name');
 
 select * from finish();
 rollback;

@@ -2,13 +2,13 @@
 -- twice could be saved blank, and more endings count as cut off.
 
 -- As before, with the other Unicode line separators read as line ends, and narrow and thin spaces, the vertical
--- tab, the soft hyphen and a trailing ideographic full stop among what is cut off.
+-- tab and the soft hyphen among what is cut off.
 create or replace function private.comparable(message text) returns text
 language sql immutable set search_path = ''
 as $$
   select btrim(rtrim(
       replace(replace(replace(translate(replace(message, E'\r\n', E'\n'), E'\r\u2028\u2029', E'\n\n\n'),
-        '[…]', '…'), '[...]', '…'), '[⋯]', '…'), ends || '.。'), ends)
+        '[…]', '…'), '[...]', '…'), '[⋯]', '…'), ends || '.'), ends)
   from (select E' \t\n\x0b\u00ad…\u22ef\u00a0\u2009\u200a\u202f\u3000\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069' as ends) e
 $$;
 
