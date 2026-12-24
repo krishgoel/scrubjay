@@ -1,4 +1,4 @@
-import { timestamp } from "@scrubjay/core";
+import { origin, timestamp } from "@scrubjay/core";
 import { z } from "zod";
 
 // Only what the parser needs. zod drops every other key, which is how thinking,
@@ -65,4 +65,21 @@ export const journal = z.object({
 	...row,
 	date: timestamp,
 	text: z.string(),
+});
+
+export const thread = z.object({
+	...row,
+	title: text,
+	origin,
+	projectId: text,
+});
+
+export const message = z.object({
+	...row,
+	threadId: z.string().min(1),
+	role: z.string(),
+	content: z.string(),
+	createdAtMicros: z.number().nullish(),
+	/** Attachments; only their number is used. */
+	fileIds: z.array(z.unknown()).nullish(),
 });
