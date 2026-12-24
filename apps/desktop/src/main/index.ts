@@ -1,8 +1,11 @@
 import { join } from "node:path";
 import { app, globalShortcut, ipcMain, Menu } from "electron";
 import { CALL } from "../channels.ts";
+import { SignedOut } from "./auth/signed-out.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
+import { database } from "./library/database.ts";
+import { reads } from "./library/reads.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -41,8 +44,13 @@ async function start() {
 			},
 		},
 	);
+	// Sign-in hands over the real `send`. Until then nobody is signed in.
+	const library = database(async () => {
+		throw new SignedOut();
+	});
 	const handlers: Handlers = {
 		...connect.handlers,
+		...reads(library),
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
