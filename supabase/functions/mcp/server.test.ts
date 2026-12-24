@@ -386,3 +386,44 @@ test("logs carry the tool, the time and the outcome, nothing else", async () => 
 		{ tool: "search", ms: expect.any(Number), outcome: "ok" },
 	]);
 });
+
+/** Sends `args` as written, so escapes reach the server as a client wrote them. */
+const rawCall = async (name: string, args: string) =>
+	post(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"${name}","arguments":${args}}}`,
+		await sign(),
+	);
+
+// Postgres logs part of a text holding a null before any function can refuse it.
+test("no null or half character reaches the database, however deep", async () => {
+	reply = () => Response.json({ operations: [], notes: [] });
+	await rawCall(
+		"submit_run",
+		String.raw`{"run_id":"run_000000000001","done":true,
+		"operations":[{"op":"remember","statement":"se\u0000cret one","kind":"preference",
+			"basis":"observed","about":"a\ud800b",
+			"evidence":[{"record_id":"rec_000000000001","part_id":"part_1",
+				"quote":"de\u0000ep \ud83d\u0000\ude00 end \udc00"}]}],
+		"notes":[{"kind":"note","title":"\u0000T","body":"B\u0000\u0000"}]}`,
+	);
+	expect(calls).toHaveLength(1);
+	type Sent = {
+		input: { operations: object[]; notes: object[] };
+	};
+	const input = (calls[0]?.args as Sent | undefined)?.input;
+	expect(input?.operations[0]).toMatchObject({
+		statement: "secret one",
+		about: "a\ufffdb",
+		evidence: [{ quote: "deep \u{1f600} end \ufffd" }],
+	});
+	expect(input?.notes[0]).toMatchObject({ title: "T", body: "B" });
+});
+
+test("a key with a null is refused before the database", async () => {
+	const { isError, text } = await textOf(
+		await rawCall("search", String.raw`{"query":"plan","ex\u0000tra":1}`),
+	);
+	expect(isError).toBe(true);
+	expect(JSON.parse(text).code).toBe("invalid_input");
+	expect(calls).toHaveLength(0);
+});

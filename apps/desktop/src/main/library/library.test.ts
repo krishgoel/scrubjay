@@ -127,10 +127,20 @@ const tables = (): Tables => ({
 		run_id: null,
 		created_at: at(version),
 	})),
-	memories: [memory(1), memory(2, "proposed"), memory(3)],
+	memories: [
+		memory(1),
+		memory(2, "proposed"),
+		memory(3),
+		memory(4, "replaced"),
+	],
 	memory_versions: [memoryVersion(2), memoryVersion(1)],
 	// The third memory's proof was for wording it no longer has.
-	memory_evidence: [evidence(1, 1, 1), evidence(2, 1, 2), evidence(3, 3, 1)],
+	memory_evidence: [
+		evidence(1, 1, 1),
+		evidence(2, 1, 2),
+		evidence(3, 3, 1),
+		evidence(4, 4, 2),
+	],
 	projects: [{ id: id("proj", 1), owner_id, name: "Invented", folders: [] }],
 	runs: [
 		{
@@ -261,6 +271,35 @@ test("a record comes with its current parts, notes and memories only", async () 
 	expect(found.memories.map((m) => `${m.id}`)).toEqual([id("mem", 1)]);
 });
 
+test("a chat whose later half was imported first reads in time order", async () => {
+	// Positions say c d a b; `u` has no time and keeps its place.
+	const lines = [
+		["c", at(3)],
+		["d", at(4)],
+		["u", null],
+		["a", at(1)],
+		["b", at(2)],
+		["e", at(4)],
+	] as const;
+	for (const [kind, expected] of [
+		["conversation", "abucde"],
+		// A meeting's positions are the transcript's own.
+		["meeting", "cduabe"],
+	] as const) {
+		const all = tables();
+		all.records = [record(1, 0, kind)];
+		all.parts = lines.map(([text, said_at], position) => ({
+			...part(position + 1, position, false),
+			text,
+			said_at,
+		}));
+		const found = await reads(database(fakePostgrest(all).send))[
+			"record.get"
+		]?.({ id: recordId.parse(id("rec", 1)) });
+		expect(found?.record.parts.map((p) => p.text).join("")).toBe(expected);
+	}
+});
+
 test("notes hide replaced ones, and daily notes come by day", async () => {
 	const { get, ask } = app();
 	const daily = await get("notes.list", { kind: "daily" });
@@ -346,4 +385,187 @@ test("the window gets one plain message, never the database's own", async () => 
 		ok: false,
 		error: "That isn't in your library.",
 	});
+});
+
+test("a row that isn't as expected is left out, not the whole list", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const all = tables();
+	const far = "30000-01-01T00:00:00+00:00";
+	// A full page of rows that can't be shown, then ten that can.
+	all.records = Array.from({ length: 60 }, (_, i) =>
+		i > 0 && i < 51
+			? { ...record(i + 1, 0), started_at: far }
+			: record(i + 1, i),
+	);
+	all.projects?.push({
+		id: id("proj", 2),
+		owner_id,
+		name: "secret_value",
+		folders: Array.from({ length: 51 }, () => "f"),
+	});
+	all.memories?.push({ ...memory(5), statement: "" });
+	all.runs?.push({ ...all.runs[0], id: id("run", 2), started_at: far });
+	// Beside the meeting and in the histories too.
+	all.notes?.push(note(5, { title: "" }));
+	all.memories?.push({ ...memory(6), statement: "x".repeat(301) });
+	all.memory_evidence?.push(evidence(5, 6, 2), {
+		...evidence(6, 1, 2),
+		reported_at: far,
+	});
+	all.memory_versions?.push({ ...memoryVersion(3), created_at: far });
+	all.note_versions?.push({ ...all.note_versions[0], version: 3, title: "" });
+	all.parts?.push({ ...part(5, 3, false), said_at: far } as never);
+	const fake = fakePostgrest(all);
+	fake.state.rpc.search = {
+		results: [
+			{
+				id: id("rec", 1),
+				type: "meeting",
+				title: "secret_value",
+				date: at(1),
+				passage: "",
+				url: "javascript:alert(1)",
+			},
+		],
+	};
+	const bridge = createBridge({
+		handlers: reads(database(fake.send)),
+		describe: {},
+		confirm: async () => false,
+	});
+	const get = async (name: DesktopCall, input: unknown) => {
+		const reply = await bridge(
+			{ url: "app://scrubjay/", isMainFrame: true },
+			name,
+			input,
+		);
+		if (!reply.ok) throw new Error(`${name}: ${reply.error}`);
+		return reply.value as Record<string, unknown[]> & { nextCursor: string };
+	};
+	// A screen takes an empty page for the end, so the bad one is read past.
+	const first = await get("timeline.list", {});
+	expect(first.records).toHaveLength(10);
+	expect(first.nextCursor).toBeNull();
+	expect((await get("projects.list", {})).projects).toHaveLength(1);
+	expect((await get("memories.list", {})).memories).toHaveLength(4);
+	expect((await get("notes.list", {})).notes).toHaveLength(3);
+	const beside = (await get("record.get", { id: id("rec", 1) })) as unknown as {
+		record: { parts: unknown[] };
+		notes: unknown[];
+		memories: unknown[];
+	};
+	expect([
+		beside.record.parts.length,
+		beside.notes.length,
+		beside.memories.length,
+	]).toEqual([3, 2, 1]);
+	const one = (await get("memories.get", { id: id("mem", 1) })) as unknown as {
+		memory: { evidence: unknown[]; history: unknown[] };
+	};
+	expect([one.memory.evidence.length, one.memory.history.length]).toEqual([
+		2, 2,
+	]);
+	const written = (await get("notes.get", {
+		id: id("note", 1),
+	})) as unknown as {
+		note: { history: unknown[] };
+	};
+	expect(written.note.history).toHaveLength(2);
+	expect((await get("runs.list", {})).runs).toHaveLength(1);
+	expect((await get("search.query", { query: "plan" })).results).toEqual([]);
+	const said = JSON.stringify(log.mock.calls);
+	expect(said).toContain("project: 1 left out");
+	expect(said).not.toContain("secret_value");
+	log.mockRestore();
+});
+
+test("a page can end on a row that can't be shown", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const all = tables();
+	// As text the odd year sorts after 2026 and before 1100, so it ends page one.
+	const times = (i: number) =>
+		i < 49 ? at(i) : i === 49 ? "12000-01-01T00:00:00+00:00" : undefined;
+	all.records = Array.from({ length: 60 }, (_, i) => ({
+		...record(i + 1, 0),
+		started_at: times(i) ?? "1100-01-01T00:00:00+00:00",
+	}));
+	const bridge = createBridge({
+		handlers: reads(database(fakePostgrest(all).send)),
+		describe: {},
+		confirm: async () => false,
+	});
+	const page = async (cursor?: string) => {
+		const reply = await bridge(
+			{ url: "app://scrubjay/", isMainFrame: true },
+			"timeline.list",
+			{ cursor },
+		);
+		if (!reply.ok) throw new Error(reply.error);
+		return reply.value as { records: unknown[]; nextCursor: string };
+	};
+	const first = await page();
+	expect(first.records).toHaveLength(49);
+	expect((await page(first.nextCursor)).records).toHaveLength(10);
+	log.mockRestore();
+});
+
+test("unusable rows from a server that repeats itself don't loop", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const rows = Array.from({ length: 51 }, (_, i) => ({
+		id: id("run", i + 1),
+		started_at: at(1),
+		status: "odd",
+	}));
+	let requests = 0;
+	const library = database(async () =>
+		Response.json(requests++ < 5 ? rows : []),
+	);
+	await expect(reads(library)["runs.list"]?.({})).rejects.toThrow(
+		"didn't move",
+	);
+	log.mockRestore();
+});
+
+test("a page of any size can be read", async () => {
+	const rows = Array.from({ length: 1_000_000 }, (_, i) => ({
+		id: id("proj", i + 1),
+		name: "n",
+		folders: [],
+	}));
+	let pages = 0;
+	const library = database(async () => Response.json(pages++ ? [] : rows));
+	const found = await reads(library)["projects.list"]?.({});
+	expect(found?.projects).toHaveLength(rows.length);
+}, 60_000);
+
+test("one list's cursor is no use to another", async () => {
+	const { get, ask } = app();
+	const { nextCursor } = await get("timeline.list", {});
+	for (const name of ["runs.list", "notes.list", "memories.list"] as const)
+		expect((await ask(name, { cursor: nextCursor })).ok).toBe(false);
+});
+
+test("a history that can't be read isn't shown as an empty one", async () => {
+	const fake = fakePostgrest(tables());
+	for (const [name, part, item] of [
+		["memories.get", "memory_versions", id("mem", 1)],
+		["notes.get", "note_versions", id("note", 1)],
+	] as const) {
+		const bridge = createBridge({
+			handlers: reads(
+				database(async (path, init) =>
+					path.includes(part)
+						? Response.json({}, { status: 503 })
+						: fake.send(path, init),
+				),
+			),
+			describe: {},
+			confirm: async () => false,
+		});
+		expect(
+			await bridge({ url: "app://scrubjay/", isMainFrame: true }, name, {
+				id: item,
+			}),
+		).toEqual({ ok: false, error: "Couldn't reach your library." });
+	}
 });

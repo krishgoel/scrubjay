@@ -126,7 +126,7 @@ export const claude: FileSource<ZipEntry[]> = {
 	detect: (names) => claudeNames(names) || memoryOnly(names),
 	*parse(entries) {
 		yield* leftOut(entries, CONVERSATIONS);
-		if (memoryOnly(entries.map((entry) => entry.name))) {
+		if (memoryOnly(entries.map((entry) => entry.path))) {
 			yield failed("this export holds only memory, which is not imported");
 			return;
 		}

@@ -32,6 +32,9 @@ export function writes(library: Library, changed: () => void): Handlers {
 		const key = JSON.stringify([name, input]);
 		const requestId = unanswered.get(key) ?? randomUUID();
 		unanswered.set(key, requestId);
+		// The key holds what was typed, so only the latest hundred are kept.
+		if (unanswered.size > 100)
+			unanswered.delete(unanswered.keys().next().value as string);
 		try {
 			const result = await work(requestId);
 			// An answer the bridge would refuse is no answer: keep the id for a retry.

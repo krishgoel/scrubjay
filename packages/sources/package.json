@@ -3,6 +3,8 @@
 	"private": true,
 	"type": "module",
 	"exports": {
+		"./detect": "./src/detect.ts",
+		"./summary": "./src/summary.ts",
 		"./zip": "./src/zip.ts",
 		"./*": "./src/*/index.ts"
 	},
