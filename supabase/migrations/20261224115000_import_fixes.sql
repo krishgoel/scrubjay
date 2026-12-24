@@ -1,13 +1,21 @@
--- Fixes to imports: who said a message survives a cut-off copy, cut-off copies are recognised however they end,
--- blank note bodies and repeated records settle, and an empty recording can be renamed.
+-- Fixes to imports: a meeting's changed lines are kept beside the new ones, cut-off copies are recognised
+-- however they end, blank note bodies settle, a record listed twice is refused, and an empty recording can be
+-- renamed.
 
--- A message as compared, never as stored: one kind of line ending, no spaces or ellipses at either end and no
--- trailing dots.
+-- A hidden part may share its id with the current one, which alone has no hidden time. An expression, so that
+-- search, which filters on that column, cannot walk this index when the statistics are stale.
+alter table public.parts drop constraint parts_record_id_external_id_key;
+create unique index parts_external_idx on public.parts (record_id, external_id, coalesce(superseded_at, '-infinity'));
+
+-- A message as compared, never as stored: one kind of line ending, and no spaces, ellipses, zero-width or
+-- direction marks at either end, nor trailing dots.
 create function private.comparable(message text) returns text
 language sql immutable set search_path = ''
 as $$
-  select btrim(rtrim(replace(replace(message, E'\r\n', E'\n'), E'\r', E'\n'), E' \t\n.…' || chr(160)),
-    E' \t\n…' || chr(160))
+  select btrim(rtrim(
+      replace(replace(replace(replace(replace(message, E'\r\n', E'\n'), E'\r', E'\n'),
+        '[…]', '…'), '[...]', '…'), '[⋯]', '…'), ends || '.'), ends)
+  from (select E' \t\n…\u22ef\u00a0\u3000\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069' as ends) e
 $$;
 
 create or replace function public.import_records(source_kind text, records jsonb default '[]', notes jsonb default '[]')
@@ -28,7 +36,7 @@ declare
   whole boolean; -- and there is at least one, so this is a full export rather than a piece
   last_position int;
   meeting boolean; -- the batch holds the whole of a stored meeting
-  held jsonb; -- every part the batch holds for it, however many times it is listed
+  replaced text[]; -- ids of the lines whose words changed
   pages jsonb := '[]'; -- which note pages were written, and for which record
   superseded int;
   added int;
@@ -47,26 +55,9 @@ begin
     raise sqlstate 'PT400' using message = 'Batch too large: at most 100 records, 100 notes, 2000 parts and 8 MB; one meeting alone may hold 20000 parts.';
   end if;
 
-  -- A record listed twice is one record, or each listing would undo the last on every run: its messages together,
-  -- its earliest start and latest end, and for the rest the last value that says something.
-  if (select count(*) <> count(distinct r ->> 'externalId') from jsonb_array_elements(records) r) then
-    with listed as (
-      select value as record, ordinality as n, value ->> 'externalId' as id
-      from jsonb_array_elements(records) with ordinality
-    )
-    select jsonb_agg(
-      (select jsonb_object_agg(e.key, e.value order by l.n) from listed l, jsonb_each(l.record) e
-        where l.id = g.id and e.value not in ('null', '""'))
-      || jsonb_build_object(
-        'parts', (select coalesce(jsonb_agg(p.value order by l.n, p.ordinality), '[]')
-          from listed l, jsonb_array_elements(l.record -> 'parts') with ordinality p where l.id = g.id),
-        'participants', (select coalesce(jsonb_agg(p), '[]')
-          from listed l, jsonb_array_elements(coalesce(l.record -> 'participants', '[]')) p where l.id = g.id),
-        'startedAt', (select min((l.record ->> 'startedAt')::timestamptz) from listed l where l.id = g.id),
-        'endedAt', (select max((l.record ->> 'endedAt')::timestamptz) from listed l where l.id = g.id))
-      order by g.first)
-    into records
-    from (select id, min(n) as first from listed group by id) g;
+  if exists (select 1 from jsonb_array_elements(records) r group by r ->> 'externalId'
+    having count(r ->> 'externalId') > 1) then
+    raise sqlstate 'PT400' using message = 'A record is listed twice. Send each listing in its own call.';
   end if;
 
   insert into public.sources (owner_id, kind) values (owner, source_kind) on conflict (owner_id, kind) do nothing;
@@ -101,12 +92,6 @@ begin
     -- conversation can arrive in halves, so nothing of it is ever superseded.
     meeting := coalesce(item ->> 'kind' = 'meeting' and stored.kind = 'meeting'
       and jsonb_array_length(item -> 'parts') > 0, false);
-    held := case when meeting then (
-      select jsonb_agg(v.value order by r.ordinality, v.ordinality)
-      from jsonb_array_elements(records) with ordinality r,
-        jsonb_array_elements(r.value -> 'parts') with ordinality v
-      where r.value ->> 'externalId' = stored.external_id) end;
-
     select not exists (
         select 1 from public.parts p where p.record_id = stored.id and p.external_id not in (
           select v ->> 'externalId' from jsonb_array_elements(item -> 'parts') v)),
@@ -146,9 +131,26 @@ begin
             order by length(private.comparable(p ->> 'text')) desc nulls last) as longest,
           min(p ->> 'role') over (partition by p ->> 'externalId') as first_role,
           max(p ->> 'role') over (partition by p ->> 'externalId') as last_role
-        from jsonb_array_elements(coalesce(held, item -> 'parts')) p) c
+        from jsonb_array_elements(item -> 'parts') p) c
       where not starts_with(c.longest, c.text) or c.first_role <> c.last_role) then
       raise sqlstate 'PT400' using message = 'A record holds two different messages with one id.';
+    end if;
+
+    -- A new transcript may split lines differently. A line whose words changed is hidden, never overwritten, and
+    -- the new words get their own part. Copies of one line are beginnings of the longest, which is the max.
+    replaced := '{}';
+    if meeting then
+      with hidden as (
+        update public.parts p set superseded_at = clock_timestamp()
+        from (
+          select v ->> 'externalId' as external_id, max(private.comparable(v ->> 'text') collate "C") as words
+          from jsonb_array_elements(item -> 'parts') v group by 1
+        ) i
+        where p.record_id = stored.id and p.external_id = i.external_id and p.superseded_at is null
+          and i.words <> '' and private.comparable(p.text) not in ('', i.words)
+        returning p.external_id
+      )
+      select coalesce(array_agg(external_id), '{}') into replaced from hidden;
     end if;
 
     with incoming as (
@@ -161,20 +163,29 @@ begin
           order by p.value ->> 'saidAt' is null, p.ordinality desc))[1] as said_at,
         (array_agg(p.value ->> 'text'
           order by length(private.comparable(p.value ->> 'text')) desc nulls last, p.ordinality desc))[1] as text
-      from jsonb_array_elements(coalesce(held, item -> 'parts')) with ordinality p
+      from jsonb_array_elements(item -> 'parts') with ordinality p
       group by 1
     ), matched as (
-      -- A cut-off copy, blank included, changes neither the words nor who said them: parts keep no history.
+      -- A blank copy changes neither the words nor who said them, nor does a cut-off one in a conversation.
+      -- Words that change do not inherit a meeting line's name.
       select i.external_id, i.batch_position, case when c.cut then p.role else i.role end as role,
-        case when c.cut then p.speaker when i.role <> p.role then i.speaker
+        case when c.cut then p.speaker
+          when i.role <> p.role or (meeting and private.comparable(i.text) <> private.comparable(p.text)) then i.speaker
           else coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) end as speaker,
         case when c.cut then p.said_at else coalesce(i.said_at, p.said_at) end as said_at,
         case when c.cut then p.text else i.text end as text,
-        p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
-        p.said_at as old_said_at, p.text as old_text, p.superseded_at as old_superseded_at
-      from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
-        cross join lateral (select coalesce(i.text <> p.text
-          and starts_with(private.comparable(p.text), private.comparable(i.text)), false) as cut) c
+        p.id as part_id, p.id is null as is_new, p.position as old_position, p.role as old_role,
+        p.speaker as old_speaker, p.said_at as old_said_at, p.text as old_text, p.superseded_at as old_superseded_at
+      from incoming i
+      -- The current part at this id, or else a hidden one. In a meeting only a hidden one with the same words.
+      left join lateral (
+        select * from public.parts p where p.record_id = stored.id and p.external_id = i.external_id
+          and (p.superseded_at is null or not meeting or private.comparable(i.text) in ('', private.comparable(p.text)))
+        order by p.superseded_at is null desc, p.superseded_at desc, p.id desc limit 1
+      ) p on true
+      cross join lateral (select coalesce(i.text <> p.text and case
+        when meeting then private.comparable(i.text) = ''
+        else starts_with(private.comparable(p.text), private.comparable(i.text)) end, false) as cut) c
     ), placed as (
       select *, case
         when complete then batch_position
@@ -185,23 +196,26 @@ begin
       select *, is_new or old_superseded_at is not null or (role, speaker, said_at, text) is distinct from (old_role, old_speaker, old_said_at, old_text)
         as content, position is distinct from old_position as moved
       from placed
-    ), written as (
-      -- An upsert, so a changed part keeps its id and the evidence that quotes it.
+    ), changed as (
+      -- In place, so a part keeps its id and the evidence that quotes it.
+      update public.parts p set position = d.position, role = d.role, speaker = d.speaker, said_at = d.said_at,
+        text = d.text, superseded_at = null
+      from diff d where p.id = d.part_id and (d.content or d.moved)
+    ), inserted as (
       insert into public.parts (owner_id, record_id, external_id, position, role, speaker, said_at, text)
-      select owner, stored.id, external_id, position, role, speaker, said_at, text from diff where content or moved
-      on conflict (record_id, external_id) do update set position = excluded.position, role = excluded.role,
-        speaker = excluded.speaker, said_at = excluded.said_at, text = excluded.text, superseded_at = null
+      select owner, stored.id, external_id, position, role, speaker, said_at, text from diff where is_new
     )
-    select count(*) filter (where is_new), count(*) filter (where not is_new and (content or moved)),
+    select count(*) filter (where is_new and external_id <> all (replaced)),
+      count(*) filter (where (not is_new and (content or moved)) or (is_new and external_id = any (replaced))),
       count(*) filter (where not (content or moved)), coalesce(bool_or(content), false)
     into added, updated, unchanged, content_changed from diff;
 
     -- Marked, never deleted: memories keep their quotes.
     superseded := 0;
     if meeting then
-      update public.parts p set superseded_at = now()
+      update public.parts p set superseded_at = clock_timestamp()
         where p.record_id = stored.id and p.superseded_at is null
-          and p.external_id not in (select h ->> 'externalId' from jsonb_array_elements(held) h);
+          and p.external_id not in (select h ->> 'externalId' from jsonb_array_elements(item -> 'parts') h);
       get diagnostics superseded = row_count;
       content_changed := content_changed or superseded > 0;
     end if;
@@ -223,12 +237,12 @@ begin
   end loop;
 
   -- Imported notes are written by 'import'. Once anyone else has written one, the source no longer changes it.
-  -- The last copy of a repeated note counts. The row is locked so an edit cannot commit between read and write.
+  -- The last copy of a repeated note that has words counts. The row is locked so an edit cannot commit between read and write.
   for item in
     select latest.value from (
       select distinct on (n.value ->> 'externalId') n.value, n.ordinality
       from jsonb_array_elements(notes) with ordinality n
-      order by n.value ->> 'externalId', n.ordinality desc
+      order by n.value ->> 'externalId', private.comparable(n.value ->> 'body') <> '' desc, n.ordinality desc
     ) latest order by latest.ordinality
   loop
     select * into stored_note from public.notes n
@@ -236,7 +250,7 @@ begin
     next_note := stored_note;
     next_note.superseded_at := null;
     next_note.title := item ->> 'title';
-    next_note.body := coalesce(case when btrim(item ->> 'body', E' \t\r\n' || chr(160)) <> '' then item ->> 'body' end,
+    next_note.body := coalesce(case when private.comparable(item ->> 'body') <> '' then item ->> 'body' end,
       stored_note.body, item ->> 'body', '');
     select coalesce((select r.id from public.records r
       where r.source_id = source and r.external_id = item ->> 'recordExternalId'), stored_note.record_id)
