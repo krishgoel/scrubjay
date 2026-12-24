@@ -111,7 +111,7 @@ export function NotePage({
 						}
 					/>
 					<textarea
-						className="field h-auto! py-2"
+						className="field reading h-auto! py-2"
 						aria-label="Text"
 						rows={14}
 						maxLength={20_000}
@@ -148,7 +148,9 @@ export function NotePage({
 							</p>
 						)}
 					</div>
-					<SafeMarkdown text={data.note.body} />
+					<div className="reading selectable">
+						<SafeMarkdown text={data.note.body} />
+					</div>
 					{data.note.history.length > 1 && (
 						<>
 							<h2 className="label px-0">Earlier versions</h2>

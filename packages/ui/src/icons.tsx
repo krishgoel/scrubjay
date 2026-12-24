@@ -87,3 +87,11 @@ export const ConnectedIcon = () => (
 		<path d="M5.5 1.75v3M10.5 1.75v3M4 4.75h8V7a4 4 0 0 1-8 0zM8 11v3.25" />
 	</Icon>
 );
+
+export const MoreIcon = () => (
+	<Icon>
+		<circle cx="3.5" cy="8" r="0.6" fill="currentColor" />
+		<circle cx="8" cy="8" r="0.6" fill="currentColor" />
+		<circle cx="12.5" cy="8" r="0.6" fill="currentColor" />
+	</Icon>
+);

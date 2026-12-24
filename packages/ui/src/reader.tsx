@@ -14,21 +14,49 @@ import { Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
-const Part = memo(function Part({ part }: { part: RecordPart }) {
+const Part = memo(function Part({
+	part,
+	colour,
+}: {
+	part: RecordPart;
+	/** Set where the speaker changes, which is where the name is written. */
+	colour: number | undefined;
+}) {
 	return (
-		<div className="px-3 py-2.5">
-			<p className="font-medium capitalize">
-				{part.speaker}
-				{part.at && (
-					<span className="pl-2 font-normal text-tertiary tabular-nums">
-						{timeOfDay(part.at)}
-					</span>
+		<div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 px-3 py-2">
+			<span
+				className={`whitespace-nowrap text-right text-[12px] text-tertiary leading-[18px] tabular-nums ${colour ? "" : "pt-[3px]"}`}
+			>
+				{part.at && timeOfDay(part.at)}
+			</span>
+			<div className="min-w-0">
+				{colour && (
+					<p
+						className="font-medium text-[12px] capitalize leading-[18px]"
+						style={{ color: `var(--speaker-${colour})` }}
+					>
+						{part.speaker}
+					</p>
 				)}
-			</p>
-			<SafeMarkdown text={part.text} />
+				<div className="reading">
+					<SafeMarkdown text={part.text} />
+				</div>
+			</div>
 		</div>
 	);
 });
+
+/** The parts, each with a colour where its speaker starts talking. */
+function labelled(parts: RecordPart[]) {
+	const speakers = [...new Set(parts.map((part) => part.speaker))];
+	return parts.map((part, index) => ({
+		part,
+		colour:
+			parts[index - 1]?.speaker === part.speaker
+				? undefined
+				: (speakers.indexOf(part.speaker) % 6) + 1,
+	}));
+}
 
 /** One meeting or chat, with what was learned from it alongside. */
 export function Reader({
@@ -88,41 +116,39 @@ export function Reader({
 				) : (
 					<VirtualList
 						label="Transcript"
-						items={record.parts}
-						itemKey={(part) => part.part_id}
+						items={labelled(record.parts)}
+						itemKey={({ part }) => part.part_id}
 						estimate={60}
-						render={(part) => <Part part={part} />}
+						render={(item) => <Part {...item} />}
 					/>
 				)}
 			</div>
-			<aside
-				aria-label="Notes and memories"
-				className="w-64 shrink-0 [&_.row>span]:whitespace-normal overflow-y-auto border-line border-l px-1 pb-6"
-			>
-				<h2 className="label">AI notes</h2>
-				{notes.length === 0 && <p className="px-3 text-tertiary">None yet.</p>}
-				{notes.map((note) => (
-					<div key={note.id} className="px-3 pb-3">
-						<SafeMarkdown text={note.body} />
-					</div>
-				))}
-				<h2 className="label">Memories</h2>
-				{memories.length === 0 && (
-					<p className="px-3 text-tertiary">None yet.</p>
-				)}
-				<ul>
-					{memories.map((memory) => (
-						<li key={memory.id}>
-							<Row
-								title={memory.statement}
-								detail={STATUS[memory.status]}
-								marked
-								onClick={() => onOpen({ view: "memory", id: memory.id })}
-							/>
-						</li>
+			{(notes.length > 0 || memories.length > 0) && (
+				<aside
+					aria-label="Notes and memories"
+					className="w-64 shrink-0 [&_.row>span]:whitespace-normal overflow-y-auto border-line border-l px-1 pb-6"
+				>
+					{notes.length > 0 && <h2 className="label">AI notes</h2>}
+					{notes.map((note) => (
+						<div key={note.id} className="px-3 pb-3">
+							<SafeMarkdown text={note.body} />
+						</div>
 					))}
-				</ul>
-			</aside>
+					{memories.length > 0 && <h2 className="label">Memories</h2>}
+					<ul>
+						{memories.map((memory) => (
+							<li key={memory.id}>
+								<Row
+									title={memory.statement}
+									detail={STATUS[memory.status]}
+									marked
+									onClick={() => onOpen({ view: "memory", id: memory.id })}
+								/>
+							</li>
+						))}
+					</ul>
+				</aside>
+			)}
 		</div>
 	);
 }

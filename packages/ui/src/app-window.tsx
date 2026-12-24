@@ -198,6 +198,8 @@ export function AppWindow({
 			onKeyDown={(event) => {
 				// The sheet closes itself; the same key must not also leave the page.
 				if (event.key !== "Escape" || asking) return;
+				// An open menu takes it, and closes itself.
+				if (document.querySelector(":popover-open")) return;
 				if (query) {
 					setQuery("");
 					// The focused result is about to go.

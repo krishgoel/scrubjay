@@ -1,3 +1,6 @@
+import { useId } from "react";
+import { MoreIcon } from "./icons.tsx";
+
 /** A screen's loading, empty or error state, in plain words. */
 export function Notice({
 	children,
@@ -68,6 +71,46 @@ export function Page({ children }: { children: React.ReactNode }) {
 	return (
 		<div className="page-gutter h-full overflow-y-auto pt-2">
 			<div className="column px-3 pb-12">{children}</div>
+		</div>
+	);
+}
+
+/** The actions that don't earn a button of their own. */
+export function Menu({
+	label,
+	disabled,
+	items,
+}: {
+	label: string;
+	disabled?: boolean;
+	items: { label: string; danger?: boolean; onSelect: () => void }[];
+}) {
+	const id = useId();
+	return (
+		<div>
+			<button
+				type="button"
+				className="button button-ghost icon-button"
+				aria-label={label}
+				popoverTarget={id}
+				disabled={disabled}
+			>
+				<MoreIcon />
+			</button>
+			<div id={id} popover="auto" className="menu panel">
+				{items.map((item) => (
+					<button
+						key={item.label}
+						type="button"
+						className={`menu-item ${item.danger ? "text-danger-text" : ""}`}
+						popoverTarget={id}
+						popoverTargetAction="hide"
+						onClick={item.onSelect}
+					>
+						{item.label}
+					</button>
+				))}
+			</div>
 		</div>
 	);
 }

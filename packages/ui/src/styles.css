@@ -43,6 +43,12 @@
 	--success: oklch(0.66 0.16 150);
 	--backdrop: oklch(0 0 0 / 22%);
 	--shadow: 0 0 0 0.5px oklch(0 0 0 / 12%), 0 12px 40px oklch(0 0 0 / 16%);
+	--speaker-1: oklch(0.55 0.15 256);
+	--speaker-2: oklch(0.56 0.15 30);
+	--speaker-3: oklch(0.55 0.13 150);
+	--speaker-4: oklch(0.55 0.16 300);
+	--speaker-5: oklch(0.58 0.13 70);
+	--speaker-6: oklch(0.55 0.11 200);
 	color-scheme: light;
 }
 
@@ -66,6 +72,12 @@
 		--success: oklch(0.72 0.16 150);
 		--backdrop: oklch(0 0 0 / 45%);
 		--shadow: 0 0 0 0.5px oklch(1 0 0 / 14%), 0 16px 48px oklch(0 0 0 / 50%);
+		--speaker-1: oklch(0.74 0.13 256);
+		--speaker-2: oklch(0.74 0.13 30);
+		--speaker-3: oklch(0.74 0.13 150);
+		--speaker-4: oklch(0.74 0.13 300);
+		--speaker-5: oklch(0.78 0.12 80);
+		--speaker-6: oklch(0.74 0.1 200);
 		color-scheme: dark;
 	}
 }
@@ -270,6 +282,38 @@ body {
 	.reading {
 		font-size: 15px;
 		line-height: 1.6;
+	}
+
+	/* A memory's sentence on its own page. */
+	.statement {
+		font-size: 17px;
+		font-weight: 500;
+		line-height: 1.4;
+	}
+
+	/* A short list of actions, opened beside its button. */
+	.menu {
+		position-area: bottom span-right;
+		margin: 0.25rem 0 0;
+		min-width: 13rem;
+		padding: 0.25rem;
+		border: 0;
+		border-radius: 0.5rem;
+		color: var(--foreground);
+		box-shadow: var(--shadow);
+	}
+
+	.menu-item {
+		display: block;
+		width: 100%;
+		padding: 0.25rem 0.5rem;
+		border-radius: 5px;
+		text-align: left;
+	}
+
+	.menu-item:hover,
+	.menu-item:focus-visible {
+		background: var(--surface-strong);
 	}
 
 	/* A day, a section or a topic. */
