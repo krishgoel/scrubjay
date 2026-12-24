@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(57);
+select plan(58);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -364,6 +364,20 @@ select pg_temp.submit(r, jsonb_build_object('done', false, 'notes', jsonb_build_
   'title', 'S', 'body', 'newer routine words', 'record_id', pg_temp.id('m1'))))) from w_mine;
 select is((select string_agg(body, ' / ' order by body) from public.notes where title = 'S'),
   'newer routine words / owner words', 'the owner''s words stay');
+
+-- A summary that edits an earlier run's, sent twice.
+create temp table w_later as select pg_temp.pending() as r;
+grant select on w_later to authenticated;
+select pg_temp.submit(r, '{"done":false}') from w_later;
+reset role;
+update public.notes set written_by = 'routine' where title = 'S' and body = 'newer routine words';
+update public.note_versions set run_id = null;
+set local role authenticated;
+create temp table w_edit as select jsonb_build_object('done', false, 'notes', jsonb_build_array(jsonb_build_object(
+  'kind', 'summary', 'title', 'S', 'body', 'third words', 'record_id', pg_temp.id('m1')))) as body;
+grant select on w_edit to authenticated;
+select is((select pg_temp.submit(r, body) from w_later, w_edit), (select pg_temp.submit(r, body) from w_later, w_edit),
+  'an edit sent twice answers the same');
 
 -- Limits, and another owner's memories.
 select throws_ok(format('select public.submit_run(%L)', jsonb_build_object('run_id', r ->> 'run_id', 'done', false,

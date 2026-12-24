@@ -163,11 +163,11 @@ declare
   note public.notes;
 begin
   if is_note then
-    -- The same new note sent again by this run is the one it already made.
+    -- The same note sent again by this run, new or an edit of its summary, is the one it already wrote.
     if item ->> 'id' is null then
       select jsonb_build_object('status', 'accepted', 'id', n.id, 'version', n.version) into answer
         from public.note_versions v join public.notes n on n.id = v.note_id
-        where v.owner_id = owner and v.run_id = run and v.version = 1 and n.kind = item ->> 'kind'
+        where v.owner_id = owner and v.run_id = run and n.kind = item ->> 'kind'
           and v.title = item ->> 'title' and v.body = item ->> 'body'
           and v.record_id is not distinct from item ->> 'record_id' and n.day is not distinct from (item ->> 'day')::date
         limit 1;
