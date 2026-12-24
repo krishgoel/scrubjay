@@ -35,6 +35,14 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.applyInstructions",
 ]);
 
+// These take focus, change what the Mac does or ask a question, so each needs a
+// real click or key in the window.
+const GESTURE: ReadonlySet<DesktopCall> = new Set([
+	"app.openWindow",
+	"settings.save",
+	...CONFIRMED,
+]);
+
 /** Who is calling, from an IPC event. */
 export function senderOf<Frame extends { url: string }>(event: {
 	senderFrame: Frame | null;
@@ -53,7 +61,11 @@ export function createBridge(options: {
 }) {
 	let asking = false;
 
-	async function run(name: DesktopCall, raw: unknown): Promise<unknown> {
+	async function run(
+		name: DesktopCall,
+		raw: unknown,
+		spendInput?: ((space: boolean) => boolean) | undefined,
+	): Promise<unknown> {
 		const contract = desktopContract[name];
 		const input = contract.input.safeParse(raw);
 		if (!input.success) throw new UserError("That request wasn't understood.");
@@ -62,6 +74,9 @@ export function createBridge(options: {
 			| ((input: unknown) => Promise<unknown>)
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
+		// A switch is flipped with Space, which counts for nothing else.
+		if (GESTURE.has(name) && !spendInput?.(name === "settings.save"))
+			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = options.describe[name] as
 				| ((input: unknown) => Promise<Question>)
@@ -81,7 +96,11 @@ export function createBridge(options: {
 	}
 
 	return async (
-		sender: { url: string; isMainFrame: boolean },
+		sender: {
+			url: string;
+			isMainFrame: boolean;
+			spendInput?: ((space: boolean) => boolean) | undefined;
+		},
 		name: unknown,
 		input: unknown,
 	): Promise<Reply> => {
@@ -93,7 +112,8 @@ export function createBridge(options: {
 		)
 			return { ok: false, error: "Not allowed." };
 		try {
-			return { ok: true, value: await run(name as DesktopCall, input) };
+			const value = await run(name as DesktopCall, input, sender.spendInput);
+			return { ok: true, value };
 		} catch (error) {
 			if (error instanceof UserError)
 				return { ok: false, error: error.message };
