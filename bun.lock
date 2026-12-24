@@ -19,6 +19,16 @@
         "@types/bun": "1.5.0",
       },
     },
+    "packages/sources": {
+      "name": "@scrubjay/sources",
+      "dependencies": {
+        "@scrubjay/core": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
     "packages/ui": {
       "name": "@scrubjay/ui",
       "dependencies": {
@@ -92,6 +102,8 @@
     "@parcel/watcher-win32-x64": ["@parcel/watcher-win32-x64@2.6.0", "", { "os": "win32", "cpu": "x64" }, "sha512-cA+/pXV2YkfxlIcXOQ5fSWqAzzPyD78/x5qbK/I0vUkrlYHA8TIz+MXjAbGouguKVSI4bOmkTSJ1/poVSsgt+A=="],
 
     "@scrubjay/core": ["@scrubjay/core@workspace:packages/core"],
+
+    "@scrubjay/sources": ["@scrubjay/sources@workspace:packages/sources"],
 
     "@scrubjay/ui": ["@scrubjay/ui@workspace:packages/ui"],
 

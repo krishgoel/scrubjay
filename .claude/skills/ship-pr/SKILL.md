@@ -35,7 +35,7 @@ The title has to pass `.github/workflows/pr-title.yml`: `type: subject`, optiona
 Write this section in plain English with no code jargon or AI filler. A person should understand what changed and what needs judgment without reading the diff:
 
 1. **What changes for you:** 2-3 sentences on what happened before, what happens now, and the linked issues.
-2. **Screenshots / Demo:** For any UI or visual change, reference the local media files in the Markdown (each video on its own paragraph):
+2. **Screenshots / Demo:** Show the change wherever there is something to see. With no UI, use a short block with an invented input and the real output. For any UI or visual change, reference the local media files in the Markdown (each video on its own paragraph), then open the PR and check they render:
 
    ```md
    **Updated settings (dark)**

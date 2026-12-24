@@ -1,0 +1,20 @@
+{
+	"name": "@scrubjay/sources",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./zip": "./src/zip.ts",
+		"./*": "./src/*/index.ts"
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@scrubjay/core": "workspace:*",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@types/bun": "1.5.0"
+	}
+}
