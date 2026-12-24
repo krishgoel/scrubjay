@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(26);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -86,6 +86,10 @@ select pg_temp.import(array[jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0
   jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0,speaker}', '""')]);
 select is(pg_temp.shown('copies') || ' ' || (select p.speaker from public.parts p join public.records r on r.id = p.record_id
   where r.external_id = 'copies2'), 'hello Ada', 'a later empty copy of a part erases nothing');
+
+select pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')]);
+select is(pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')]) #>> '{records,0,result}'
+  || ' ' || pg_temp.shown('differs'), 'unchanged bravo', 'copies that disagree are settled before anything is written');
 
 -- Note pages.
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:2', 'two'),

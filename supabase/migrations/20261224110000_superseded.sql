@@ -110,25 +110,22 @@ begin
     next.ended_at := greatest(stored.ended_at, (item ->> 'endedAt')::timestamptz);
 
     with incoming as (
-      select distinct on (p.value ->> 'externalId')
-        p.value ->> 'externalId' as external_id,
-        p.ordinality - 1 as batch_position,
-        p.value ->> 'role' as role,
-        p.value ->> 'speaker' as speaker,
-        (p.value ->> 'saidAt')::timestamptz as said_at,
-        p.value ->> 'text' as text
-      from jsonb_array_elements(item -> 'parts') with ordinality p
-      order by p.value ->> 'externalId', p.ordinality desc
-    ), together as (
-      select h.value ->> 'externalId' as external_id, row_number() over (order by max(h.ordinality)) - 1 as position
-      from jsonb_array_elements(held) with ordinality h group by 1
+      select p.value ->> 'externalId' as external_id,
+        row_number() over (order by max(p.ordinality)) - 1 as batch_position,
+        (array_agg(p.value ->> 'role' order by p.ordinality desc))[1] as role,
+        (array_agg(p.value ->> 'speaker'
+          order by (p.value ->> 'speaker' <> '') desc nulls last, p.ordinality desc))[1] as speaker,
+        (array_agg((p.value ->> 'saidAt')::timestamptz
+          order by p.value ->> 'saidAt' is null, p.ordinality desc))[1] as said_at,
+        (array_agg(p.value ->> 'text' order by (p.value ->> 'text' <> '') desc nulls last, p.ordinality desc))[1] as text
+      from jsonb_array_elements(coalesce(held, item -> 'parts')) with ordinality p
+      group by 1
     ), matched as (
-      select i.external_id, coalesce(t.position, i.batch_position) as batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
+      select i.external_id, i.batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
         coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
         p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
         p.said_at as old_said_at, p.text as old_text, p.superseded_at as old_superseded_at
       from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
-        left join together t on t.external_id = i.external_id
     ), placed as (
       select *, case
         when complete then batch_position
