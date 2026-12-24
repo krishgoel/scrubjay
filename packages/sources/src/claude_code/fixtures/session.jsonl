@@ -1,0 +1,20 @@
+{"type":"mode","mode":"normal","sessionId":"sess-1"}
+{"type":"user","uuid":"u1","sessionId":"sess-1","cwd":"/home/sam/teapot","timestamp":"2026-03-01T09:00:00Z","message":{"content":"<system_instruction>\nYou are inside a harness.\n</system_instruction>\n\n<system-reminder>Be brief.</system-reminder>\nWhy does the kettle test fail?"}}
+{"type":"user","uuid":"u2","sessionId":"sess-1","isMeta":true,"timestamp":"2026-03-01T09:00:01Z","message":{"content":"harness meta"}}
+{"type":"assistant","uuid":"a1","sessionId":"sess-1","cwd":"/home/sam/teapot/sub","timestamp":"2026-03-01T09:00:02Z","message":{"model":"m","content":[{"type":"thinking","thinking":"private thought"}]}}
+{"type":"assistant","uuid":"a2","sessionId":"sess-1","timestamp":"2026-03-01T09:00:03Z","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":"cat .env"}}]}}
+{"type":"user","uuid":"u3","sessionId":"sess-1","timestamp":"2026-03-01T09:00:04Z","message":{"content":[{"type":"tool_result","content":"tool output"}]}}
+{"type":"assistant","uuid":"a3","sessionId":"sess-1","timestamp":"2026-03-01T09:00:05Z","message":{"model":"m","content":[{"type":"text","text":"The water is cold."}]}}
+{"type":"assistant","uuid":"a3","sessionId":"sess-1","timestamp":"2026-03-01T09:00:05Z","message":{"model":"m","content":[{"type":"text","text":"The water is cold."}]}}
+{"type":"user","uuid":"s1","sessionId":"sess-1","isSidechain":true,"timestamp":"2026-03-01T09:00:06Z","message":{"content":"subagent prompt"}}
+{"type":"user","uuid":"u4","sessionId":"sess-1","timestamp":"2026-03-01T09:00:07Z","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}
+{"type":"user","uuid":"u5","sessionId":"sess-1","timestamp":"2026-03-01T09:00:08Z","origin":{"kind":"task-notification"},"message":{"content":"a background task ended"}}
+{"type":"user","uuid":"u6","sessionId":"sess-1","timestamp":"2026-03-01T09:00:09Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"user","uuid":"u7","sessionId":"sess-1","isCompactSummary":true,"timestamp":"2026-03-01T09:00:10Z","message":{"content":"This session is being continued."}}
+{"type":"assistant","uuid":"a4","sessionId":"sess-1","isApiErrorMessage":true,"timestamp":"2026-03-01T09:00:11Z","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}]}}
+{"type":"attachment","uuid":"q1","timestamp":"2026-03-01T09:00:12Z","attachment":{"type":"queued_command","commandMode":"prompt","source_uuid":"q1-source","prompt":"Also check the lid."}}
+{"type":"attachment","uuid":"q2","timestamp":"2026-03-01T09:00:13Z","attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification"},"prompt":"<task-notification>done</task-notification>"}}
+{"type":"attachment","uuid":"q3","timestamp":"2026-03-01T09:00:14Z","attachment":{"type":"environment"}}
+{"type":"hologram","sessionId":"sess-1"}
+{"type":"assistant","uuid":"a5","sessionId":"sess-1","timestamp":"2026-03-01T09:00:15Z","message":{"model":"m","content":[{"type":"text","text":"The lid is fine."},{"type":"hologram"}]}}
+{"type":"ai-title","aiTitle":"Kettle test","sessionId":"sess-1"}
