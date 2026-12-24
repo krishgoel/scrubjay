@@ -50,11 +50,10 @@ Do this in the dashboard after the steps above. Turn dynamic registration on las
 An AI you approve holds a token for your account, so check all of these first:
 
 - `bunx supabase migration list --remote=<ref>` shows every migration applied. They hold an AI's token to the eight tools and refuse it once you disconnect it.
-- `select rolconfig from pg_roles where rolname = 'authenticator';` includes `pgrst.db_pre_request=public.check_request`, so that check is in force.
+- The two settings below answer `true`: the check on an AI's requests is in force, and only `public` is exposed.
 - The Auth version is at least 2.198.0 (`GET /auth/v1/health`, with the publishable key as `apikey`). Older ones let that token change your account and approve other apps. The app won't approve without it.
 - `select * from pg_publication_tables where pubname = 'supabase_realtime';` returns nothing.
 - `select * from pg_policies where schemaname in ('storage', 'realtime');` returns nothing.
-- Only the `public` schema is exposed.
 - MFA factors, manual linking and every other sign-in provider are off.
 
 ## Remove someone's access
@@ -79,10 +78,21 @@ A call that lists one record twice is refused, so send each listing in its own c
 
 A token with a `client_id` may only `POST` to the functions behind the MCP tools: no table, no other function, no GraphQL. `public.check_request` holds the one list, and PostgREST runs it before every request because the migration sets `pgrst.db_pre_request` on the `authenticator` role. A new tool needs adding to that list. The token also works only while the owner's consent for that client stands (`auth.oauth_consents`, read by `public.is_connected`), so Disconnect takes effect on the next request. It covers the Data API only, not Auth or Realtime.
 
-After `db push` on the hosted project, check both halves in the SQL editor:
+SQL cannot see a schema list set in the dashboard, so set it on the role too, once, in the SQL editor. The role's setting wins over the dashboard:
 
 ```sql
-select rolconfig from pg_roles where rolname = 'authenticator';
+alter role authenticator set pgrst.db_schemas = 'public';
+notify pgrst, 'reload config';
 ```
 
-The answer must include `pgrst.db_pre_request=public.check_request`. Then, with an AI client's token, `GET /rest/v1/memories` must answer 403 "An AI client can only use Scrubjay's tools." If it answers with rows or an empty list, the setting is not live: run `notify pgrst, 'reload config';` and try again.
+Then, after every `db push`, this must answer `true`. The migrations set the first of the two:
+
+```sql
+select count(*) filter (where setting = 'pgrst.db_pre_request=public.check_request') = 1
+  and count(*) filter (where setting = 'pgrst.db_schemas=public') = 1
+  and count(*) filter (where setting ~ '^pgrst\.db_(pre_request|schemas)=') = 2 as ready
+from pg_db_role_setting s, unnest(s.setconfig) as setting
+where s.setrole = 'authenticator'::regrole;
+```
+
+Then, with an AI client's token, `GET /rest/v1/memories` must answer 403 "An AI client can only use Scrubjay's tools." If it answers with rows or an empty list, the setting is not live: run `notify pgrst, 'reload config';` and try again.
