@@ -63,6 +63,28 @@ test("chats keep their origin and only what was said, in order", () => {
 	expect(JSON.stringify(events)).not.toContain("private");
 });
 
+test("a question comes before its answer, and microseconds decide ties", () => {
+	const at = "2026-03-04T09:00:00.000Z";
+	const row = (id: string, role: string, createdAtMicros?: number) => ({
+		id,
+		threadId: "t1",
+		role,
+		content: id,
+		createdAt: at,
+		...(createdAtMicros && { createdAtMicros }),
+	});
+	const order = (messages: object[]) =>
+		find(parse({ messages }), "t1").parts.map((part) => part.externalId);
+	expect(order([row("answer", "assistant"), row("ask", "user")])).toEqual([
+		"ask",
+		"answer",
+	]);
+	const start = Date.parse(at) * 1000;
+	expect(
+		order([row("second", "user", start + 2), row("first", "user", start + 1)]),
+	).toEqual(["first", "second"]);
+});
+
 test("text added at the end leaves earlier ids alone", () => {
 	const [meeting, ...others] = fixture.meetings;
 	const longer = {
