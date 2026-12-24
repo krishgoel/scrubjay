@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(77);
+select plan(80);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -255,6 +255,11 @@ select pg_temp.as_user('a', 'client-1');
 select is(pg_temp.remember('Another client carries on') ->> 'result', 'saved', 'others are not');
 select pg_temp.as_user('a');
 select is(pg_temp.remember('The owner carries on') ->> 'result', 'saved', 'nor the app');
+
+-- A search argument of the wrong kind is answered in fixed words: an error left to Postgres would log it.
+select throws_ok(format('select public.search(%L)', jsonb_build_object('query', 'oak') || bad), 'PT400',
+  'Check the arguments against the tool''s input schema.', 'refused plainly: ' || bad::text)
+from unnest(array['{"limit":"ZEBRA"}', '{"since":"0000-01-01"}', '{"until":"2026-01-01T00:00:00+23:59"}']::jsonb[]) bad;
 
 select * from finish();
 rollback;
