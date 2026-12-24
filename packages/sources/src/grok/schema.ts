@@ -26,7 +26,8 @@ export const entry = z.object({
 		create_time: any,
 		/** Only counted. */
 		thinking_trace: any,
-		file_attachments: z.array(z.unknown()).optional().catch(undefined),
+		// Kept as it is, so that an odd shape is counted.
+		file_attachments: z.unknown().optional(),
 	}),
 });
 

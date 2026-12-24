@@ -55,7 +55,9 @@ function* said(
 		text = cleaned.text;
 		for (let n = 0; n < cleaned.cards; n++) yield skipped("card");
 	}
-	const files = file_attachments?.length ?? 0;
+	const files = Array.isArray(file_attachments) ? file_attachments.length : 0;
+	if (file_attachments != null && !Array.isArray(file_attachments))
+		yield skipped("unreadable-attachment");
 	const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
 	text = [text, files ? marker : ""].filter(Boolean).join("\n");
 	const saidAt = isoTime(create_time);

@@ -23,7 +23,7 @@ A ZIP from grok.com data export, holding `prod-grok-backend.json` several folder
 - `<grok:render>` citation and file card markup is removed from replies and counted, so cited links are not kept. What the user typed is left alone.
 - Reasoning (`thinking_trace`) is counted, never imported.
 - Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it.
-- A missing or overlong id is replaced by a hash, and such a chat has no link. A repeated id keeps the first message and reports the rest.
+- A missing or overlong id is replaced by a hash, and such a chat has no link. A repeated id with different words is kept under a hash; an exact copy is reported.
 - Every other JSON file is counted by kind; projects, tasks and media posts are not imported.
 - Empty messages and chats are counted as `skipped:…`. A message over 1,000,000 characters is split.
 

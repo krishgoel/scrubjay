@@ -93,9 +93,9 @@ test("an id that cannot be put in a link does not stop the list", () => {
 	expect(records(events)).toHaveLength(2);
 });
 
-test("repeated ids are reported, and split pieces keep their own", () => {
-	const again = parse(chat([say("a", "Q"), say("a", "R")]));
-	expect(texts(again)).toEqual(["Q"]);
+test("one id keeps different words; copies and split pieces stay apart", () => {
+	const again = parse(chat([say("a", "Q"), say("a", "R"), say("a", "R")]));
+	expect(texts(again)).toEqual(["Q", "R"]);
 	expect(reasons(again)).toEqual(["repeated message id"]);
 	const split = parse(
 		chat([say("m", "x".repeat(1_000_001)), say("m:1", "other")]),
@@ -146,4 +146,25 @@ test("the sender's case does not matter, and blank lines before words go", () =>
 		["user", "Q"],
 		["assistant", "    indented"],
 	]);
+});
+
+test("a time of nested objects does not stop the import", () => {
+	let time = "1";
+	for (let depth = 0; depth < 100_000; depth++) time = `{"0":${time}}`;
+	const list = { conversations: [chat([say("a", "Q", { _id: null })])] };
+	const data = Buffer.from(
+		JSON.stringify(list).replace(`"create_time":${T}`, `"create_time":${time}`),
+	);
+	const events = [
+		...(grok.parse([
+			{ ...entry("prod-grok-backend.json", 0), read: () => data },
+		]) as Iterable<SourceEvent>),
+	];
+	expect(texts(events)).toEqual(["Q"]);
+});
+
+test("attachments in an odd shape are counted", () => {
+	const events = parse(chat([say("a", "Q", { file_attachments: "f1" })]));
+	expect(texts(events)).toEqual(["Q"]);
+	expect(counted(events)).toEqual(["skipped:unreadable-attachment"]);
 });
