@@ -36,12 +36,12 @@ type Input<Name extends keyof Handlers> = Parameters<
 const RECORD =
 	"id,kind,origin,title,project_id,url,participants,started_at,ended_at,sources(kind)";
 const PART = "id,speaker,role,said_at,text";
-const NOTE =
+export const NOTE =
 	"id,kind,title,body,day,record_id,project_id,version,written_by,created_at,updated_at";
 const NOTE_VERSION = "version,title,body,written_by,run_id,created_at";
 const FIELDS =
 	"kind,statement,about,project_id,applies_when,basis,status,valid_from,version,written_by";
-const MEMORY = `id,${FIELDS},created_at,updated_at`;
+export const MEMORY = `id,${FIELDS},created_at,updated_at`;
 const MEMORY_VERSION = `memory_id,${FIELDS},reason,run_id,created_at`;
 const EVIDENCE = "record_id,part_id,quote,version,reported_at,reported_by";
 

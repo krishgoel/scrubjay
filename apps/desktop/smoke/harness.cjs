@@ -97,12 +97,26 @@ const memory = {
 	statement: "Unsure",
 	status: "proposed",
 };
+const summary = {
+	id: "note_000000000001",
+	kind: "summary",
+	title: "Invented summary",
+	body: "Body",
+	day: null,
+	record_id: null,
+	version: 1,
+	written_by: "owner",
+	created_at: at,
+	updated_at: at,
+	history: [],
+};
 const calls = [];
 const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 electron.ipcMain.handle = (channel, listener) =>
 	handle(channel, (event, name, input) => {
 		calls.push(name);
 		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
+		if (name === "notes.get") return { ok: true, value: { note: summary } };
 		if (name === "record.get")
 			return {
 				ok: true,
@@ -408,6 +422,16 @@ async function probe() {
 		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "record", id: "${meeting.id}" }))`,
 	);
 	result.screens.unapproved = (await text()).includes("Unsure\nNew");
+	// A summary with no meeting yet says why it can't be edited.
+	await below.webContents.executeJavaScript(
+		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "note", id: "${summary.id}" }))`,
+	);
+	result.screens.unlinked = {
+		why: (await text()).includes("once its meeting is imported"),
+		editable: await js(
+			`return [...document.querySelectorAll("button")].some((b) => b.textContent === "Edit" && !b.disabled)`,
+		),
+	};
 	result.screens.blocked = await js("return window.blocked");
 
 	// Escape empties the search, cancels a running answer and puts the dropdown
