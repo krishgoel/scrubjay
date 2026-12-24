@@ -1,5 +1,5 @@
 import { type Describers, type Handlers, UserError } from "../bridge.ts";
-import { Conflict, type Library, type Row } from "./database.ts";
+import { Conflict, type Library, type Row, type Table } from "./database.ts";
 import { MEMORY, walk } from "./reads.ts";
 
 const CHANGED = "It changed since you opened it.";
@@ -46,7 +46,10 @@ export function confirmed(library: Library, changed: () => void) {
 		throw new UserError("That isn't in your library.");
 	}
 
-	/** How many of a run's items are as it left them, and how many aren't. */
+	/**
+	 * What undoing a run would do: items still as it left them, records it skipped
+	 * that would wait again, and how many of either have moved on.
+	 */
 	async function count(run: string) {
 		const operations = await walk(
 			library,
@@ -62,11 +65,7 @@ export function confirmed(library: Library, changed: () => void) {
 				target_id as string,
 				Math.max(left.get(target_id as string) ?? 0, to_version as number),
 			);
-		const found: Row[] = [];
-		for (const [type, table] of [
-			["memory", "memories"],
-			["note", "notes"],
-		] as const) {
+		async function current(type: string, table: Table, select: string) {
 			const ids = [
 				...new Set(
 					operations
@@ -74,25 +73,34 @@ export function confirmed(library: Library, changed: () => void) {
 						.map((operation) => operation.target_id),
 				),
 			];
+			const found: Row[] = [];
 			// A few at a time, to keep the address short.
 			for (let i = 0; i < ids.length; i += 100)
 				found.push(
 					...(await walk(
 						library,
 						table,
-						{
-							select: "id,version",
-							and: `(id.in.(${ids.slice(i, i + 100).join()}))`,
-						},
+						{ select, and: `(id.in.(${ids.slice(i, i + 100).join()}))` },
 						["id"],
 						"gt",
 					)),
 				);
+			return found;
 		}
-		const same = found.filter(
+		const items = [
+			...(await current("memory", "memories", "id,version")),
+			...(await current("note", "notes", "id,version")),
+		];
+		const records = await current("record", "records", "id,run_id");
+		const undone = items.filter(
 			(item) => item.version === left.get(`${item.id}`),
-		);
-		return { undone: same.length, kept: found.length - same.length };
+		).length;
+		// A record a later run took is that run's to decide.
+		const skipped = records.filter(
+			(record) => record.run_id === null || record.run_id === run,
+		).length;
+		const kept = items.length - undone + records.length - skipped;
+		return { undone, skipped, kept };
 	}
 
 	const describe: Describers = {
@@ -106,17 +114,32 @@ export function confirmed(library: Library, changed: () => void) {
 			};
 		},
 		"memories.approve": async ({ id, version }) => {
-			const memory = await still("memories", id, MEMORY);
+			const memory = await still(
+				"memories",
+				id,
+				`${MEMORY},replaces,withdraws`,
+			);
 			// A lost answer, sent again: it is one version on and already kept.
 			if (memory.version === version + 1 && memory.status === "active") {
 				changed();
 				throw new UserError("That memory is already kept.");
 			}
 			if (memory.version !== version) stale();
+			// Keeping it can also end the memory it was proposed against.
+			let effect = "";
+			if (memory.replaces) {
+				const other = await still(
+					"memories",
+					memory.replaces as string,
+					MEMORY,
+				);
+				const verb = memory.withdraws ? "withdraws" : "replaces";
+				effect = `\n\nKeeping it ${verb} “${plain(other.statement)}”.`;
+			}
 			return {
 				message: "Keep this memory?",
 				// An AI suggested it, and it takes effect once kept.
-				detail: `“${plain(memory.statement)}”`,
+				detail: `“${plain(memory.statement)}”${effect}`,
 				action: "Keep",
 			};
 		},
@@ -126,16 +149,24 @@ export function confirmed(library: Library, changed: () => void) {
 				changed();
 				throw new UserError("That run is already undone.");
 			}
-			const { undone, kept } = await count(id);
-			if (!undone)
+			const { undone, skipped, kept } = await count(id);
+			if (!undone && !skipped)
 				throw new UserError(
 					"Everything that run changed has changed since, so there's nothing to undo.",
 				);
-			const items = undone === 1 ? "1 item" : `${undone} items`;
-			const after = kept ? ` ${kept} changed since will be left alone.` : "";
+			const many = (n: number, one: string) =>
+				`${n} ${one}${n === 1 ? "" : "s"}`;
+			const effects = [
+				undone && `${many(undone, "item")} will be undone.`,
+				skipped &&
+					`${many(skipped, "skipped conversation")} will be offered again.`,
+				kept && `${kept} changed since will be left alone.`,
+			]
+				.filter(Boolean)
+				.join(" ");
 			return {
 				message: "Undo this routine run?",
-				detail: `The run of ${new Date(run.started_at as string).toLocaleString()}. ${items} will be undone.${after}`,
+				detail: `The run of ${new Date(run.started_at as string).toLocaleString()}. ${effects}`,
 				action: "Undo",
 			};
 		},

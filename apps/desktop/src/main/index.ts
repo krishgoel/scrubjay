@@ -19,6 +19,9 @@ import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { writes } from "./library/writes.ts";
 import { createSettings } from "./settings.ts";
+import { createSync } from "./sync/app.ts";
+import { spawnReader } from "./sync/electron.ts";
+import { createReader } from "./sync/reader.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -65,17 +68,30 @@ async function start() {
 			import.meta.env.MAIN_VITE_SUPABASE_KEY,
 		),
 		openBrowser: (url) => shell.openExternal(url),
-		onChange: (state) => windows.emit("auth.changed", state),
+		onChange: (state) => {
+			windows.emit("auth.changed", state);
+			if (state.signedIn) sync.start();
+		},
 	});
 	app.on("will-quit", account.cancel);
 	const library = database(account.send);
 	const changed = () => windows.emit("data.changed", {});
 	const asked = confirmed(library, changed);
+	const sync = createSync({
+		home: app.getPath("home"),
+		data: app.getPath("userData"),
+		email: () => account.state().email,
+		call: library.call,
+		emit: (name, value) => windows.emit(name, value),
+		reader: createReader({ spawn: spawnReader }),
+	});
+	app.on("will-quit", sync.stop);
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
 		...writes(library, changed),
 		...asked.handlers,
+		...sync.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
 		"auth.cancel": async () => {
@@ -121,9 +137,15 @@ async function start() {
 			input,
 		),
 	);
+	// A choice in the menu is a person's own.
 	const tray = createTray(windows, (name, input) =>
-		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
+		bridge(
+			{ url: `${APP_ORIGIN}/`, isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		),
 	);
+	sync.start();
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());

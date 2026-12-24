@@ -39,7 +39,7 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 ]);
 
 // These take focus, change what the Mac does or ask a question, so each needs a
-// real click or key in the window.
+// real click or key in the window. So does resuming a source.
 const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"app.openWindow",
 	"settings.save",
@@ -84,8 +84,12 @@ export function createBridge(options: {
 		if (!handler) throw new UserError("That isn't ready yet.");
 		// Space flips a switch and presses a button. It counts for saving settings
 		// and for the sign-in buttons, and nothing else.
-		const space = name === "settings.save" || name.startsWith("auth.");
-		if (GESTURE.has(name) && !spendInput?.(space))
+		// Turning a source on uploads its files, so it takes a person too.
+		const resumes =
+			name === "sources.pause" && !(input.data as { paused: boolean }).paused;
+		const space =
+			name === "settings.save" || name.startsWith("auth.") || resumes;
+		if ((GESTURE.has(name) || resumes) && !spendInput?.(space))
 			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = options.describe[name] as

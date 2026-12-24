@@ -43,7 +43,8 @@ function app() {
 		const { request_id, id: old, version, project, ...fields } = input;
 		if (answers.has(request_id)) return Response.json(answers.get(request_id));
 		let row = rows.find((other) => other.id === old);
-		if (old && row?.version !== version) return refuse("PT409", "Stale.");
+		if (old && version && row?.version !== version)
+			return refuse("PT409", "Stale.");
 		if (!old && input.day && rows.some((other) => other.day === input.day))
 			return refuse("PT422", "That day already has a daily note.");
 		if (!row) {
@@ -290,4 +291,21 @@ test("a change made elsewhere isn't taken for our own", async () => {
 	const ref = { id: id("mem", 1), version: 1 };
 	expect((await ask("memories.withdraw", ref)).ok).toBe(false);
 	expect(changes()).toBe(0);
+});
+
+test("a project saved again after a newer save is a save of its own", async () => {
+	const { ask, get, saved, lose } = app();
+	const { project } = await get("projects.save", { name: "One", folders: [] });
+	const alpha = { id: project.id, name: "Alpha", folders: [] };
+	lose("rpc/");
+	expect((await ask("projects.save", alpha)).ok).toBe(false);
+	await get("projects.save", { ...alpha, name: "Beta" });
+	await get("projects.save", alpha);
+	expect(saved[0]?.name).toBe("Alpha");
+});
+
+test("a null character, which Postgres would log with the text, is not sent", async () => {
+	const { get, sent } = app();
+	await get("projects.save", { name: "a\0b", folders: ["/c\0d"] });
+	expect(sent[0]).toMatchObject({ name: "ab", folders: ["/cd"] });
 });

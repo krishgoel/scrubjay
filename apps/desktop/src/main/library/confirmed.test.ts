@@ -23,6 +23,8 @@ const memory = (n: number, version = 1) => ({
 	valid_from: null,
 	version,
 	written_by: "owner",
+	replaces: null,
+	withdraws: false,
 	created_at: at,
 	updated_at: at,
 });
@@ -39,12 +41,24 @@ const operation = (
 	to_version,
 });
 
+const skip = (n: number, target: number) => ({
+	id: n,
+	run_id: run,
+	target_type: "record",
+	target_id: id("rec", target),
+	to_version: null,
+});
+
 function app() {
 	const tables = {
 		// The second was edited after the run.
 		memories: [memory(1, 2), memory(2, 5)],
 		notes: [{ id: id("note", 1), version: 3 }],
 		runs: [{ id: run, status: "done", started_at: at }],
+		records: [
+			{ id: id("rec", 1), run_id: run },
+			{ id: id("rec", 2), run_id: id("run", 2) },
+		],
 		// Note 1 was changed twice in the run; it counts once.
 		operations: [
 			operation(1, "memory", 1, 2),
@@ -53,14 +67,10 @@ function app() {
 			operation(4, "note", 1, 3),
 			// Forgotten since: in neither count.
 			operation(5, "memory", 9, 1),
-			// A meeting the run skipped: nothing to undo.
-			{
-				id: 6,
-				run_id: run,
-				target_type: "record",
-				target_id: id("rec", 1),
-				to_version: null,
-			},
+			// Skipped by the run: one still is, one a later run took, one is gone.
+			skip(6, 1),
+			skip(7, 2),
+			skip(8, 3),
 		],
 	};
 	const fake = fakePostgrest(tables, 2);
@@ -191,7 +201,10 @@ test("undo says how many items it changes and how many it leaves", async () => {
 	const { ask, questions, sent, changes } = app();
 	expect((await ask("runs.undo", { id: run })).ok).toBe(true);
 	expect(questions[0]?.detail).toContain("2 items will be undone.");
-	expect(questions[0]?.detail).toContain("1 changed since will be left alone.");
+	expect(questions[0]?.detail).toContain(
+		"1 skipped conversation will be offered again.",
+	);
+	expect(questions[0]?.detail).toContain("2 changed since will be left alone.");
 	expect(sent).toEqual([["undo_run", { run_id: run }]]);
 	expect(changes()).toBe(1);
 });
@@ -209,9 +222,26 @@ test("a run is not undone twice, and needs a real click", async () => {
 	expect([sent.length, changes()]).toEqual([1, 1]);
 });
 
+test("a run that only skipped can be undone", async () => {
+	const { ask, tables, questions, sent } = app();
+	tables.operations = [skip(1, 1), skip(2, 4), skip(3, 5)];
+	// One with no run waits already, and the database counts it as undone.
+	tables.records.push(
+		{ id: id("rec", 4), run_id: run },
+		{ id: id("rec", 5), run_id: null as never },
+	);
+	expect((await ask("runs.undo", { id: run })).ok).toBe(true);
+	expect(questions[0]?.detail).toContain(
+		"3 skipped conversations will be offered again.",
+	);
+	expect(questions[0]?.detail).not.toContain("item");
+	expect(sent).toEqual([["undo_run", { run_id: run }]]);
+});
+
 test("a run with nothing left to undo asks nothing", async () => {
 	const { ask, tables, questions } = app();
 	for (const item of [...tables.memories, ...tables.notes]) item.version = 9;
+	for (const record of tables.records) record.run_id = id("run", 2);
 	expect((await ask("runs.undo", { id: run })).ok).toBe(false);
 	expect(questions).toEqual([]);
 });
@@ -252,4 +282,16 @@ test("a proposal that changed, or was already kept, isn't asked about", async ()
 	expect(
 		await ask("memories.approve", { id: id("mem", 2), version: 5 }),
 	).toEqual({ ok: false, error: CHANGED });
+});
+
+test("keeping a proposal that changes another memory says so", async () => {
+	const { ask, tables, questions, say } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(second as Row, { replaces: first?.id, withdraws: false });
+	say(false);
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(questions.at(-1)?.detail).toContain("replaces “Invented 1”");
+	(second as Row).withdraws = true;
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(questions.at(-1)?.detail).toContain("withdraws “Invented 1”");
 });
