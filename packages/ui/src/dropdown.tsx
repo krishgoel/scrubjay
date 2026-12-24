@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import type { Note, StoredRecord } from "@scrubjay/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, dayKey, duration, SOURCE_NAMES } from "./format.ts";
 import { SettingsIcon } from "./icons.tsx";
@@ -16,19 +17,23 @@ interface Props {
 /** What the menu bar icon opens. */
 export function Dropdown({ client, onOpen, now = new Date() }: Props) {
 	const [query, setQuery] = useState("");
+	const search = useRef<HTMLInputElement>(null);
 	const text = query.trim();
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between the buttons inside.
 		<div
 			// Its content sets the height, so the window holding it can follow.
-			className="tint flex max-h-[520px] w-[360px] flex-col"
+			className="flex max-h-[520px] w-[360px] flex-col"
 			onKeyDown={(event) => {
-				if (event.key === "Escape") setQuery("");
-				else arrowKeys(event);
+				if (event.key !== "Escape") return arrowKeys(event);
+				// The focused result is about to disappear.
+				setQuery("");
+				search.current?.focus();
 			}}
 		>
 			<div className="p-3 pb-1">
 				<input
+					ref={search}
 					type="search"
 					className="field w-full"
 					placeholder="Search or ask…"
@@ -73,18 +78,35 @@ export function Dropdown({ client, onOpen, now = new Date() }: Props) {
 	);
 }
 
-const loadToday = async (client: Client) => {
-	const [{ records }, { notes }] = await Promise.all([
-		client.call("timeline.list", {}),
-		client.call("notes.list", { kind: "daily" }),
-	]);
-	return { records, notes };
-};
+/** Both lists are newest first, so pages are read until they reach past today. */
+export async function loadToday(client: Client, today: string) {
+	const records: StoredRecord[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await client.call("timeline.list", { cursor });
+		records.push(...page.records);
+		const last = page.records.at(-1);
+		const more = last && dayKey(new Date(last.started_at)) >= today;
+		cursor = (more && page.nextCursor) || undefined;
+	} while (cursor);
+	let note: Note | undefined;
+	do {
+		const page = await client.call("notes.list", { kind: "daily", cursor });
+		note = page.notes.find((note) => note.day === today);
+		const past = page.notes.some((note) => note.day && note.day < today);
+		cursor = (!note && !past && page.nextCursor) || undefined;
+	} while (cursor);
+	return { records, note };
+}
 
 function Today({ client, onOpen, now }: Required<Props>) {
-	const { data, failed, retry } = useLoad(client, loadToday);
 	const today = dayKey(now);
-	const note = data?.notes.find((note) => note.day === today);
+	const load = useCallback(
+		(client: Client) => loadToday(client, today),
+		[today],
+	);
+	const { data, failed, retry } = useLoad(client, load);
+	const note = data?.note;
 	// The routine's own chats are bookkeeping, not part of the user's day.
 	const records = data?.records.filter(
 		(record) =>

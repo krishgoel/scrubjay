@@ -1,3 +1,4 @@
+/* Tailwind source, not plain CSS: whoever imports it compiles it with Tailwind. */
 @import "tailwindcss";
 
 @source "./";
@@ -19,17 +20,12 @@
 	--font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-/*
- * The page is clear so that the window's native blur shows. `--tint` is a
- * translucent wash over it, strong enough for text to stay readable whatever
- * is behind the window.
- */
+/* The page is clear: the window's native blur is its background. */
 :root {
 	--background: transparent;
-	--tint: oklch(0.985 0 0 / 82%);
-	--foreground: oklch(0.2 0 0);
-	--secondary: oklch(0.39 0 0);
-	--tertiary: oklch(0.43 0 0);
+	--foreground: oklch(0.22 0 0);
+	--secondary: oklch(0.5 0 0);
+	--tertiary: oklch(0.6 0 0);
 	--surface: oklch(0 0 0 / 4%);
 	--surface-strong: oklch(0 0 0 / 8%);
 	--control: oklch(1 0 0 / 70%);
@@ -48,10 +44,9 @@
 
 @media (prefers-color-scheme: dark) {
 	:root {
-		--tint: oklch(0.23 0 0 / 86%);
-		--foreground: oklch(0.96 0 0);
-		--secondary: oklch(0.85 0 0);
-		--tertiary: oklch(0.82 0 0);
+		--foreground: oklch(0.94 0 0);
+		--secondary: oklch(0.8 0 0);
+		--tertiary: oklch(0.77 0 0);
 		--surface: oklch(1 0 0 / 6%);
 		--surface-strong: oklch(1 0 0 / 11%);
 		--control: oklch(1 0 0 / 10%);
@@ -73,7 +68,6 @@
 @media (prefers-reduced-transparency: reduce) {
 	:root {
 		--background: #fff;
-		--tint: #fbfbfb;
 		--surface: oklch(0.97 0 0);
 		--surface-strong: oklch(0.935 0 0);
 		--control: #fff;
@@ -85,13 +79,18 @@
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
 	:root {
 		--background: #1e1e1e;
-		--tint: #1e1e1e;
 		--surface: oklch(0.27 0 0);
 		--surface-strong: oklch(0.31 0 0);
 		--control: oklch(0.34 0 0);
 		--control-hover: oklch(0.38 0 0);
 		--panel: oklch(0.25 0 0);
 	}
+}
+
+/* The screens scroll inside themselves. A scrolling page would fight a window sized to it. */
+html,
+body {
+	overflow: hidden;
 }
 
 body {
@@ -104,6 +103,12 @@ body {
 	-webkit-font-smoothing: antialiased;
 	user-select: none;
 	cursor: default;
+}
+
+/* An opaque scrollbar track would cut a stripe out of the clear window. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--line) transparent;
 }
 
 ::selection {
@@ -125,10 +130,6 @@ body {
 }
 
 @layer components {
-	.tint {
-		background: var(--tint);
-	}
-
 	.panel {
 		background: var(--panel);
 		backdrop-filter: blur(40px) saturate(1.6);

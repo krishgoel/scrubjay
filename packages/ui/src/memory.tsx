@@ -75,7 +75,7 @@ export function MemoryList({
 				onEnd={pages.failed ? undefined : pages.more}
 				render={(item) =>
 					"topic" in item ? (
-						<h2 className="px-2 pt-6 pb-2 font-semibold text-[15px]">
+						<h2 className="px-3 pt-5 pb-1.5 font-semibold text-[15px]">
 							{item.topic}
 						</h2>
 					) : (
@@ -158,7 +158,9 @@ export function MemoryPage({
 
 	return (
 		<Page onBack={onBack}>
-			<h1 className="selectable font-bold text-2xl">{memory.statement}</h1>
+			<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
+				{memory.statement}
+			</h1>
 			<p className="text-secondary capitalize">
 				{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 			</p>

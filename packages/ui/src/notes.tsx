@@ -74,7 +74,9 @@ export function NotePage({
 			{!data && !failed && <Notice>Loading…</Notice>}
 			{data && (
 				<>
-					<h1 className="font-bold text-2xl">{data.note.title}</h1>
+					<h1 className="font-bold text-[26px] tracking-tight">
+						{data.note.title}
+					</h1>
 					<p className="pb-4 text-secondary">
 						{KINDS[data.note.kind]} · written by{" "}
 						{writerName(data.note.written_by)} ·{" "}
