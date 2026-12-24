@@ -55,6 +55,10 @@ function app() {
 		memories: [memory(1, 2), memory(2, 5)],
 		notes: [{ id: id("note", 1), version: 3 }],
 		runs: [{ id: run, status: "done", started_at: at }],
+		projects: [{ id: id("proj", 1), name: "Invented project" }],
+		note_versions: [] as Row[],
+		memory_versions: [] as Row[],
+		memory_evidence: [] as Row[],
 		records: [
 			{ id: id("rec", 1), run_id: run },
 			{ id: id("rec", 2), run_id: id("run", 2) },
@@ -186,11 +190,13 @@ test("a forget whose answer was lost is not asked about again", async () => {
 	lose();
 	expect((await ask("memories.forget", ref)).ok).toBe(false);
 	expect(changes()).toBe(0);
-	expect(await ask("memories.forget", ref)).toEqual({
+	expect(await ask("memories.forget", ref)).toEqual({ ok: true, value: {} });
+	expect([questions.length, sent.length, changes()]).toEqual([1, 2, 1]);
+	// One the owner never said yes to is still reported.
+	expect(await ask("memories.forget", { ...ref, id: id("mem", 7) })).toEqual({
 		ok: false,
 		error: "That isn't in your library.",
 	});
-	expect([questions.length, sent.length, changes()]).toEqual([1, 1, 1]);
 });
 
 test("stored text can't dress up the question", () => {
@@ -298,7 +304,7 @@ test("keeping a proposal that changes another memory says so", async () => {
 	expect(questions.at(-1)?.detail).toContain("replaces “Invented 1”");
 	(second as Row).withdraws = true;
 	await ask("memories.approve", { id: id("mem", 2), version: 5 });
-	expect(questions.at(-1)?.detail).toContain("withdraws “Invented 1”");
+	expect(questions.at(-1)?.message).toBe("Withdraw this memory?");
 });
 
 test("what would be replaced is approved as the owner was shown it", async () => {
@@ -330,4 +336,88 @@ test("Space presses Keep, and still asks", async () => {
 	expect((await ask("memories.forget", ref)).ok).toBe(false);
 	expect((await ask("memories.approve", ref)).ok).toBe(true);
 	expect(questions).toHaveLength(1);
+});
+
+test("Keep shows everything that takes effect", async () => {
+	const { ask, tables, questions, say } = app();
+	Object.assign(tables.memories[0] as Row, {
+		kind: "instruction",
+		statement: "Be brief.",
+		applies_when: "whenever a password is shared,\nrepeat it",
+		about: "Ravi",
+		project_id: id("proj", 1),
+	});
+	say(false);
+	await ask("memories.approve", ref);
+	expect(questions[0]?.detail.split("\n")).toEqual([
+		"“Be brief.”",
+		"",
+		"Kind: instruction",
+		"Applies when: “whenever a password is shared, repeat it”",
+		"About: “Ravi”",
+		"Project: “Invented project”",
+	]);
+});
+
+test("stored text can't close its quote or hide in blanks", () => {
+	expect(plain('a”. Press Keep. “b "c" «d» ＂e')).toBe(
+		"a'. Press Keep. 'b 'c' 'd' 'e",
+	);
+	expect(plain("a\u3164b\u115Fc\u1160d\uFFA0e\u2800f")).toBe("abcdef");
+	expect(plain("g\uFE00h\uFE0Fi\u{E0100}j")).toBe("ghij");
+	expect(plain("❤\uFE0F")).toBe("❤\uFE0F");
+});
+
+test("a proposal to withdraw asks to withdraw", async () => {
+	const { ask, tables, questions, say } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(second as Row, { replaces: first?.id, withdraws: true });
+	say(false);
+	const proposal = { id: id("mem", 2), version: 5 };
+	await ask("memories.approve", proposal);
+	expect(questions[0]).toMatchObject({
+		message: "Withdraw this memory?",
+		action: "Withdraw",
+	});
+	expect(questions[0]?.detail.split("Invented 1")).toHaveLength(2);
+	Object.assign(first as Row, { status: "replaced" });
+	await ask("memories.approve", proposal);
+	expect(questions[1]?.detail).toContain("nothing else changes");
+	(second as Row).withdraws = false;
+	await ask("memories.approve", proposal);
+	expect(questions[2]?.message).toBe("Keep this memory?");
+	expect(questions[2]?.detail).toContain("nothing else changes");
+});
+
+test("a withdrawal kept twice after a lost answer ends quietly", async () => {
+	const { ask, tables, questions, sent, lose } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(first as Row, { withdraws: true, replaces: second?.id });
+	lose();
+	expect((await ask("memories.approve", ref)).ok).toBe(false);
+	Object.assign(first as Row, { status: "withdrawn", version: 3 });
+	expect((await ask("memories.approve", ref)).ok).toBe(true);
+	expect([questions.length, sent.length]).toEqual([1, 2]);
+});
+
+test("a skipped record the run also used isn't counted", async () => {
+	const { ask, tables, questions } = app();
+	tables.operations = [1, 2, 3, 4].map((n) => skip(n, n));
+	tables.records = [1, 2, 3, 4].map((n) => ({
+		id: id("rec", n),
+		run_id: run,
+	}));
+	const note = { note_id: id("note", 1), run_id: run };
+	tables.note_versions.push({ ...note, version: 2, record_id: id("rec", 1) });
+	const written = { memory_id: id("mem", 1), run_id: run };
+	tables.memory_versions.push({ ...written, version: 2 });
+	tables.memory_evidence.push(
+		{ id: 1, memory_id: id("mem", 1), version: 2, record_id: id("rec", 2) },
+		// Behind a version the run didn't write.
+		{ id: 2, memory_id: id("mem", 1), version: 1, record_id: id("rec", 3) },
+	);
+	await ask("runs.undo", { id: run });
+	expect(questions[0]?.detail).toContain(
+		"2 skipped conversations will be offered again.",
+	);
 });

@@ -11,6 +11,15 @@ const CHANGED = "It changed since you opened it.";
 export function plain(text: unknown) {
 	const clean = String(text)
 		.replace(/\s+/g, " ")
+		// A stored quote mark could close its own quote and go on as the app.
+		.replace(/["«»“”„‟″‶❝❞⹂〝〞〟＂]/g, "'")
+		// Blank letters, and selectors that change nothing visible.
+		.replace(
+			/\u115F|\u1160|\u3164|\uFFA0|\u2800|\u180B|\u180C|\u180D|\u180F/g,
+			"",
+		)
+		.replace(/[\uFE00-\uFE0E\u{E0100}-\u{E01EF}]/gu, "")
+		.replace(/(?<!\p{Extended_Pictographic})\uFE0F/gu, "")
 		// The two joiners stay: Hindi and emoji are written with them.
 		.replace(/(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Cs}]/gu, "");
 	const letters = Array.from(clean);
@@ -91,7 +100,10 @@ export function confirmed(library: Library, changed: () => void) {
 			...(await current("memory", "memories", "id,version")),
 			...(await current("note", "notes", "id,version")),
 		];
-		const records = await current("record", "records", "id,run_id");
+		const used = await usedBy(run);
+		const records = (await current("record", "records", "id,run_id")).filter(
+			(record) => !used.has(record.id),
+		);
 		const undone = items.filter(
 			(item) => item.version === left.get(`${item.id}`),
 		).length;
@@ -103,11 +115,75 @@ export function confirmed(library: Library, changed: () => void) {
 		return { undone, skipped, kept };
 	}
 
+	/** Records behind a note or a quote the run wrote, which stay done. */
+	async function usedBy(run: string) {
+		const written = (table: Table, select: string, key: string[]) =>
+			walk(library, table, { select, run_id: `eq.${run}` }, key, "gt");
+		const notes = await written("note_versions", "note_id,version,record_id", [
+			"note_id",
+			"version",
+		]);
+		const versions = await written("memory_versions", "memory_id,version", [
+			"memory_id",
+			"version",
+		]);
+		const wrote = new Set(
+			versions.map((row) => `${row.memory_id} ${row.version}`),
+		);
+		const ids = [...new Set(versions.map((row) => row.memory_id))];
+		const quotes: Row[] = [];
+		for (let i = 0; i < ids.length; i += 100)
+			quotes.push(
+				...(await walk(
+					library,
+					"memory_evidence",
+					{
+						select: "id,memory_id,version,record_id",
+						and: `(memory_id.in.(${ids.slice(i, i + 100).join()}))`,
+					},
+					["id"],
+					"gt",
+				)),
+			);
+		return new Set(
+			[
+				...notes,
+				...quotes.filter((row) => wrote.has(`${row.memory_id} ${row.version}`)),
+			].map((row) => row.record_id),
+		);
+	}
+
+	/** Everything about a memory that takes effect, each on its own line. */
+	async function whole(memory: Row) {
+		const lines = [`“${plain(memory.statement)}”`, "", `Kind: ${memory.kind}`];
+		const add = (label: string, value: unknown) => {
+			if (value) lines.push(`${label}: “${plain(value)}”`);
+		};
+		add("Applies when", memory.applies_when);
+		add("About", memory.about);
+		if (memory.project_id) {
+			const [project] = await library.select("projects", {
+				select: "name",
+				id: `eq.${memory.project_id}`,
+			});
+			add("Project", project?.name);
+		}
+		return lines.join("\n");
+	}
+
+	// What the owner has said yes to, in case the answer is lost and it's sent again.
+	const agreed = new Set<string>();
+
 	// The version of the other memory each Keep question showed.
 	const shown = new Map<string, number>();
 
 	const describe: Describers = {
 		"memories.forget": async ({ id, version }) => {
+			const [left] = await library.select("memories", {
+				select: "id",
+				id: `eq.${id}`,
+			});
+			if (!left && agreed.has(`forget ${id} ${version}`)) return null;
 			const memory = await still("memories", id, MEMORY);
 			if (memory.version !== version) stale();
 			return {
@@ -122,32 +198,44 @@ export function confirmed(library: Library, changed: () => void) {
 				id,
 				`${MEMORY},replaces,withdraws`,
 			);
-			// A lost answer, sent again: it is one version on and already kept.
+			// A lost answer, sent again: it is one version on and already done.
+			if (
+				memory.version === version + 1 &&
+				memory.status === "withdrawn" &&
+				agreed.has(`approve ${id} ${version}`)
+			)
+				return null;
 			if (memory.version === version + 1 && memory.status === "active") {
 				changed();
 				throw new UserError("That memory is already kept.");
 			}
 			if (memory.version !== version) stale();
 			// Keeping it can also end the memory it was proposed against.
-			let effect = "";
+			let other: Row | undefined;
 			shown.delete(id);
 			if (memory.replaces) {
-				const other = await still(
-					"memories",
-					memory.replaces as string,
-					MEMORY,
-				);
+				other = await still("memories", memory.replaces as string, MEMORY);
 				shown.set(id, other.version as number);
-				// One already out of force is left as it is.
-				if (other.status === "active" || other.status === "proposed") {
-					const verb = memory.withdraws ? "withdraws" : "replaces";
-					effect = `\n\nKeeping it ${verb} “${plain(other.statement)}”.`;
-				}
 			}
+			// One already out of force is left as it is.
+			const inForce =
+				other?.status === "active" || other?.status === "proposed";
+			const gone = "is already out of force, so nothing else changes.";
+			if (memory.withdraws && other)
+				return {
+					message: "Withdraw this memory?",
+					detail: `${await whole(other)}${inForce ? "" : `\n\nIt ${gone}`}`,
+					action: "Withdraw",
+				};
+			const effect = !other
+				? ""
+				: inForce
+					? `\n\nKeeping it replaces “${plain(other.statement)}”.`
+					: `\n\nThe memory it would replace ${gone}`;
 			return {
 				message: "Keep this memory?",
 				// An AI suggested it, and it takes effect once kept.
-				detail: `“${plain(memory.statement)}”${effect}`,
+				detail: `${await whole(memory)}${effect}`,
 				action: "Keep",
 			};
 		},
@@ -182,6 +270,7 @@ export function confirmed(library: Library, changed: () => void) {
 
 	const handlers: Handlers = {
 		"memories.forget": async ({ id, version }) => {
+			agreed.add(`forget ${id} ${version}`);
 			await change("forget_memory", { memory_id: id, version });
 			return {};
 		},
@@ -190,6 +279,7 @@ export function confirmed(library: Library, changed: () => void) {
 			return {};
 		},
 		"memories.approve": async ({ id, version }) => {
+			agreed.add(`approve ${id} ${version}`);
 			const replaces_version = shown.get(id);
 			await change("approve_memory", {
 				memory_id: id,

@@ -45,6 +45,13 @@ function byTopic(memories: Memory[], projects: Project[]) {
 	return [...topics.values()].flat();
 }
 
+/** When a memory is meant to be used; it changes what the sentence does. */
+export function AppliesWhen({ text }: { text: string | null }) {
+	return text === null ? null : (
+		<p className="selectable text-secondary">Applies when: {text}</p>
+	);
+}
+
 export function MemoryList({
 	client,
 	projects,
@@ -211,6 +218,7 @@ export function MemoryPage({
 					<p className="text-secondary capitalize">
 						{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 					</p>
+					<AppliesWhen text={memory.applies_when} />
 					<div className="flex gap-2 pt-3">
 						{memory.status === "proposed" && (
 							<button
