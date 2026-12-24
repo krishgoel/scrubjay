@@ -24,10 +24,10 @@ $$;
 create trigger link_note_versions after update of record_id on public.notes for each row
   when (old.record_id is null and new.record_id is not null and new.version = old.version)
   execute function private.link_note_versions();
--- Links import made before this.
+-- Links made before this. One a run added cannot be told from one import made, so undo keeps both: losing the
+-- import's would be worse.
 update public.note_versions v set record_id = n.record_id from public.notes n
-  where n.id = v.note_id and v.record_id is null and n.source_id is not null
-    and not exists (select 1 from public.note_versions r where r.note_id = n.id and r.run_id is not null);
+  where n.id = v.note_id and v.record_id is null and n.source_id is not null;
 
 -- Deletes the memory, its history, its evidence and its log. What it replaced, all the way back, is its history
 -- and goes too, unless another approved memory replaces that as well. So do the changes to any of these that
