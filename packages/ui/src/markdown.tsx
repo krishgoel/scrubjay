@@ -65,6 +65,17 @@ const components: Components = {
 	a: ({ href, children }) => (
 		<ExternalLink href={href ?? ""}>{children}</ExternalLink>
 	),
+	// A one-word opening line is read as a language, but it may be something said.
+	code: ({ className, children }) => (
+		<>
+			{className && (
+				<span className="block text-tertiary">
+					{className.replace("language-", "")}
+				</span>
+			)}
+			<code>{children}</code>
+		</>
+	),
 	// Loading an image would tell its host that this was read.
 	img: ({ alt, src }) => (
 		<span className="text-tertiary">
@@ -81,13 +92,12 @@ interface Node {
 	children?: Node[];
 }
 
-/** Words on a code fence's opening line are not shown by default. */
 function showFenceText(node: Node, depth = 0) {
 	if (depth > MAX_DEPTH) throw new RangeError("Nested too deeply");
-	if (node.type === "code" && (node.meta || !node.value)) {
-		node.value = [node.lang, node.meta, node.value && `\n${node.value}`]
-			.filter(Boolean)
-			.join(" ");
+	// More words on a fence's opening line would be dropped, so they join the block.
+	if (node.type === "code" && node.meta) {
+		node.value = `${node.lang} ${node.meta}\n${node.value}`;
+		node.lang = null;
 	}
 	for (const child of node.children ?? []) showFenceText(child, depth + 1);
 }
