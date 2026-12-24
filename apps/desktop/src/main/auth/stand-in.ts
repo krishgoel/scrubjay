@@ -21,6 +21,8 @@ export async function standInOpenAI() {
 		/** What a refresh answers instead of new tokens. */
 		refreshError: null as string | object | null,
 		refreshDelay: 0,
+		/** Seconds the next access tokens last. */
+		expiresIn: 3600,
 		/** How long a code exchange takes. */
 		exchangeDelay: 0,
 		issued: 0,
@@ -74,7 +76,7 @@ export async function standInOpenAI() {
 				refresh_token: `refresh-${n}`,
 				id_token: await idToken(nonce),
 				token_type: "Bearer",
-				expires_in: 3600,
+				expires_in: state.expiresIn,
 				scope: state.scope,
 			};
 			if (state.omit) delete reply[state.omit];

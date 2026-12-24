@@ -255,7 +255,8 @@ export async function authorize(
 		hostId: string;
 		/** The id issued to this install before, if any. */
 		clientId: string | null;
-		idTokenHint: string | null;
+		/** Called once the id is known, before anything can fail. */
+		onRegistered?: (clientId: string) => void;
 		openBrowser: (url: string) => Promise<void>;
 		signal: AbortSignal;
 		/** How long to wait for the browser, in ms. */
@@ -278,7 +279,6 @@ export async function authorize(
 		url.search = new URLSearchParams({
 			client_id: options.clientId ?? "dynamic_agent_client",
 			...(options.clientId ? {} : { agent_name_hint: "Scrubjay" }),
-			...(options.idTokenHint ? { id_token_hint: options.idTokenHint } : {}),
 			ext_agent_host_id: options.hostId,
 			response_type: "code",
 			redirect_uri: listener.redirectUri,
@@ -300,6 +300,7 @@ export async function authorize(
 		const clientId = options.clientId ?? named ?? "";
 		if (!ISSUED_ID.test(clientId))
 			throw new UserError("OpenAI didn't finish registering Scrubjay.");
+		options.onRegistered?.(clientId);
 
 		const tokens = await openai.exchange({
 			client_id: clientId,
