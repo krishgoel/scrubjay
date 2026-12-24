@@ -151,10 +151,7 @@ export function fakeDatabase() {
 			const words = comparable(part.text);
 			// The current part at this id, or else the one hidden last.
 			const old = all
-				.filter(
-					(p) =>
-						!p.hidden || !meeting || comparable(p.text) === words,
-				)
+				.filter((p) => !p.hidden || !meeting || comparable(p.text) === words)
 				.sort(
 					(a, b) =>
 						Number(!b.hidden) - Number(!a.hidden) ||
