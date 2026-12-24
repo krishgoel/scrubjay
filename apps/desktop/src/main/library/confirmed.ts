@@ -39,9 +39,9 @@ export function confirmed(library: Library, changed: () => void) {
 	}
 
 	/** The row the question is about. If it's gone, open screens should know. */
-	async function still(id: string) {
+	async function still(id: string, select = MEMORY) {
 		const [row] = await library.select("memories", {
-			select: MEMORY,
+			select,
 			id: `eq.${id}`,
 		});
 		if (row) return row;
@@ -60,17 +60,24 @@ export function confirmed(library: Library, changed: () => void) {
 			};
 		},
 		"memories.approve": async ({ id, version }) => {
-			const memory = await still(id);
+			const memory = await still(id, `${MEMORY},replaces,withdraws`);
 			// A lost answer, sent again: it is one version on and already kept.
 			if (memory.version === version + 1 && memory.status === "active") {
 				changed();
 				throw new UserError("That memory is already kept.");
 			}
 			if (memory.version !== version) stale();
+			// Keeping it can also end the memory it was proposed against.
+			let effect = "";
+			if (memory.replaces) {
+				const other = await still(memory.replaces as string);
+				const verb = memory.withdraws ? "withdraws" : "replaces";
+				effect = `\n\nKeeping it ${verb} “${plain(other.statement)}”.`;
+			}
 			return {
 				message: "Keep this memory?",
 				// An AI suggested it, and it takes effect once kept.
-				detail: `“${plain(memory.statement)}”`,
+				detail: `“${plain(memory.statement)}”${effect}`,
 				action: "Keep",
 			};
 		},

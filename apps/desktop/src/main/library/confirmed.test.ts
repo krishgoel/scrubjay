@@ -22,6 +22,8 @@ const memory = (n: number, version = 1) => ({
 	valid_from: null,
 	version,
 	written_by: "owner",
+	replaces: null,
+	withdraws: false,
 	created_at: at,
 	updated_at: at,
 });
@@ -188,4 +190,16 @@ test("a proposal that changed, or was already kept, isn't asked about", async ()
 	expect(
 		await ask("memories.approve", { id: id("mem", 2), version: 5 }),
 	).toEqual({ ok: false, error: CHANGED });
+});
+
+test("keeping a proposal that changes another memory says so", async () => {
+	const { ask, tables, questions, say } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(second as Row, { replaces: first?.id, withdraws: false });
+	say(false);
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(questions.at(-1)?.detail).toContain("replaces “Invented 1”");
+	(second as Row).withdraws = true;
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(questions.at(-1)?.detail).toContain("withdraws “Invented 1”");
 });
