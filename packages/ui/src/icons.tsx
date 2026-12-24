@@ -23,3 +23,9 @@ export const SettingsIcon = () => (
 		<circle cx="5.75" cy="11" r="1.75" />
 	</Icon>
 );
+
+export const BackIcon = () => (
+	<Icon>
+		<path d="M10 3.5 5.5 8l4.5 4.5" />
+	</Icon>
+);

@@ -26,7 +26,17 @@ test("the built app keeps its page boxed in", async () => {
 	expect(JSON.parse(line.slice("SMOKE ".length))).toEqual({
 		reshownPage: 1,
 		dropdown: { closed: true, rebuilt: true },
-		hidden: { openWindow: ["Not allowed."], opened: [] },
+		skipTransform: [true, true],
+		hiddenOnBlur: true,
+		hidden: { openWindow: ["Not allowed.", "Not allowed."], opened: [] },
+		boundsKept: true,
+		scriptedSave: "Not allowed.",
+		space: { saved: ["ran"], opened: [] },
+		loginItems: 0,
+		"body reduce light": "rgb(255, 255, 255)",
+		"body reduce dark": "rgb(30, 30, 30)",
+		"body no-preference dark": "rgba(0, 0, 0, 0)",
+		secondLaunch: { code: 0, broughtForward: 1 },
 		process: {
 			sandboxed: true,
 			contextIsolation: true,

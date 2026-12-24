@@ -1,0 +1,14 @@
+{"timestamp":"2026-03-01T09:00:00Z","type":"session_meta","payload":{"id":"thread-1","cwd":"/home/sam/teapot","source":"vscode"}}
+{"timestamp":"2026-03-01T09:00:01Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"developer rules"}]}}
+{"timestamp":"2026-03-01T09:00:02Z","type":"response_item","payload":{"type":"message","id":"m1","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /home/sam/teapot\n\n<INSTRUCTIONS>\nRules.\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n  <cwd>/home/sam/teapot</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-03-01T09:00:03Z","type":"response_item","payload":{"type":"message","id":"m2","role":"user","content":[{"type":"input_text","text":"<system_instruction>harness</system_instruction>\n\nWhy does the kettle test fail?"}]}}
+{"timestamp":"2026-03-01T09:00:03Z","type":"event_msg","payload":{"type":"user_message","message":"Why does the kettle test fail?"}}
+{"timestamp":"2026-03-01T09:00:04Z","type":"response_item","payload":{"type":"reasoning","summary":[]}}
+{"timestamp":"2026-03-01T09:00:05Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"cat .env"}}
+{"timestamp":"2026-03-01T09:00:06Z","type":"response_item","payload":{"type":"function_call_output","output":"tool output"}}
+{"timestamp":"2026-03-01T09:00:07Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"[external_agent_tool_call: Bash]\ncat .env\n[/external_agent_tool_call]"}]}}
+{"timestamp":"2026-03-01T09:00:08Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"[external_agent_tool_result]\ntool output\n[/external_agent_tool_result]"}]}}
+{"timestamp":"2026-03-01T09:00:09Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The water is cold."}]}}
+{"timestamp":"2026-03-01T09:00:10Z","type":"response_item","payload":{"type":"hologram"}}
+{"timestamp":"2026-03-01T09:00:11Z","type":"hologram","payload":{}}
+{"timestamp":"2026-03-01T09:00:12Z","type":"compacted","payload":{"message":"summary","replacement_history":[]}}

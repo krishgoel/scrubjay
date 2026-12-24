@@ -13,6 +13,7 @@ import { createAccount, readConfig } from "./auth/account.ts";
 import { OPENAI } from "./auth/openai.ts";
 import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import { createConnect } from "./connect/index.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -38,6 +39,7 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
+	const connect = createConnect(app.getPath("home"));
 	const openSearch = () => windows.showDropdown(tray.getBounds(), "search");
 	const settings = createSettings(
 		join(app.getPath("userData"), "settings.json"),
@@ -62,6 +64,7 @@ async function start() {
 		onChange: (state) => windows.emit("auth.changed", state),
 	});
 	const handlers: Handlers = {
+		...connect.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
 		"auth.cancel": async () => {
@@ -87,12 +90,15 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: {},
+		describe: connect.describe,
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
 		bridge(
-			{ ...senderOf(event), spendInput: () => spendInput(event.sender) },
+			{
+				...senderOf(event),
+				spendInput: (space: boolean) => spendInput(event.sender, space),
+			},
 			name,
 			input,
 		),

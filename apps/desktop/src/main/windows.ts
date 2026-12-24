@@ -80,12 +80,12 @@ export function lockDown(rendererRoot: string) {
 const gates = new WeakMap<WebContents, ReturnType<typeof inputGate>>();
 
 /** True once for each real input, and only while its window is in front. */
-export function spendInput(contents: WebContents): boolean {
+export function spendInput(contents: WebContents, space = false): boolean {
 	const window = BrowserWindow.fromWebContents(contents);
 	return !!(
 		window?.isVisible() &&
 		window.isFocused() &&
-		gates.get(contents)?.spend()
+		gates.get(contents)?.spend(space)
 	);
 }
 
@@ -102,6 +102,8 @@ app.on("web-contents-created", (_, contents) => {
 	// A page can't hold the window, or Quit, open.
 	contents.on("will-prevent-unload", (event) => event.preventDefault());
 	contents.on("will-frame-navigate", (event) => event.preventDefault());
+	// Main alone sizes and places windows.
+	contents.on("content-bounds-updated", (event) => event.preventDefault());
 	contents.on("will-attach-webview", (event) => event.preventDefault());
 });
 
@@ -140,7 +142,11 @@ export function createWindows() {
 			fullscreenable: false,
 			alwaysOnTop: true,
 		});
-		window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+		window.setVisibleOnAllWorkspaces(true, {
+			visibleOnFullScreen: true,
+			// Changing the process type takes the Dock icon away.
+			skipTransformProcessType: true,
+		});
 		window.on("blur", () => {
 			if (!asking) window.hide();
 		});
@@ -155,10 +161,11 @@ export function createWindows() {
 		const centred = anchor.x + anchor.width / 2 - DROPDOWN.width / 2;
 		const right = workArea.x + workArea.width - DROPDOWN.width;
 		const window = warmDropdown();
-		window.setPosition(
-			Math.round(Math.max(workArea.x, Math.min(centred, right))),
-			workArea.y,
-		);
+		window.setBounds({
+			...DROPDOWN,
+			x: Math.round(Math.max(workArea.x, Math.min(centred, right))),
+			y: workArea.y,
+		});
 		void load(window, view);
 		window.show();
 	}
