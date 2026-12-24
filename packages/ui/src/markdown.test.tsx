@@ -144,6 +144,14 @@ test.each([
 	expect(performance.now() - started).toBeLessThan(400);
 });
 
+test("indentation is measured past quote marks, with tabs as four", () => {
+	// Neither has a hundred indent characters in a row, or twenty markers.
+	expect(render(`> >${" ".repeat(100)}a`)).not.toContain("<blockquote>");
+	expect(render(`- a\n\n${"\t".repeat(25)}b`)).not.toContain("<ul>");
+	expect(render(`> >${" ".repeat(99)}a`)).toContain("<blockquote>");
+	expect(render(`- a\n\n${"\t".repeat(24)}b`)).toContain("<ul>");
+});
+
 // Each of these took the parser between 5 and 60 seconds.
 test.each([
 	`${"- ".repeat(1000)}a\n${"\n".repeat(47_000)}`,
