@@ -419,8 +419,11 @@ test("no null or half character reaches the database, however deep", async () =>
 	expect(input?.notes[0]).toMatchObject({ title: "T", body: "B" });
 });
 
-test("a null in a key never reaches the database either", async () => {
-	await rawCall("search", String.raw`{"query":"plan","ex\u0000tra":1}`);
-	for (const { args } of calls)
-		expect(JSON.stringify(args)).not.toContain("\\u0000");
+test("a key with a null is refused before the database", async () => {
+	const { isError, text } = await textOf(
+		await rawCall("search", String.raw`{"query":"plan","ex\u0000tra":1}`),
+	);
+	expect(isError).toBe(true);
+	expect(JSON.parse(text).code).toBe("invalid_input");
+	expect(calls).toHaveLength(0);
 });
