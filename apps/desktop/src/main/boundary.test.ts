@@ -122,6 +122,28 @@ test("only a real input in the window brings it forward", async () => {
 	expect((await open(() => true)).ok).toBe(true);
 });
 
+test("opening or ending a sign-in needs a real input", async () => {
+	let ran = 0;
+	const signedOut = async () => {
+		ran++;
+		return { signedIn: false, email: null };
+	};
+	const { call } = bridge({
+		"auth.signIn": signedOut,
+		"auth.signOut": async () => {
+			ran++;
+			return {};
+		},
+	});
+	for (const name of ["auth.signIn", "auth.signOut"]) {
+		for (const spendInput of [undefined, () => false])
+			expect((await call({ ...window, spendInput }, name, {})).ok).toBe(false);
+	}
+	expect(ran).toBe(0);
+	expect((await call(clicked, "auth.signIn", {})).ok).toBe(true);
+	expect((await call(clicked, "auth.signOut", {})).ok).toBe(true);
+});
+
 test("saving settings and every question need a real input", async () => {
 	const run = async () => ({ openAtLogin: false, searchShortcut: null });
 	const asked: string[] = [];
