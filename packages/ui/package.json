@@ -1,0 +1,29 @@
+{
+	"name": "@scrubjay/ui",
+	"private": true,
+	"type": "module",
+	"types": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./styles.css": "./src/styles.css"
+	},
+	"scripts": {
+		"build": "tailwindcss -i src/styles.css -o dist/styles.css && bun build dev/main.tsx --outdir dist --format=iife --define process.env.NODE_ENV='\"production\"' && cp dev/index.html dev/backdrop.css dist/",
+		"dev": "bun run build && open dist/index.html",
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@scrubjay/core": "workspace:*",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"react-markdown": "10.1.0"
+	},
+	"devDependencies": {
+		"@tailwindcss/cli": "4.3.5",
+		"@types/bun": "1.5.0",
+		"@types/react": "19.3.4",
+		"@types/react-dom": "19.3.0",
+		"tailwindcss": "4.3.5"
+	}
+}
