@@ -19,6 +19,10 @@ export function summarize(events: Iterable<SourceEvent>) {
 	/** The chat each message id was first seen in. */
 	const messages = new Map<string, string>();
 	const inSeveral = new Set<string>();
+	// A chat listed twice is stored once, so it is counted once.
+	const worded = new Set<string>();
+	const timed = new Set<string>();
+	let empty = 0;
 	let from: string | undefined;
 	let to: string | undefined;
 	const date = (time: string) => {
@@ -37,19 +41,18 @@ export function summarize(events: Iterable<SourceEvent>) {
 			// ChatGPT says so itself: a node's key looks like any other id.
 			if (event.what === "made-id:from-node") count("message ids made up");
 			else count(OURS.test(event.what) ? event.what : "unrecognised types");
-			if (event.what === "skipped:thread-without-messages")
-				count("chats with no text");
+			if (event.what === "skipped:thread-without-messages") empty++;
 		} else if (event.type === "record") {
 			const { record } = event;
-			count(`chats: ${record.kind}`);
+			if (!chats.has(record.externalId)) count(`chats: ${record.kind}`);
 			chats.set(record.externalId, (chats.get(record.externalId) ?? 0) + 1);
 			if (MADE.test(record.externalId)) count("chat ids made up");
 			date(record.startedAt);
 			if (record.endedAt) date(record.endedAt);
-			if (record.parts.every((part) => !part.text.trim()))
-				count("chats with no text");
-			if (record.parts.every((part) => !part.saidAt))
-				count("chats with no message times");
+			if (record.parts.some((part) => part.text.trim()))
+				worded.add(record.externalId);
+			if (record.parts.some((part) => part.saidAt))
+				timed.add(record.externalId);
 			for (const part of record.parts) {
 				count(`message parts: ${part.role}`);
 				const id = part.externalId;
@@ -61,6 +64,8 @@ export function summarize(events: Iterable<SourceEvent>) {
 			}
 		}
 	}
+	count("chats with no text", empty + chats.size - worded.size);
+	count("chats with no message times", chats.size - timed.size);
 	count(
 		"chat ids that repeat",
 		[...chats.values()].filter((seen) => seen > 1).length,
@@ -92,31 +97,33 @@ const LEFT_OUT: [RegExp, string][] = [
 	[/^skipped:other-branch$/, "messages from other versions of a chat"],
 	[/^skipped:thread-without-messages$/, "chats with nothing said in them"],
 	[/^skipped:message-without-text$/, "messages with no words"],
-	[
-		/^skipped:(tool-|search-result|canvas-edit|document-edit|widget|task)/,
-		TOOLS,
-	],
+	[/^skipped:(tool-|search-result|canvas-edit|document-edit|widget)/, TOOLS],
 	[/^skipped:reasoning$/, "pieces of the AI's reasoning"],
 	[/^skipped:(custom-|hidden-|injected-|token-)/, HIDDEN],
 	[/^skipped:(voice-|asset|media-|unreadable-image|card)/, MEDIA],
 	[/^skipped:(attachment-|nameless-|unreadable-(attachment|file))/, ATTACHED],
 	[/^(skipped:unreadable-node|block:unreadable|part:unreadable)$/, DAMAGED],
-	[/^skipped:(unread-file:|other-data|project$)/, OTHER_FILES],
+	[/^skipped:(unread-file:|other-data|project$|task$)/, OTHER_FILES],
 	[/^(skipped:|unrecognised types$)/, UNKNOWN_KIND],
 ];
+const LOST = "chats that couldn't be followed";
 const FAILED: [RegExp, string][] = [
 	[/^repeated message id$/, "messages that repeat another's id"],
+	[/^message: /, "messages that couldn't be read"],
 	[/^conversation has no time$/, "chats with no date"],
-	[
-		/^conversation (is too deep|has no current)/,
-		"chats that couldn't be followed",
-	],
+	[/^conversation (is too deep|has no )/, LOST],
+	[/^not a Claude conversation$/, LOST],
 	[/^a numbered /, "gaps where part of a split export is missing"],
 	[/^no conversations file/, "exports with no conversations file"],
 	[/holds only memory/, "memory exports, which aren't imported yet"],
-	[/^no message has a time/, "files whose format may have changed"],
+	[/the export's format may differ$/, "files whose format may have changed"],
 	[/^One of the ZIPs/, "ZIPs with nothing that can be imported"],
 	[/^ZIP entry skipped/, "files in the ZIP that were unsafe to open"],
+	// May hold thousands of chats, so it is not called an entry.
+	[
+		/^(ZIP |not valid JSON|JSON has|not a list)/,
+		"whole files that couldn't be read",
+	],
 	[/(?:)/, UNREAD],
 ];
 

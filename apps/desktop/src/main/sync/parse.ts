@@ -6,7 +6,7 @@ import { chatgpt } from "@scrubjay/sources/chatgpt";
 import { claude } from "@scrubjay/sources/claude";
 import { claudeCode } from "@scrubjay/sources/claude_code";
 import { codex } from "@scrubjay/sources/codex";
-import { exportFile, kindOf } from "@scrubjay/sources/detect";
+import { kindOf } from "@scrubjay/sources/detect";
 import { grok } from "@scrubjay/sources/grok";
 import { pocket } from "@scrubjay/sources/pocket";
 import { listZip } from "@scrubjay/sources/zip";
@@ -30,14 +30,10 @@ function* exported(
 		for (const part of [path, ...more]) files.push(open(root, part));
 		const zips = files.map((file) => listZip(`/dev/fd/${file}`));
 		const entries = zips.flat();
-		const { kind, problem } = kindOf(zips);
+		const { kind, problem, notes } = kindOf(zips);
 		if (!kind) throw new Refused(problem);
 		found(kind);
-		if (!zips.every((zip) => zip.some(exportFile)))
-			yield {
-				type: "failed",
-				reason: "One of the ZIPs holds nothing that can be imported.",
-			};
+		yield* notes;
 		yield* EXPORTS[kind].parse(entries) as Iterable<SourceEvent>;
 	} finally {
 		for (const file of files) closeSync(file);

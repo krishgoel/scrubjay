@@ -2,6 +2,7 @@
  * Which export a ZIP is. ChatGPT and Claude both hold `conversations.json`: the
  * files beside it tell them apart; alone, only its content can.
  */
+import type { SourceEvent } from "@scrubjay/core";
 import { parseJson, type ZipEntry } from "./zip.ts";
 
 const CHATGPT = new Set([
@@ -84,7 +85,7 @@ function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
 }
 
 /** A file some export holds, whether or not it is read. */
-export const exportFile = ({ name, path }: ZipEntry) =>
+const exportFile = ({ name, path }: ZipEntry) =>
 	conversations(name) ||
 	CHATGPT.has(name) ||
 	CLAUDE.has(name) ||
@@ -119,17 +120,26 @@ export function exportKind(
 }
 
 /**
- * The one export these ZIPs are, or why they can't be read as one. Only what a
- * file holds sets one ZIP against another; names alone never do.
+ * The one export these ZIPs are, or why they can't be read as one, and what to
+ * report beside the parser's own events. Only what a file holds, or Grok's own
+ * name, sets one ZIP against another.
  */
 export function kindOf(zips: ZipEntry[][]) {
 	const said = new Set(zips.flatMap((zip) => saidBy(zip) ?? []));
-	if (said.size > 1)
-		return { problem: "These files are from different services." };
 	const entries = zips.flat();
+	const names = entries.map((entry) => entry.name);
+	// Grok has no conversations file, so one beside it is another service's.
+	if (said.size > 1 || (names.includes(GROK) && holds(names)))
+		return { problem: "These files are from different services." };
 	// A part of a split export may be named only by the others.
 	const [kind = exportKind(entries)] = said;
-	if (kind) return { kind };
+	const notes: SourceEvent[] = [];
+	if (!zips.every((zip) => zip.some(exportFile)))
+		notes.push({
+			type: "failed",
+			reason: "One of the ZIPs holds nothing that can be imported.",
+		});
+	if (kind) return { kind, notes };
 	return {
 		problem: damaged(entries)
 			? "The conversations file in that export is damaged."
