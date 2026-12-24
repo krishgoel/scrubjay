@@ -105,6 +105,12 @@ body {
 	cursor: default;
 }
 
+/* An opaque scrollbar track would cut a stripe out of the clear window. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--line) transparent;
+}
+
 ::selection {
 	background: var(--accent-soft);
 }

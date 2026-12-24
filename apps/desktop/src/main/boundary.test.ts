@@ -4,13 +4,22 @@ import { ask } from "./confirm.ts";
 import { externalUrl, inputGate, resolveAsset } from "./urls.ts";
 
 const window = { url: "app://scrubjay/index.html#window", isMainFrame: true };
+const clicked = { ...window, spendInput: () => true };
 const memory = { id: "mem_000000000001", version: 1 };
+
+const describeApply = {
+	"connect.applyInstructions": async () => ({
+		message: "Add?",
+		detail: "d",
+		action: "Add",
+	}),
+};
 
 function bridge(handlers: Handlers, approve = true) {
 	const asked: string[] = [];
 	const call = createBridge({
 		handlers,
-		describe: {},
+		describe: describeApply,
 		confirm: async (question) => {
 			asked.push(question.message);
 			return approve;
@@ -77,13 +86,22 @@ test("a window can't do a confirmed call on its own", async () => {
 		"connect.approve": run,
 	};
 	const declined = bridge(handlers, false);
-	await declined.call(window, "connect.applyInstructions", { target: "codex" });
+	await declined.call(clicked, "connect.applyInstructions", {
+		target: "codex",
+	});
 	expect(declined.asked).toHaveLength(1);
 	const accepted = bridge(handlers);
 	// With nothing that names what is at stake, the call is refused unasked.
-	await accepted.call(window, "memories.forget", memory);
-	await accepted.call(window, "connect.approve", { requestId: "a" });
-	await accepted.call(window, ["memories.forget"] as never, memory);
+	await accepted.call(clicked, "memories.forget", memory);
+	await accepted.call(clicked, "connect.approve", { requestId: "a" });
+	// Nor is there a general question to fall back on if the wiring is missing.
+	const unwired = createBridge({
+		handlers,
+		describe: {},
+		confirm: async () => true,
+	});
+	await unwired(clicked, "connect.applyInstructions", { target: "codex" });
+	await accepted.call(clicked, ["memories.forget"] as never, memory);
 	expect(accepted.asked).toEqual([]);
 	expect(ran).toBe(0);
 });
@@ -104,12 +122,59 @@ test("only a real input in the window brings it forward", async () => {
 	expect((await open(() => true)).ok).toBe(true);
 });
 
+test("saving settings and every question need a real input", async () => {
+	const run = async () => ({ openAtLogin: false, searchShortcut: null });
+	const asked: string[] = [];
+	const call = createBridge({
+		handlers: {
+			"settings.save": run,
+			"connect.applyInstructions": async () => ({}),
+		},
+		describe: describeApply,
+		confirm: async (question) => {
+			asked.push(question.message);
+			return true;
+		},
+	});
+	const spent: unknown[] = [];
+	const from = (yes: boolean) => ({
+		...window,
+		spendInput: (space?: boolean) => {
+			spent.push(space);
+			return yes;
+		},
+	});
+	const save = { openAtLogin: false, searchShortcut: null };
+	for (const sender of [window, from(false)]) {
+		expect((await call(sender, "settings.save", save)).ok).toBe(false);
+		expect(
+			(await call(sender, "connect.applyInstructions", { target: "codex" })).ok,
+		).toBe(false);
+	}
+	expect(asked).toEqual([]);
+	spent.length = 0;
+	expect((await call(from(true), "settings.save", save)).ok).toBe(true);
+	await call(from(true), "connect.applyInstructions", { target: "codex" });
+	expect(asked).toEqual(["Add?"]);
+	// Space flips a switch, and counts for nothing else.
+	expect(spent).toEqual([true, false]);
+});
+
+test("Space counts only where it is asked for, on release", () => {
+	const gate = inputGate(() => 0);
+	gate.saw({ type: "keyUp", key: " " });
+	expect(gate.spend()).toBe(false);
+	expect([gate.spend(true), gate.spend(true)]).toEqual([true, false]);
+	gate.saw({ type: "keyDown", key: " " });
+	expect(gate.spend(true)).toBe(false);
+});
+
 test("only one question is open at a time", async () => {
 	let asked = 0;
 	const answers: ((yes: boolean) => void)[] = [];
 	const call = createBridge({
 		handlers: { "connect.applyInstructions": async () => ({}) },
-		describe: {},
+		describe: describeApply,
 		confirm: () => {
 			asked++;
 			return new Promise<boolean>((answer) => answers.push(answer));
@@ -117,7 +182,7 @@ test("only one question is open at a time", async () => {
 	});
 	const input = { target: "codex" };
 	const calls = Array.from({ length: 20 }, () =>
-		call(window, "connect.applyInstructions", input),
+		call(clicked, "connect.applyInstructions", input),
 	);
 	await Bun.sleep(0);
 	expect(asked).toBe(1);
