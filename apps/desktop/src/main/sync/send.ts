@@ -5,31 +5,44 @@
  */
 import { createHash } from "node:crypto";
 import type { ImportedNote, ImportedRecord, SourceKind } from "@scrubjay/core";
+import { z } from "zod";
+import { type Library, Rejected, TooSlow } from "../library/database.ts";
 
-export type Call = (
-	name: "import_records" | "import_state",
-	args: Record<string, unknown>,
-) => Promise<unknown>;
+type Call = Library["call"];
+export class AccountChanged extends Error {}
 
-/**
- * The database answered and refused. Any other error from `call` means it could
- * not be reached, and nothing is wrong with what was sent.
- */
-export class Rejected extends Error {}
+export const memory = z.object({
+	records: z.record(
+		z.string(),
+		z.object({
+			/** Of the record as saved whole; empty while some of it is not. */
+			digest: z.string(),
+			/** For a long or unfinished record: each message as last saved. */
+			parts: z.record(z.string(), z.string()).optional(),
+			/** Stored hashes that differ from ours and were accepted. */
+			kept: z.record(z.string(), z.string()).optional(),
+		}),
+	),
+	notes: z.string().optional(),
+});
+export type Memory = z.infer<typeof memory>;
+type Sent = Memory["records"][string];
 
-export interface Sent {
-	/**
-	 * Of the whole record as last saved. While it stands the record is not sent
-	 * again, even if the database keeps a longer text than ours.
-	 */
-	digest: string;
-	/** Per part, for a record too long to resend whole. */
-	parts?: Record<string, string>;
+export interface Options {
+	/** Whom `call` is signed in as. Memory belongs to one account. */
+	account?: () => string;
+	/** After each confirmed batch, so a lost answer keeps what was saved. */
+	keep?: (memory: Memory) => void;
+	/** Which file supplied each meeting, shared by all of a source's files. */
+	meetings?: {
+		from: string;
+		/** When this file was written. The newest one wins. */
+		at: number;
+		held: Record<string, { from: string; at: number }>;
+	};
 }
-export interface Memory {
-	records: Record<string, Sent>;
-	notes?: string;
-}
+
+type Part = ImportedRecord["parts"][number];
 
 // The function's limits; the bytes leave room for how Postgres writes JSON.
 const RECORDS = 100;
@@ -37,17 +50,74 @@ const PARTS = 2000;
 const MEETING_PARTS = 20_000;
 const BYTES = 7_000_000;
 
+// A null character would put text in the database's log; half a pair is not JSON.
+const UNSTORABLE = /[\0\p{Surrogate}]/u;
+const clean = (text: string) =>
+	text.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD");
+
+/** Every string about to leave, cleaned. Ids that would change never get here. */
+function scrub(value: unknown): unknown {
+	if (typeof value === "string") return clean(value);
+	if (Array.isArray(value)) return value.map(scrub);
+	if (typeof value !== "object" || value === null) return value;
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [key, scrub(inner)]),
+	);
+}
+
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const digest = (value: unknown) => hash(JSON.stringify(value));
-const look = ({
-	role,
-	speaker,
-	saidAt,
-	text,
-}: ImportedRecord["parts"][number]) =>
+const look = ({ role, speaker, saidAt, text }: Part) =>
 	digest([role, speaker, saidAt, text]).slice(0, 16);
+const looks = (parts: Part[]) =>
+	Object.fromEntries(parts.map((part) => [part.externalId, look(part)]));
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const size = (part: unknown) => bytes(part) + 16;
+const own = <T>(of: Record<string, T> | undefined, key: string) =>
+	of && Object.hasOwn(of, key) ? of[key] : undefined;
+
+/** One of each message: of two copies, the longer. */
+function copies(parts: Part[]) {
+	const byId = new Map<string, Part>();
+	for (const part of parts) {
+		const held = byId.get(part.externalId);
+		if (!held || part.text.length >= held.text.length)
+			byId.set(part.externalId, part);
+	}
+	return byId;
+}
+
+/** A meeting listed twice, as one: a copy sent alone would hide the other's. */
+function merged(records: ImportedRecord[]) {
+	const meetings = new Map<string, ImportedRecord[]>();
+	const out: ImportedRecord[] = [];
+	for (const record of records) {
+		if (record.kind !== "meeting") out.push(record);
+		else
+			meetings.set(record.externalId, [
+				...(meetings.get(record.externalId) ?? []),
+				record,
+			]);
+	}
+	for (const listed of meetings.values()) {
+		const [fullest, ...others] = listed.sort(
+			(a, b) => b.parts.length - a.parts.length,
+		) as [ImportedRecord, ...ImportedRecord[]];
+		const all = copies([
+			...others.flatMap((record) => record.parts),
+			...fullest.parts,
+		]);
+		const ids = new Set(
+			[fullest, ...others].flatMap((r) => r.parts.map((p) => p.externalId)),
+		);
+		out.push(
+			others.length
+				? { ...fullest, parts: [...ids].map((id) => all.get(id) as Part) }
+				: fullest,
+		);
+	}
+	return out;
+}
 
 const fits = (record: ImportedRecord) =>
 	record.parts.length <= (record.kind === "meeting" ? MEETING_PARTS : PARTS) &&
@@ -55,9 +125,9 @@ const fits = (record: ImportedRecord) =>
 		BYTES;
 
 /** A long conversation in pieces, in order. */
-function pieces(record: ImportedRecord, parts: ImportedRecord["parts"]) {
+function pieces(record: ImportedRecord, parts: Part[]) {
 	const out: ImportedRecord[] = [];
-	let held: ImportedRecord["parts"] = [];
+	let held: Part[] = [];
 	let total = 0;
 	for (const part of parts) {
 		if (held.length === PARTS || total + size(part) > BYTES) {
@@ -74,8 +144,13 @@ function pieces(record: ImportedRecord, parts: ImportedRecord["parts"]) {
 }
 
 /** Fills calls in order. An item too big to share one goes alone. */
-function batches<T>(items: T[], parts: (item: T) => number): T[][] {
+function batches<T>(
+	items: T[],
+	count: (item: T) => number,
+	parts: (item: T) => number = () => 0,
+): T[][] {
 	const out: T[][] = [];
+	let counted = 0;
 	let held = 0;
 	let total = 0;
 	for (const item of items) {
@@ -83,15 +158,17 @@ function batches<T>(items: T[], parts: (item: T) => number): T[][] {
 		const last = out.at(-1);
 		if (
 			last &&
-			last.length < RECORDS &&
+			counted + count(item) <= RECORDS &&
 			held + parts(item) <= PARTS &&
 			total + length <= BYTES
 		) {
 			last.push(item);
+			counted += count(item);
 			held += parts(item);
 			total += length;
 		} else {
 			out.push([item]);
+			counted = count(item);
 			held = parts(item);
 			total = length;
 		}
@@ -99,75 +176,193 @@ function batches<T>(items: T[], parts: (item: T) => number): T[][] {
 	return out;
 }
 
-/** Sends each batch, and a refused one again item by item. */
+type Failure = Rejected | TooSlow;
+const failure = (error: unknown): Failure => {
+	if (error instanceof Rejected || error instanceof TooSlow) return error;
+	throw error;
+};
+const halves = <T>(all: T[]) => {
+	const middle = Math.ceil(all.length / 2);
+	return [all.slice(0, middle), all.slice(middle)];
+};
+
+/** Sends each batch, halving one that fails until the item at fault is alone. */
 async function deliver<T>(
 	all: T[][],
-	send: (batch: T[]) => Promise<unknown>,
-	refuse: (item: T) => void,
-	skip: (item: T) => boolean = () => false,
-): Promise<void> {
+	{
+		send,
+		split = async () => [],
+		leaveOut,
+		skip = () => false,
+	}: {
+		send: (batch: T[]) => Promise<void>;
+		/** Smaller items in place of one that failed, none, or a truer reason. */
+		split?: (item: T, why: Failure) => Promise<T[] | Failure>;
+		leaveOut: (item: T, why: Failure) => void;
+		skip?: (item: T) => boolean;
+	},
+) {
 	const attempt = async (items: T[]): Promise<void> => {
 		const batch = items.filter((item) => !skip(item));
 		if (!batch.length) return;
 		try {
 			await send(batch);
 		} catch (error) {
-			if (!(error instanceof Rejected)) throw error;
-			if (batch.length === 1) refuse(batch[0] as T);
-			else for (const item of batch) await attempt([item]);
+			const why = failure(error);
+			if (batch.length > 1)
+				for (const half of halves(batch)) await attempt(half);
+			else {
+				const smaller = await split(batch[0] as T, why);
+				if (smaller instanceof Error) leaveOut(batch[0] as T, smaller);
+				else if (!smaller.length) leaveOut(batch[0] as T, why);
+				else for (const item of smaller) await attempt([item]);
+			}
 		}
 	};
 	for (const batch of all) await attempt(batch);
 }
 
-/** The parts the database holds, by record. */
+/** The parts the database holds, by record, and records it was too slow to say. */
 async function stored(call: Call, kind: SourceKind, ids: string[]) {
-	if (!ids.length) return new Map<string, Record<string, string>>();
-	const rows = (await call("import_state", {
-		source_kind: kind,
-		external_ids: ids,
-	})) as { externalId: string; parts: Record<string, string> }[];
-	return new Map(rows.map((row) => [row.externalId, row.parts]));
+	const held = new Map<string, Record<string, string>>();
+	const unknown = new Set<string>();
+	const ask = async (some: string[]): Promise<void> => {
+		if (!some.length) return;
+		try {
+			const rows = (await call("import_state", {
+				source_kind: kind,
+				external_ids: some,
+			})) as { externalId: string; parts: Record<string, string> }[];
+			for (const row of rows) held.set(row.externalId, row.parts);
+		} catch (error) {
+			if (!(error instanceof TooSlow)) throw error;
+			if (some.length === 1) unknown.add(some[0] as string);
+			else for (const half of halves(some)) await ask(half);
+		}
+	};
+	await ask(ids);
+	return { held, unknown };
 }
+
+const storableRecord = (record: ImportedRecord) =>
+	!UNSTORABLE.test(record.externalId) &&
+	!record.parts.some((part) => UNSTORABLE.test(part.externalId));
+const storableNote = (note: ImportedNote) =>
+	!UNSTORABLE.test(note.externalId) &&
+	!UNSTORABLE.test(note.recordExternalId ?? "");
 
 export async function send(
 	call: Call,
 	kind: SourceKind,
 	file: { records: ImportedRecord[]; notes: ImportedNote[] },
-	before: Memory = { records: {} },
+	remembered?: Memory,
+	{ account, keep = () => {}, meetings }: Options = {},
 ): Promise<{
 	memory: Memory;
 	/** Records and notes the database would not take. */
 	refused: number;
+	/** Records and notes not saved yet: to be tried again. */
+	later: number;
 	/** Records saved with a message after ones it belongs before. */
 	misplaced: number;
 	saved: boolean;
 }> {
-	const held = await stored(
-		call,
+	const owner = account?.();
+	const sameAccount = () => {
+		if (account && account() !== owner)
+			throw new AccountChanged("The account changed.");
+	};
+	const ask: Call = async (name, args) => {
+		sameAccount();
+		const out = await call(name, scrub(args) as object);
+		sameAccount();
+		return out;
+	};
+	const before = memory.safeParse(remembered).data ?? { records: {} };
+
+	const storable = merged(file.records.filter(storableRecord));
+	const notable = file.notes.filter(storableNote);
+	let refused =
+		file.records.filter((record) => !storableRecord(record)).length +
+		file.notes.length -
+		notable.length;
+	let later = 0;
+	const { held, unknown } = await stored(
+		ask,
 		kind,
-		file.records.map((record) => record.externalId),
+		storable.map((record) => record.externalId),
 	);
-	const memory: Memory = { records: {} };
-	const sending = new Map<string, Sent>();
+	later += unknown.size;
+
+	// A meeting that a newer file has supplied is that file's to send.
+	const older = new Set(
+		storable
+			.filter(({ kind, externalId: id }) => {
+				const winner = own(meetings?.held, id);
+				return (
+					kind === "meeting" &&
+					winner &&
+					winner.from !== meetings?.from &&
+					winner.at > (meetings?.at ?? 0) &&
+					held.has(id)
+				);
+			})
+			.map((record) => record.externalId),
+	);
+	const good = storable.filter(
+		({ externalId: id }) => !older.has(id) && !unknown.has(id),
+	);
+	const claim = (record: ImportedRecord | undefined) => {
+		if (!meetings || record?.kind !== "meeting") return;
+		const winner = own(meetings.held, record.externalId);
+		if (!winner || winner.from === meetings.from || meetings.at >= winner.at)
+			// Plain assignment would set the prototype for an id of `__proto__`.
+			Object.defineProperty(meetings.held, record.externalId, {
+				value: { from: meetings.from, at: meetings.at },
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+	};
+
+	const done = new Map<string, Sent>();
+	const sending = new Map<
+		string,
+		{ record: ImportedRecord; full: Sent; unsent: number }
+	>();
 	const units: ImportedRecord[] = [];
-	let refused = 0;
 	const unordered = new Set<string>();
 
-	for (const record of file.records) {
+	for (const record of good) {
 		const id = record.externalId;
 		const now = digest(record);
-		const sent = before.records[id];
+		const sent = own(before.records, id);
 		const there = held.get(id);
-		const has = (part: ImportedRecord["parts"][number]) =>
-			there?.[part.externalId] !== undefined;
+		const ours = copies(record.parts);
+		const has = (part: Part) => own(there, part.externalId) !== undefined;
+		// Stored differently, and not a version already accepted.
+		const stale = (part: Part) => {
+			const theirs = own(there, part.externalId);
+			const text = ours.get(part.externalId)?.text ?? part.text;
+			return (
+				theirs !== undefined &&
+				theirs !== hash(clean(text)) &&
+				theirs !== own(sent?.kept, part.externalId)
+			);
+		};
 		// A meeting's batch replaces it, so parts it has lost must be sent too.
 		const extra =
 			record.kind === "meeting" &&
 			record.parts.length > 0 &&
-			Object.keys(there ?? {}).length !== record.parts.length;
-		if (there && sent?.digest === now && record.parts.every(has) && !extra) {
-			memory.records[id] = sent;
+			Object.keys(there ?? {}).length !== ours.size;
+		if (
+			there &&
+			sent?.digest === now &&
+			record.parts.every((part) => has(part) && !stale(part)) &&
+			!extra
+		) {
+			done.set(id, sent);
+			claim(record);
 			continue;
 		}
 		const whole = fits(record);
@@ -176,16 +371,8 @@ export async function send(
 			refused++;
 			continue;
 		}
-		sending.set(id, {
-			digest: now,
-			...(!whole && {
-				parts: Object.fromEntries(
-					record.parts.map((part) => [part.externalId, look(part)]),
-				),
-			}),
-		});
-		if (whole) units.push(record);
-		else {
+		let parts = record.parts;
+		if (!whole) {
 			// New parts are appended: nothing puts one before those stored.
 			const stored = record.parts.map(has);
 			if (
@@ -193,46 +380,153 @@ export async function send(
 				stored.indexOf(false) < stored.lastIndexOf(true)
 			)
 				unordered.add(id);
-			const changed = record.parts.filter(
-				(part) => !has(part) || sent?.parts?.[part.externalId] !== look(part),
+			parts = record.parts.filter(
+				(part) =>
+					!has(part) ||
+					own(sent?.parts, part.externalId) !== look(part) ||
+					stale(part),
 			);
-			units.push(...pieces(record, changed));
 		}
+		if (sent?.parts)
+			done.set(id, { digest: "", parts: sent.parts, kept: sent.kept });
+		sending.set(id, {
+			record,
+			full: { digest: now, ...(!whole && { parts: looks(record.parts) }) },
+			unsent: parts.length,
+		});
+		units.push(...(whole ? [record] : pieces(record, parts)));
 	}
 
-	const failed = new Set<string>();
-	await deliver(
-		batches(units, (record) => record.parts.length),
-		(records) =>
-			call("import_records", { source_kind: kind, records, notes: [] }),
-		(record) => failed.add(record.externalId),
-		// Once a piece is refused, sending later ones would misorder the rest.
-		(record) => failed.has(record.externalId),
-	);
-	refused += failed.size;
-	for (const [id, sent] of sending)
-		if (!failed.has(id)) memory.records[id] = sent;
+	const snapshot = (): Memory => ({
+		records: { ...before.records, ...Object.fromEntries(done) },
+		...(before.notes && { notes: before.notes }),
+	});
+	const confirmed = new Set<string>();
+	const rejected = new Set<string>();
+	const slow = new Set<string>();
+	/** Records whose own fields the database has taken, apart from any message. */
+	const sound = new Set<string>();
+	const records = (batch: ImportedRecord[]) =>
+		ask("import_records", { source_kind: kind, records: batch, notes: [] });
 
-	const notes = file.notes.length ? digest(file.notes) : undefined;
+	await deliver(
+		batches(
+			units,
+			() => 1,
+			(record) => record.parts.length,
+		),
+		{
+			async send(batch) {
+				await records(batch);
+				for (const { externalId: id, parts } of batch) {
+					const state = sending.get(id);
+					if (!state) continue;
+					state.unsent -= parts.length;
+					confirmed.add(id);
+					done.set(
+						id,
+						state.unsent
+							? {
+									digest: "",
+									parts: { ...done.get(id)?.parts, ...looks(parts) },
+									kept: done.get(id)?.kept,
+								}
+							: state.full,
+					);
+					claim(state.record);
+				}
+				keep(snapshot());
+			},
+			// Narrows a failure down to the message at fault. A meeting cannot be split.
+			async split(record) {
+				const { externalId: id, parts } = record;
+				if (record.kind === "meeting" || parts.length < 2) return [];
+				// First, whether the fault is in the record itself.
+				if (!sound.has(id))
+					try {
+						await records([{ ...record, parts: [] }]);
+						sound.add(id);
+					} catch (error) {
+						return failure(error);
+					}
+				return halves(parts).map((half) => ({ ...record, parts: half }));
+			},
+			leaveOut(record, why) {
+				(why instanceof TooSlow ? slow : rejected).add(record.externalId);
+			},
+			// What follows a slow message waits with it, to arrive in order.
+			skip: (record) => slow.has(record.externalId),
+		},
+	);
+	refused += rejected.size;
+	// A chat can have one message refused and others still waiting.
+	later += slow.size;
+
+	// What the database holds now, so that a difference it keeps is sent once.
+	const after = await stored(ask, kind, [...confirmed]);
+	for (const [id, theirs] of after.held) {
+		const sent = done.get(id);
+		const record = sending.get(id)?.record;
+		if (!sent || !record) continue;
+		const kept = [...copies(record.parts)].flatMap(([part, { text }]) => {
+			const stored = own(theirs, part);
+			return (!sent.parts || own(sent.parts, part)) &&
+				stored !== undefined &&
+				stored !== hash(clean(text))
+				? [[part, stored] as const]
+				: [];
+		});
+		done.set(id, {
+			...sent,
+			kept: kept.length ? Object.fromEntries(kept) : undefined,
+		});
+	}
+	if (confirmed.size) keep(snapshot());
+
+	// A note's pages go in one call: a later page missing from it counts as gone.
+	const paged = new Map<string, ImportedNote[]>();
+	for (const note of notable) {
+		if (older.has(note.recordExternalId ?? "")) continue;
+		const name = note.externalId.replace(/:\d+$/, "");
+		const key = JSON.stringify([note.recordExternalId, name]);
+		paged.set(key, [...(paged.get(key) ?? []), note]);
+	}
+	const all = [...paged.values()];
+	const notes = all.length ? digest(all) : undefined;
+	// A record the database lacked means its notes may be missing too.
+	const lacked = good.some((record) => !held.has(record.externalId));
+	let wrote = false;
 	let unsaved = 0;
-	if (notes && notes !== before.notes) {
+	if (notes && (notes !== before.notes || lacked)) {
 		await deliver(
-			batches(file.notes, () => 0),
-			(batch) =>
-				call("import_records", {
-					source_kind: kind,
-					records: [],
-					notes: batch,
-				}),
-			() => unsaved++,
+			batches(all, (pages) => pages.length),
+			{
+				async send(batch) {
+					await ask("import_records", {
+						source_kind: kind,
+						records: [],
+						notes: batch.flat(),
+					});
+					wrote = true;
+				},
+				leaveOut(_, why) {
+					unsaved++;
+					if (why instanceof TooSlow) later++;
+					else refused++;
+				},
+			},
 		);
 	}
-	if (notes && !unsaved) memory.notes = notes;
 
 	return {
-		memory,
-		refused: refused + unsaved,
-		misplaced: [...unordered].filter((id) => !failed.has(id)).length,
-		saved: units.length > 0 || (!!notes && notes !== before.notes),
+		memory: {
+			records: Object.fromEntries(done),
+			...(notes && !unsaved && { notes }),
+		},
+		refused,
+		later,
+		misplaced: [...unordered].filter((id) => !rejected.has(id) && !slow.has(id))
+			.length,
+		saved: confirmed.size > 0 || wrote,
 	};
 }

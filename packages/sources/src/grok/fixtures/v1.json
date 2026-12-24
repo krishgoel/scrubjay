@@ -1,0 +1,83 @@
+{
+	"conversations": [
+		{
+			"conversation": {
+				"id": "g-hives",
+				"title": "Hives",
+				"create_time": "2026-03-08T09:00:00.000000Z",
+				"modify_time": "2026-03-08T09:05:00.000000Z"
+			},
+			"responses": [
+				{
+					"response": {
+						"_id": "r2",
+						"conversation_id": "g-hives",
+						"sender": "ASSISTANT",
+						"create_time": {
+							"$date": {
+								"$numberLong": "1772960405000"
+							}
+						},
+						"message": "Every week in spring.<grok:render card_id=\"c1\" type=\"render_inline_citation\"><argument name=\"citation_id\">1</argument></grok:render>",
+						"thinking_trace": "private reasoning"
+					},
+					"share_link": null
+				},
+				{
+					"response": {
+						"_id": "r1",
+						"conversation_id": "g-hives",
+						"sender": "human",
+						"create_time": {
+							"$date": {
+								"$numberLong": "1772960400000"
+							}
+						},
+						"message": "How often do I check a hive?",
+						"file_attachments": ["f1"]
+					},
+					"share_link": null
+				},
+				{
+					"response": {
+						"_id": "r3",
+						"conversation_id": "g-hives",
+						"sender": "human",
+						"create_time": {
+							"$date": {
+								"$numberLong": "1772960409000"
+							}
+						},
+						"message": ""
+					},
+					"share_link": null
+				},
+				{
+					"response": {
+						"_id": "r4",
+						"conversation_id": "g-hives",
+						"sender": "narrator",
+						"create_time": {
+							"$date": {
+								"$numberLong": "1772960409500"
+							}
+						},
+						"message": "Meanwhile"
+					},
+					"share_link": null
+				}
+			]
+		},
+		{
+			"conversation": {
+				"id": "g-empty",
+				"title": "Nothing yet",
+				"create_time": "2026-03-09T09:00:00Z"
+			},
+			"responses": []
+		}
+	],
+	"projects": [],
+	"tasks": [],
+	"media_posts": []
+}
