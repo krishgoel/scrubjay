@@ -18,6 +18,9 @@ import { createConnect } from "./connect/index.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { createSettings } from "./settings.ts";
+import { createSync } from "./sync/app.ts";
+import { spawnReader } from "./sync/electron.ts";
+import { createReader } from "./sync/reader.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -73,9 +76,21 @@ async function start() {
 		store: createStore(app.getPath("userData"), safeStorage),
 		config,
 		openBrowser: (url) => shell.openExternal(url),
-		onChange: (state) => windows.emit("auth.changed", state),
+		onChange: (state) => {
+			windows.emit("auth.changed", state);
+			if (state.signedIn) sync.start();
+		},
 	});
 	app.on("will-quit", account.cancel);
+	const sync = createSync({
+		home: app.getPath("home"),
+		data: app.getPath("userData"),
+		email: () => account.state().email,
+		call: database(account.send).call,
+		emit: (name, value) => windows.emit(name, value),
+		reader: createReader({ spawn: spawnReader }),
+	});
+	app.on("will-quit", sync.stop);
 	// One box at a time: a page can send links as fast as it likes.
 	let telling = false;
 	const approval = createApproval({
@@ -100,6 +115,7 @@ async function start() {
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(database(account.send)),
+		...sync.handlers,
 		...approval.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
@@ -146,9 +162,15 @@ async function start() {
 			input,
 		),
 	);
+	// A choice in the menu is a person's own.
 	const tray = createTray(windows, (name, input) =>
-		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
+		bridge(
+			{ url: `${APP_ORIGIN}/`, isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		),
 	);
+	sync.start();
 
 	openLink = (url) => void approval.open(url);
 	for (const url of early.splice(0)) openLink(url);

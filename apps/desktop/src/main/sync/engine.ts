@@ -79,6 +79,8 @@ export function createEngine({
 	const waits = new Map<string, { gap: number; until: number }>();
 	/** Sources asked for again while their pass was under way. */
 	const wanted = new Set<Watched>();
+	/** Being turned on: still off until that has been saved. */
+	const enabling = new Set<Watched>();
 	let stopped = false;
 
 	/** Listings under way. A stuck disk must not be asked twice over. */
@@ -106,7 +108,8 @@ export function createEngine({
 	async function pass(who: string, kind: Watched, asked: boolean) {
 		const source = state.source(who, kind);
 		const goOn = () => {
-			if (stopped || source.paused || account() !== who) throw new Halted();
+			if (stopped || source.paused || enabling.has(kind) || account() !== who)
+				throw new Halted();
 		};
 		// Looked at before every call: a long file takes several.
 		let answers = 0;
@@ -236,7 +239,7 @@ export function createEngine({
 			}
 			progress({ kind, read: ++count, done: false });
 			if (Date.now() - saved > SAVE_EVERY) {
-				await state.save();
+				await save();
 				saved = Date.now();
 			}
 		}
@@ -255,10 +258,19 @@ export function createEngine({
 		progress({ kind, read: count, done: true });
 	}
 
+	/** A write that fails is this Mac's trouble, not the library's. */
+	const save = () =>
+		state.save().catch(() => {
+			throw new UserError(
+				"Couldn't save on this Mac. Check that the disk isn't full.",
+			);
+		});
+
 	async function run(who: string, kind: Watched, asked: boolean) {
 		const key = JSON.stringify([who, kind]);
 		try {
 			await pass(who, kind, asked);
+			await save();
 			waits.delete(key);
 		} catch (error) {
 			// Not errors to show: there is another pass for whoever wants one.
@@ -279,8 +291,9 @@ export function createEngine({
 						: "Can't reach your library. Trying again.";
 			}
 			progress({ kind, read: 0, done: true });
+			// Already said, if this is what failed.
+			await state.save().catch(() => {});
 		}
-		await state.save();
 	}
 
 	/** `asked` is the owner's "Sync now": it retries failures and skips waits. */
@@ -293,8 +306,8 @@ export function createEngine({
 		const who = account();
 		const key = JSON.stringify([who, kind]);
 		const waiting = !asked && now() < (waits.get(key)?.until ?? 0);
-		if (stopped || !who || waiting || state.source(who, kind).paused)
-			return Promise.resolve();
+		const off = enabling.has(kind) || (who && state.source(who, kind).paused);
+		if (stopped || !who || waiting || off) return Promise.resolve();
 		const next = run(who, kind, asked)
 			.finally(() => running.delete(kind))
 			.then(() =>
@@ -313,8 +326,22 @@ export function createEngine({
 			const who = account();
 			// Pausing reaches every account; turning on, only the one signed in.
 			if (paused) state.pauseAll(kind);
-			if (who) state.source(who, kind).paused = paused;
-			await state.save();
+			if (!who) return state.save();
+			const source = state.source(who, kind);
+			source.paused = paused;
+			const watched = kind as Watched;
+			if (!paused) enabling.add(watched);
+			try {
+				await state.save();
+			} catch (error) {
+				// What could not be saved as on stays off.
+				source.paused = true;
+				// An earlier write may have put it on the disk as on.
+				await state.save().catch(() => {});
+				throw error;
+			} finally {
+				enabling.delete(watched);
+			}
 		},
 		sources(): DesktopOutput<"sources.list">["sources"] {
 			const who = account();
