@@ -57,7 +57,7 @@
 		--accent-soft: oklch(0.64 0.17 256 / 18%);
 		--accent-text: oklch(0.83 0.09 252);
 		--danger: oklch(0.68 0.18 25);
-		--danger-text: oklch(0.83 0.09 22);
+		--danger-text: oklch(0.85 0.08 22);
 		--backdrop: oklch(0 0 0 / 45%);
 		--shadow: 0 0 0 0.5px oklch(1 0 0 / 14%), 0 16px 48px oklch(0 0 0 / 50%);
 		color-scheme: dark;
@@ -103,6 +103,12 @@ body {
 	-webkit-font-smoothing: antialiased;
 	user-select: none;
 	cursor: default;
+}
+
+/* An opaque scrollbar track would cut a stripe out of the clear window. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--line) transparent;
 }
 
 ::selection {
@@ -257,5 +263,38 @@ body {
 		border-radius: 0.4rem;
 		background: var(--surface);
 		font-family: var(--font-mono);
+	}
+}
+
+@layer components {
+	.list-row {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.6rem 0.75rem;
+	}
+
+	/* The sheet that asks before an AI is let in. */
+	/* Opaque: nothing behind may show through what is being agreed to. */
+	.sheet {
+		background: light-dark(#fafafa, #222);
+		box-shadow: var(--shadow);
+	}
+
+	.sheet::backdrop {
+		background: var(--backdrop);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.sheet[open] {
+		animation: sheet-in 160ms ease-out;
+	}
+}
+
+@keyframes sheet-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.99);
 	}
 }

@@ -24,6 +24,12 @@ export const sourceKind = z.enum([
 ]);
 export const recordKind = z.enum(["meeting", "conversation"]);
 export const origin = z.enum(["main", "routine", "meeting"]);
+/**
+ * A line of its own in the daily routine's prompt. A session that has it and
+ * fetches the routine's work is `routine`, so the routine never reads its own
+ * chats. Changing it un-marks older sessions.
+ */
+export const ROUTINE_MARKER = "[scrubjay:routine]";
 export const partRole = z.enum(["user", "assistant", "speaker"]);
 export const timestamp = z.iso.datetime({ offset: true });
 /** Links are opened on click, so no `javascript:` or `file:`. */

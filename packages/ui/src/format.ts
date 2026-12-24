@@ -39,3 +39,28 @@ export function ago(time: string, now: Date) {
 	if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h ago`;
 	return `${Math.floor(minutes / 60 / 24)}d ago`;
 }
+
+export const timeOfDay = (time: string) =>
+	new Date(time).toLocaleTimeString(undefined, {
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+
+/** "Today", "Yesterday", or the date. `day` is `YYYY-MM-DD`. */
+export function dayName(day: string, now: Date) {
+	const yesterday = new Date(now);
+	yesterday.setDate(now.getDate() - 1);
+	if (day === dayKey(now)) return "Today";
+	if (day === dayKey(yesterday)) return "Yesterday";
+	const date = new Date(`${day}T12:00:00`);
+	return date.toLocaleDateString(undefined, {
+		weekday: "long",
+		day: "numeric",
+		month: "long",
+		...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }),
+	});
+}
+
+/** A note's or memory's `written_by`, for people. */
+export const writerName = (writtenBy: string) =>
+	({ owner: "you", routine: "your routine" })[writtenBy] ?? writtenBy;
