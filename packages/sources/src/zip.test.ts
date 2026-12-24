@@ -1,6 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	mkdtempSync,
+	openSync,
+	rmSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildZip, type TestEntry } from "./testing/zip.ts";
@@ -31,6 +38,26 @@ test("reads entries by file name, ignoring the path", () => {
 	expect(entries[0]?.read().toString()).toBe("[1]");
 });
 
+test("an end-record signature inside the comment is not the end record", () => {
+	const comment = Buffer.from("see PK\x05\x06 above, and more words after it");
+	const bytes = buildZip([{ name: "a.json", data: "[1]" }]);
+	bytes.writeUInt16LE(comment.length, bytes.length - 2);
+	expect(readAll(Buffer.concat([bytes, comment])).map(String)).toEqual(["[1]"]);
+});
+
+test("65,535 entries need no 64-bit record", () => {
+	const entries = Array.from({ length: 0xffff }, () => ({
+		name: "a",
+		data: "",
+	}));
+	expect(zip(...entries)).toHaveLength(0xffff);
+});
+
+test("JSON that would expand into too many values is refused unparsed", () => {
+	const bomb = Buffer.alloc(90_000_003, "{},");
+	expect(() => parseJson(bomb)).toThrow(/^JSON has too many values$/);
+});
+
 test("skips symlinks", () => {
 	expect(
 		zip({ name: "link.json", data: "/etc/hosts", claim: { mode: 0o120777 } }),
@@ -50,12 +77,29 @@ describe("refuses a hostile archive", () => {
 		["a header past the end", [{ claim: { offset: 10_000 } }], "truncated"],
 		["data past the end", [{ claim: { compressed: 100 } }], "truncated"],
 		["more data than declared", [{ claim: { size: 2 } }], "decompressed"],
+		["an encrypted entry", [{ claim: { flags: 1 } }], "encrypted"],
+		["an unknown compression", [{ claim: { method: 12 } }], "unsupported"],
 	];
 	test.each(hostile)("%s", (_, entries, error) => {
 		const bytes = buildZip(
 			entries.map((entry) => ({ name: "a.json", data: "[1,2,3]", ...entry })),
 		);
 		expect(() => readAll(bytes)).toThrow(error);
+	});
+
+	test("an entry whose packed bytes are over the size cap", () => {
+		const gap = 600_000_000;
+		const bytes = buildZip([
+			{ name: "a.json", data: "[1]", claim: { compressed: gap, offset: gap } },
+		]);
+		const end = bytes.length - 22;
+		bytes.writeUInt32LE(bytes.readUInt32LE(end + 16) + gap, end + 16);
+		const path = join(directory, "sparse.zip");
+		// A sparse file: it claims the space without using it.
+		const file = openSync(path, "w");
+		writeSync(file, bytes, 0, bytes.length, gap);
+		closeSync(file);
+		expect(() => listZip(path)[0]?.read()).toThrow("too large");
 	});
 
 	test("too many entries", () => {
