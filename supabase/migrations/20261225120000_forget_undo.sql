@@ -11,8 +11,9 @@ create table private.done (
 alter table private.done enable row level security;
 alter table private.done force row level security;
 
--- Deletes the memory, its history, its evidence and its log, and with them the changes to it that wait or were
--- rejected, which repeat its words. One the owner approved in its place is its own memory and stays.
+-- Deletes the memory, its history, its evidence and its log. What it replaced, all the way back, is its history
+-- and goes too, unless another approved memory replaces that as well. So do the changes to any of these that
+-- were not approved as new words, which repeat theirs. One approved in the memory's place stays.
 create function public.forget_memory(memory_id text, version int) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -35,8 +36,21 @@ begin
   if stored.version is distinct from forget_memory.version then
     raise sqlstate 'PT409' using message = 'That memory has changed.';
   end if;
+  -- A link counts once approved: a proposal never takes what it wanted to change with it.
+  with recursive chain (id) as (
+    select stored.id
+    union
+    select o.id from chain c
+      join public.memories m on m.id = c.id
+      join public.memories o on o.id = m.replaces and o.owner_id = owner and o.status = 'replaced'
+    where exists (select 1 from public.operations a
+        where a.owner_id = owner and a.target_id = m.id and a.action = 'approve')
+      and not exists (select 1 from public.memories x
+        join public.operations a on a.owner_id = x.owner_id and a.target_id = x.id and a.action = 'approve'
+        where x.owner_id = owner and x.replaces = o.id and x.id <> m.id)
+  )
   select array_agg(m.id) into gone from public.memories m
-    where m.owner_id = owner and (m.id = stored.id or (m.replaces = stored.id
+    where m.owner_id = owner and (m.id in (select c.id from chain c) or (m.replaces in (select c.id from chain c)
       and not exists (select 1 from public.memory_versions v where v.memory_id = m.id and v.approved)));
   delete from public.operations o where o.owner_id = owner and o.target_type = 'memory' and o.target_id = any (gone);
   delete from public.memories m where m.owner_id = owner and m.id = any (gone);
