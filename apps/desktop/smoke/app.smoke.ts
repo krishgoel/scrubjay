@@ -33,6 +33,8 @@ test("the built app keeps its page boxed in", async () => {
 		scriptedSave: "Not allowed.",
 		space: { saved: ["ran"], opened: [] },
 		loginItems: 0,
+		spaceElsewhere: ["Not allowed.", "Not allowed."],
+		question: ["Look at the change first."],
 		"body reduce light": "rgb(255, 255, 255)",
 		"body reduce dark": "rgb(30, 30, 30)",
 		"body no-preference dark": "rgba(0, 0, 0, 0)",

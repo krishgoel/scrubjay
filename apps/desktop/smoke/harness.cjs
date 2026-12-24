@@ -253,6 +253,22 @@ async function probe() {
 	};
 	result.loginItems = loginItems;
 
+	// Space saves settings and nothing else; a click reaches the real describer.
+	const ask = `window.answers = []; const b = document.getElementById("probe");
+		const say = (p) => p.then(() => answers.push("ran"), (e) => answers.push(e.message));
+		b.onclick = () => { say(window.scrubjay.call("app.openWindow", {})); say(window.scrubjay.call("connect.applyInstructions", { target: "codex" })); };
+		b.focus()`;
+	await js(ask);
+	for (const type of ["keyDown", "keyUp"])
+		page.sendInputEvent({ type, keyCode: "Space" });
+	await sleep(500);
+	result.spaceElsewhere = await js("return window.answers.sort()");
+	await js(
+		`window.answers = []; document.getElementById("probe").onclick = () => window.scrubjay.call("connect.applyInstructions", { target: "codex" }).then(() => answers.push("ran"), (e) => answers.push(e.message))`,
+	);
+	await click();
+	result.question = await js("return window.answers");
+
 	for (const [media, scheme] of [
 		["reduce", "light"],
 		["reduce", "dark"],
@@ -334,7 +350,9 @@ async function probe() {
 	result.screens.dropdown = await heading();
 	for (const signedIn of [false, true]) {
 		page.send("scrubjay:event:auth.changed", { signedIn, email: null });
-		result.screens[signedIn ? "signedIn" : "signedOut"] = (await text()).includes("Continue with ChatGPT");
+		result.screens[signedIn ? "signedIn" : "signedOut"] = (
+			await text()
+		).includes("Continue with ChatGPT");
 	}
 	result.screens.blocked = await js("return window.blocked");
 
