@@ -9,6 +9,7 @@ const id = (prefix: string, n: number) =>
 	`${prefix}_${n.toString(16).padStart(12, "0")}`;
 const at = "2026-03-01T10:00:00+00:00";
 const CHANGED = "It changed since you opened it.";
+const run = id("run", 1);
 
 const memory = (n: number, version = 1) => ({
 	id: id("mem", n),
@@ -25,9 +26,42 @@ const memory = (n: number, version = 1) => ({
 	created_at: at,
 	updated_at: at,
 });
+const operation = (
+	n: number,
+	type: "memory" | "note",
+	target: number,
+	to_version: number,
+) => ({
+	id: n,
+	run_id: run,
+	target_type: type,
+	target_id: id(type === "memory" ? "mem" : "note", target),
+	to_version,
+});
+
 function app() {
 	const tables = {
+		// The second was edited after the run.
 		memories: [memory(1, 2), memory(2, 5)],
+		notes: [{ id: id("note", 1), version: 3 }],
+		runs: [{ id: run, status: "done", started_at: at }],
+		// Note 1 was changed twice in the run; it counts once.
+		operations: [
+			operation(1, "memory", 1, 2),
+			operation(2, "memory", 2, 2),
+			operation(3, "note", 1, 2),
+			operation(4, "note", 1, 3),
+			// Forgotten since: in neither count.
+			operation(5, "memory", 9, 1),
+			// A meeting the run skipped: nothing to undo.
+			{
+				id: 6,
+				run_id: run,
+				target_type: "record",
+				target_id: id("rec", 1),
+				to_version: null,
+			},
+		],
 	};
 	const fake = fakePostgrest(tables, 2);
 	const sent: [string, Row][] = [];
@@ -45,6 +79,7 @@ function app() {
 			);
 		if (name === "forget_memory")
 			tables.memories = tables.memories.filter((m) => m.id !== args.memory_id);
+		if (name === "undo_run") (tables.runs[0] as Row).status = "undone";
 		if (name === "approve_memory")
 			Object.assign(tables.memories[0] as Row, { status: "active" });
 		if (losing) {
@@ -150,6 +185,35 @@ test("stored text can't dress up the question", () => {
 	// Joiners are part of how Hindi and emoji are written.
 	expect(plain("क्\u200Dष")).toBe("क्\u200Dष");
 	expect(plain("🙂".repeat(400))).toBe(`${"🙂".repeat(300)}…`);
+});
+
+test("undo says how many items it changes and how many it leaves", async () => {
+	const { ask, questions, sent, changes } = app();
+	expect((await ask("runs.undo", { id: run })).ok).toBe(true);
+	expect(questions[0]?.detail).toContain("2 items will be undone.");
+	expect(questions[0]?.detail).toContain("1 changed since will be left alone.");
+	expect(sent).toEqual([["undo_run", { run_id: run }]]);
+	expect(changes()).toBe(1);
+});
+
+test("a run is not undone twice, and needs a real click", async () => {
+	const { ask, sent, questions, lose, changes } = app();
+	expect((await ask("runs.undo", { id: run }, false)).ok).toBe(false);
+	expect(questions).toEqual([]);
+	lose();
+	await ask("runs.undo", { id: run });
+	expect(await ask("runs.undo", { id: run })).toEqual({
+		ok: false,
+		error: "That run is already undone.",
+	});
+	expect([sent.length, changes()]).toEqual([1, 1]);
+});
+
+test("a run with nothing left to undo asks nothing", async () => {
+	const { ask, tables, questions } = app();
+	for (const item of [...tables.memories, ...tables.notes]) item.version = 9;
+	expect((await ask("runs.undo", { id: run })).ok).toBe(false);
+	expect(questions).toEqual([]);
 });
 
 test("keeping a proposal asks first, with main's copy of it", async () => {

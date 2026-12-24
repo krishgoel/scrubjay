@@ -96,49 +96,50 @@ function byTime(parts: Row[]) {
 	);
 }
 
-export function reads(library: Library): Handlers {
-	/**
-	 * Rows in key order, continuing from the last key until a page comes back empty:
-	 * a server may give fewer than asked, and an offset would shift if rows changed.
-	 */
-	async function walk(
-		table: Table,
-		params: Record<string, string>,
-		key: readonly string[],
-		direction: "gt" | "lt",
-		{ from = {}, enough = Number.POSITIVE_INFINITY } = {},
-	) {
-		const rows: Row[] = [];
-		const way = direction === "gt" ? "asc" : "desc";
-		let next: Record<string, string> = from;
-		while (rows.length < enough) {
-			const page = await library.select(table, {
-				...params,
-				...next,
-				order: key.map((column) => `${column}.${way}`).join(),
-				...(Number.isFinite(enough)
-					? { limit: String(enough - rows.length) }
-					: {}),
-			});
-			const last = page.at(-1);
-			if (!last) break;
-			// Spreading a very large page into `push` overflows the stack.
-			for (const row of page) rows.push(row);
-			const values = key.map((column) => last[column] as string | number);
-			const moved = after(key, values, direction);
-			// Or a server that ignores the filter would be read forever.
-			if (JSON.stringify(moved) === JSON.stringify(next))
-				throw new Error("The read didn't move.");
-			next = moved;
-		}
-		return rows;
+/**
+ * Rows in key order, continuing from the last key until a page comes back empty:
+ * a server may give fewer than asked, and an offset would shift if rows changed.
+ */
+export async function walk(
+	library: Library,
+	table: Table,
+	params: Record<string, string>,
+	key: readonly string[],
+	direction: "gt" | "lt",
+	{ from = {}, enough = Number.POSITIVE_INFINITY } = {},
+) {
+	const rows: Row[] = [];
+	const way = direction === "gt" ? "asc" : "desc";
+	let next: Record<string, string> = from;
+	while (rows.length < enough) {
+		const page = await library.select(table, {
+			...params,
+			...next,
+			order: key.map((column) => `${column}.${way}`).join(),
+			...(Number.isFinite(enough)
+				? { limit: String(enough - rows.length) }
+				: {}),
+		});
+		const last = page.at(-1);
+		if (!last) break;
+		// Spreading a very large page into `push` overflows the stack.
+		for (const row of page) rows.push(row);
+		const values = key.map((column) => last[column] as string | number);
+		const moved = after(key, values, direction);
+		// Or a server that ignores the filter would be read forever.
+		if (JSON.stringify(moved) === JSON.stringify(next))
+			throw new Error("The read didn't move.");
+		next = moved;
 	}
+	return rows;
+}
 
+export function reads(library: Library): Handlers {
 	/**
 	 * Every match. It walks a column that never changes; sort the result afterwards.
 	 */
 	const all = (table: Table, params: Record<string, string>, column = "id") =>
-		walk(table, params, [column], "gt");
+		walk(library, table, params, [column], "gt");
 
 	async function one(table: Table, params: Record<string, string>) {
 		const [row] = await library.select(table, params);
@@ -166,7 +167,7 @@ export function reads(library: Library): Handlers {
 						"lt",
 					);
 		for (;;) {
-			const found = await walk(table, query, key, "lt", {
+			const found = await walk(library, table, query, key, "lt", {
 				from,
 				enough: PAGE + 1,
 			});

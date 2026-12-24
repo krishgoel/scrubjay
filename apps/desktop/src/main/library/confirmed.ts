@@ -1,6 +1,6 @@
 import { type Describers, type Handlers, UserError } from "../bridge.ts";
-import { Conflict, type Library } from "./database.ts";
-import { MEMORY } from "./reads.ts";
+import { Conflict, type Library, type Row } from "./database.ts";
+import { MEMORY, walk } from "./reads.ts";
 
 const CHANGED = "It changed since you opened it.";
 
@@ -39,19 +39,65 @@ export function confirmed(library: Library, changed: () => void) {
 	}
 
 	/** The row the question is about. If it's gone, open screens should know. */
-	async function still(id: string) {
-		const [row] = await library.select("memories", {
-			select: MEMORY,
-			id: `eq.${id}`,
-		});
+	async function still(table: "memories" | "runs", id: string, select: string) {
+		const [row] = await library.select(table, { select, id: `eq.${id}` });
 		if (row) return row;
 		changed();
 		throw new UserError("That isn't in your library.");
 	}
 
+	/** How many of a run's items are as it left them, and how many aren't. */
+	async function count(run: string) {
+		const operations = await walk(
+			library,
+			"operations",
+			{ select: "id,target_type,target_id,to_version", run_id: `eq.${run}` },
+			["id"],
+			"gt",
+		);
+		// The version the run last gave each item.
+		const left = new Map<string, number>();
+		for (const { target_id, to_version } of operations)
+			left.set(
+				target_id as string,
+				Math.max(left.get(target_id as string) ?? 0, to_version as number),
+			);
+		const found: Row[] = [];
+		for (const [type, table] of [
+			["memory", "memories"],
+			["note", "notes"],
+		] as const) {
+			const ids = [
+				...new Set(
+					operations
+						.filter((operation) => operation.target_type === type)
+						.map((operation) => operation.target_id),
+				),
+			];
+			// A few at a time, to keep the address short.
+			for (let i = 0; i < ids.length; i += 100)
+				found.push(
+					...(await walk(
+						library,
+						table,
+						{
+							select: "id,version",
+							and: `(id.in.(${ids.slice(i, i + 100).join()}))`,
+						},
+						["id"],
+						"gt",
+					)),
+				);
+		}
+		const same = found.filter(
+			(item) => item.version === left.get(`${item.id}`),
+		);
+		return { undone: same.length, kept: found.length - same.length };
+	}
+
 	const describe: Describers = {
 		"memories.forget": async ({ id, version }) => {
-			const memory = await still(id);
+			const memory = await still("memories", id, MEMORY);
 			if (memory.version !== version) stale();
 			return {
 				message: "Forget this memory?",
@@ -60,7 +106,7 @@ export function confirmed(library: Library, changed: () => void) {
 			};
 		},
 		"memories.approve": async ({ id, version }) => {
-			const memory = await still(id);
+			const memory = await still("memories", id, MEMORY);
 			// A lost answer, sent again: it is one version on and already kept.
 			if (memory.version === version + 1 && memory.status === "active") {
 				changed();
@@ -74,11 +120,34 @@ export function confirmed(library: Library, changed: () => void) {
 				action: "Keep",
 			};
 		},
+		"runs.undo": async ({ id }) => {
+			const run = await still("runs", id, "status,started_at");
+			if (run.status === "undone") {
+				changed();
+				throw new UserError("That run is already undone.");
+			}
+			const { undone, kept } = await count(id);
+			if (!undone)
+				throw new UserError(
+					"Everything that run changed has changed since, so there's nothing to undo.",
+				);
+			const items = undone === 1 ? "1 item" : `${undone} items`;
+			const after = kept ? ` ${kept} changed since will be left alone.` : "";
+			return {
+				message: "Undo this routine run?",
+				detail: `The run of ${new Date(run.started_at as string).toLocaleString()}. ${items} will be undone.${after}`,
+				action: "Undo",
+			};
+		},
 	};
 
 	const handlers: Handlers = {
 		"memories.forget": async ({ id, version }) => {
 			await change("forget_memory", { memory_id: id, version });
+			return {};
+		},
+		"runs.undo": async ({ id }) => {
+			await change("undo_run", { run_id: id });
 			return {};
 		},
 		"memories.approve": async ({ id, version }) => {

@@ -34,6 +34,7 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"memories.forget",
 	// Keeping a proposal can turn on an instruction an AI suggested.
 	"memories.approve",
+	"runs.undo",
 	"connect.applyInstructions",
 ]);
 
