@@ -229,6 +229,21 @@ test("something forgotten after a lost answer can be written again", async () =>
 	expect(tables.memories).toHaveLength(2);
 });
 
+test("only so many unanswered saves are remembered", async () => {
+	const { ask, sent, lose } = app();
+	const failed = async (n: number) => {
+		lose("rpc/");
+		await ask("memories.save", { ...fresh, statement: `Invented ${n}` });
+		return sent.at(-1)?.request_id;
+	};
+	const ids = [];
+	for (let n = 0; n <= 100; n++) ids.push(await failed(n));
+	// The latest is still recognised; the oldest has made room.
+	expect(await failed(100)).toBe(ids[100] as string);
+	expect(await failed(1)).toBe(ids[1] as string);
+	expect(await failed(0)).not.toBe(ids[0] as string);
+});
+
 test("a stale save says so, and nothing is announced", async () => {
 	const { ask, tables, changes } = app();
 	const stale = await ask("memories.save", { ...edit, version: 7 });
