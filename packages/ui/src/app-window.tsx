@@ -83,7 +83,7 @@ export function AppWindow({
 		<button
 			key={label}
 			type="button"
-			className="row aria-[current=page]:bg-surface aria-[current=page]:font-semibold"
+			className="row aria-[current=page]:bg-surface-strong aria-[current=page]:font-semibold"
 			aria-current={
 				to.view === list.view &&
 				("id" in to ? "id" in list && to.id === list.id : true)
