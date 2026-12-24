@@ -535,3 +535,11 @@ test("a file with no chats is not asked about", async () => {
 	});
 	expect(state.asked).toEqual([]);
 });
+
+test("chats saved with messages out of order are said", async () => {
+	const { choose, bring } = setup({
+		send: async () => ({ ...done(true), misplaced: 2 }),
+	});
+	const preview = await choose(zip([chat("c")]));
+	expect(await bring(preview?.id)).toMatchObject({ value: { misplaced: 2 } });
+});

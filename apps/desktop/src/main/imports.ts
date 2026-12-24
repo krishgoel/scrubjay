@@ -202,7 +202,9 @@ export function createImports({
 		}
 	}
 
-	async function bring(id: string | undefined): Promise<ImportReport> {
+	async function bring(
+		id: string | undefined,
+	): Promise<{ report: ImportReport; misplaced?: number }> {
 		if (busy) throw new UserError(BUSY);
 		const { who, kind, files, chats } = preview(id);
 		drop();
@@ -264,7 +266,7 @@ export function createImports({
 			const of = (result: string) =>
 				[...results.values()].filter((r) => r === result).length;
 			const unknown = summarize(events).counts.get("unrecognised types");
-			return {
+			const report = {
 				read: chats,
 				added: of("added"),
 				updated: of("updated"),
@@ -273,6 +275,7 @@ export function createImports({
 				notes: 0,
 				unknown: unknown ? { "unrecognised types": unknown } : {},
 			};
+			return { report, ...(sent.misplaced && { misplaced: sent.misplaced }) };
 		} catch (error) {
 			// `send` may see the account change before this does.
 			if (mine !== turn || account() !== who) throw new UserError(STOPPED);
@@ -293,7 +296,7 @@ export function createImports({
 
 	const handlers: Handlers = {
 		"sources.chooseImport": choose,
-		"sources.importFile": async ({ id }) => ({ report: await bring(id) }),
+		"sources.importFile": ({ id }) => bring(id),
 		"sources.cancelImport": async () => {
 			cancel();
 			return {};

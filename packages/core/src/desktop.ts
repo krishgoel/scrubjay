@@ -191,7 +191,11 @@ export const desktopContract = {
 	// Confirmed natively. `id` is optional until the screens send one.
 	"sources.importFile": call(
 		z.strictObject({ id: handle.optional() }),
-		z.strictObject({ report: importReport }),
+		z.strictObject({
+			report: importReport,
+			/** Long chats saved with a message after ones it belongs before. */
+			misplaced: z.int().min(1).optional(),
+		}),
 	),
 	"sources.cancelImport": call(none, none),
 	"connect.info": call(none, z.strictObject({ serverUrl: httpUrl })),
