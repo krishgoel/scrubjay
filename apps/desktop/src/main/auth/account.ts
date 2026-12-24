@@ -316,8 +316,8 @@ export function createAccount(options: {
 		},
 		send,
 		/**
-		 * `revoked` is false if OpenAI or the server never confirmed it, `removed`
-		 * if the sign-in is still saved on this Mac.
+		 * `revoked` is false if OpenAI or the server never confirmed it.
+		 * `removed` is false if the sign-in is still saved on this Mac.
 		 */
 		async signOut() {
 			attempt?.abort();
