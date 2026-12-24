@@ -71,16 +71,14 @@ export function NotePage({
 	const { data, failed, retry } = useLoad(client, load);
 	const action = useAction();
 	// The version the edit started from, so a newer one is never overwritten.
-	const [draft, setDraft, edited] = useDraft<{
+	const [draft, setDraft, edited, saved] = useDraft<{
 		base: Note;
 		title: string;
 		body: string;
 	}>(id);
 	const day = (time: string) => dayName(dayKey(new Date(time)), now);
-	const save = async (base: Note, text: { title: string; body: string }) => {
-		await client.call("notes.save", noteEdit(base, text));
-		setDraft(undefined);
-	};
+	const save = (base: Note, text: { title: string; body: string }) =>
+		client.call("notes.save", noteEdit(base, text));
 	return (
 		<Page onBack={onBack}>
 			{!data && failed && (
@@ -95,7 +93,12 @@ export function NotePage({
 					changed={
 						draft.title !== draft.base.title || draft.body !== draft.base.body
 					}
-					onSave={() => action.run(() => save(draft.base, draft))}
+					onSave={() =>
+						action.run(async () => {
+							await save(draft.base, draft);
+							saved(draft);
+						})
+					}
 					onCancel={() => setDraft(undefined)}
 				>
 					<input

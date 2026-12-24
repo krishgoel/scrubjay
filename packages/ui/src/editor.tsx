@@ -1,19 +1,22 @@
 import { useState } from "react";
-
-/** Unsaved text outlives its page, so leaving by mistake loses nothing. */
-const drafts = new Map<string, unknown>();
+import { dropDraft, keepDraft, readDraft } from "./drafts.ts";
 
 export function useDraft<T>(key: string) {
-	const [draft, setDraft] = useState(() => drafts.get(key) as T | undefined);
+	const [draft, setDraft] = useState(() => readDraft(key) as T | undefined);
 	// Once a form has closed, focus goes back to the button that opened it.
 	const [used, setUsed] = useState(false);
 	const keep = (next: T | undefined) => {
-		if (next === undefined) drafts.delete(key);
-		else drafts.set(key, next);
+		keepDraft(key, next);
 		setDraft(next);
 		setUsed(true);
 	};
-	return [draft, keep, used] as const;
+	/** Closes the form once what it sent is saved. */
+	const saved = (sent: T) => {
+		dropDraft(key, sent);
+		setDraft((now) => (now === sent ? undefined : now));
+		setUsed(true);
+	};
+	return [draft, keep, used, saved] as const;
 }
 
 /** Fields with Save and Cancel. ⌘Return saves from any field. */

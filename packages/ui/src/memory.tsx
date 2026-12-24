@@ -116,7 +116,7 @@ export function MemoryPage({
 	const { data, failed, retry } = useLoad(client, load);
 	const action = useAction();
 	// The version the edit started from, so a newer one is never overwritten.
-	const [draft, setDraft, edited] = useDraft<{
+	const [draft, setDraft, edited, saved] = useDraft<{
 		base: Memory;
 		statement: string;
 	}>(id);
@@ -196,7 +196,7 @@ export function MemoryPage({
 								"memories.save",
 								memoryEdit(draft.base, draft.statement),
 							);
-							setDraft(undefined);
+							saved(draft);
 						})
 					}
 					onCancel={() => setDraft(undefined)}
