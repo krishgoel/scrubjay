@@ -182,7 +182,12 @@
 							"options": {
 								"patterns": [
 									{
-										"group": ["electron", "electron/**", "**/main", "**/main/**"],
+										"group": [
+											"electron",
+											"electron/**",
+											"**/main",
+											"**/main/**"
+										],
 										"message": "The renderer never imports Electron, Node or main-process code."
 									}
 								]
