@@ -138,7 +138,7 @@ export function createAccount(options: {
 		return { removed, revoked };
 	}
 
-	// Sign-outs that a quit or a lost connection cut short.
+	// What a quit or a lost connection left to be revoked.
 	for (const { secrets, discard } of store.leftovers())
 		if (secrets)
 			void revoke(secrets).then((confirmed) => {
