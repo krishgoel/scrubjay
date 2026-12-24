@@ -32,6 +32,8 @@ They are imported like any other session. A copy of a Claude Code session theref
 
 Two files can carry the same `payload.id` with different messages. Both yield a record with that id, so whatever saves records must add to the parts already there, not replace them.
 
+A session is the daily routine's (origin `routine`) when its first user message has `[scrubjay:routine]` on a line of its own.
+
 ## Known limits
 
 A message another agent sent through Conductor is stored as the person's: the file has no reliable marker for it. The sync will handle this later.

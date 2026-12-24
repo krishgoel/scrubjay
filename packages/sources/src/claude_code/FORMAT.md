@@ -32,7 +32,7 @@ Parts are in time order, and in file order where times are equal. A repeated id 
 
 Everything left out is counted, as `skipped:<why>` among the unknown events. A line that cannot be read fails alone.
 
-A session that ran the Scrubjay routine is not told apart: every record has origin `main`.
+A session is the daily routine's (origin `routine`) when its first user message has `[scrubjay:routine]` on a line of its own.
 
 ## Known limits
 

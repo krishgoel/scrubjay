@@ -139,6 +139,12 @@ export function split(text: string): string[] {
 	return pieces;
 }
 
+/**
+ * A whole line of the daily routine's prompt, which a scheduler may wrap. It
+ * repeats `ROUTINE_MARKER` in the app, which this package cannot import.
+ */
+const ROUTINE = /^[ \t]*\[scrubjay:routine\][ \t\r]*$/m;
+
 /** One session as a record: in time order, the file's where equal, redacted. */
 export function* session(input: {
 	id: string;
@@ -172,6 +178,11 @@ export function* session(input: {
 	const record = importedRecord.safeParse({
 		externalId: input.id,
 		kind: "conversation",
+		// Only what opened the session counts: later text merely mentions it.
+		origin:
+			opening.role === "user" && ROUTINE.test(opening.text)
+				? "routine"
+				: "main",
 		title: cut(redact(storable(title)), LIMITS.title),
 		startedAt: first.at,
 		endedAt: messages.at(-1)?.at,
