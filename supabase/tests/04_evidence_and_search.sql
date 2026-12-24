@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(22);
+select plan(25);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);
@@ -68,6 +68,12 @@ select throws_ok(pg_temp.note('note', 'src_000000000001', 'n1'), '23505', null, 
 select throws_ok(pg_temp.note('note', 'src_000000000001', null), '23514', null, 'an imported note needs its external id');
 select throws_ok(pg_temp.note('note', null, 'n2'), '23514', null, 'an external id needs its source');
 select throws_ok(pg_temp.note('daily', 'src_000000000001', 'n3'), '23514', null, 'an imported note is never a daily note');
+-- Each on its own source, so one rule cannot hide the other.
+insert into public.sources (id, kind) values ('src_000000000002', 'grok'), ('src_000000000003', 'codex');
+insert into public.records (source_id, external_id, kind, started_at) values ('src_000000000002', 'x1', 'meeting', now());
+select lives_ok(pg_temp.note('note', 'src_000000000003', 'n1'), 'two sources can use the same external id');
+select throws_ok($$delete from public.sources where id = 'src_000000000002'$$, '23503', null, 'a source with records cannot be deleted');
+select throws_ok($$delete from public.sources where id = 'src_000000000003'$$, '23503', null, 'a source with notes cannot be deleted');
 
 -- A tsvector holds at most 1 MB. These are the heaviest texts for it: distinct words in a 3-byte script,
 -- plain and hyphenated (a hyphenated word is indexed whole and again in pieces), filling a whole part.
