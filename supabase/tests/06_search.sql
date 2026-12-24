@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(32);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -114,6 +114,14 @@ select is(jsonb_array_length(public.search('{"query":"maple","limit":500}') -> '
 set local statement_timeout = '1500ms';
 select is(pg_temp.found('{"query":"birch \"of the\""}'), '{}', 'a phrase search checks only the newest matches');
 set local statement_timeout = 0;
+
+reset role;
+insert into public.parts (record_id, external_id, position, role, text)
+  values ('rec_00000000000a', 'emoji', 900, 'user', 'cypress ' || repeat('🌲 ', 150));
+set local role authenticated;
+-- core counts a passage as JavaScript does, where an emoji is two.
+select ok(length(p) + regexp_count(p, '[\U00010000-\U0010FFFF]') between 100 and 200, 'a passage of emoji fits core''s limit')
+from (select public.search('{"query":"cypress"}') #>> '{results,0,passage}' as p) x;
 
 select * from finish();
 rollback;

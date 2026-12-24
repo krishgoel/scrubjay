@@ -65,8 +65,7 @@ begin
     select p.id into project from public.projects p
       cross join lateral (
         select max(length(rtrim(f, '/'))) as depth from unnest(p.folders) f
-        where f <> '' and (item #>> '{projectHint,folder}' = f
-          or starts_with(item #>> '{projectHint,folder}', rtrim(f, '/') || '/'))) m
+        where f <> '' and starts_with(rtrim(item #>> '{projectHint,folder}', '/') || '/', rtrim(f, '/') || '/')) m
       where p.owner_id = owner and (m.depth is not null or lower(p.name) = lower(item #>> '{projectHint,name}'))
       order by m.depth desc nulls last, p.created_at, p.id limit 1;
 
@@ -92,21 +91,21 @@ begin
       from public.parts p where p.record_id = stored.id;
     whole := whole and complete;
 
-    -- One conversation can arrive from two files, so the record is merged, not replaced. Where the files
-    -- disagree the answer must not depend on which came last, or every re-import would change it again.
+    -- One conversation can arrive from two files, so the record is merged, not replaced. To settle when the
+    -- files disagree, only a full export (or one that starts earlier) replaces the title, and only a full one
+    -- the link; a partial export just fills what is empty.
     next := stored;
     next.kind := item ->> 'kind';
     if stored.origin = 'main' then
       next.origin := coalesce(item ->> 'origin', 'main');
     end if;
     if item ->> 'title' <> '' and (stored.title = '' or (item ->> 'startedAt')::timestamptz < stored.started_at
-      or ((item ->> 'startedAt')::timestamptz = stored.started_at
-        and (whole or item ->> 'title' > stored.title collate "C"))) then
+      or (whole and (item ->> 'startedAt')::timestamptz = stored.started_at)) then
       next.title := item ->> 'title';
     end if;
     next.project_id := coalesce(stored.project_id, project);
     next.url := case when whole then coalesce(item ->> 'url', stored.url)
-      else greatest(stored.url collate "C", item ->> 'url') end;
+      else coalesce(stored.url, item ->> 'url') end;
     select coalesce(array_agg(distinct v order by v), '{}') into people
       from jsonb_array_elements_text(coalesce(item -> 'participants', '[]')) v where v <> all (stored.participants);
     next.participants := (stored.participants || people)[1:200];
@@ -341,12 +340,13 @@ begin
       and (before is null or coalesce(m.valid_from, m.updated_at) < before)
   )
   select coalesce(jsonb_agg(jsonb_build_object('id', id, 'type', type, 'title', title, 'date', at,
-      'passage', left(ts_headline('simple', left(body, 100000), query,
-        'StartSel="", StopSel="", MaxWords=30, MinWords=12'), 200),
+      -- core counts 200 as JavaScript does, where a character beyond U+FFFF is two.
+      'passage', left(passage, 200 - regexp_count(left(passage, 200), '[\U00010000-\U0010FFFF]')),
       'url', url) order by score desc, at desc, id), '[]')
     into results
   from (select * from hits order by score desc, at desc, id
-    limit least(greatest(coalesce((input ->> 'limit')::int, 8), 1), 20)) top;
+    limit least(greatest(coalesce((input ->> 'limit')::int, 8), 1), 20)) top,
+    ts_headline('simple', left(body, 100000), query, 'StartSel="", StopSel="", MaxWords=30, MinWords=12') passage;
 
   return jsonb_build_object('results', results);
 end;

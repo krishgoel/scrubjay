@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(55);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -182,9 +182,19 @@ begin
   return (select concat_ws(' ', title, url, split_part(trim(results), ' ', 3), split_part(trim(results), ' ', 4))
     from public.records where external_id = record);
 end $$;
-select is(pg_temp.alternate('t1', 'Alpha', 'Beta'), 'Beta https://example.com/Beta unchanged unchanged',
-  'two titles with one start time settle');
-select is(pg_temp.alternate('t2', 'Beta', 'Alpha'), 'Beta https://example.com/Beta unchanged unchanged', 'in either order');
+select is(pg_temp.alternate('t1', 'Alpha', 'Beta'), 'Alpha https://example.com/Alpha unchanged unchanged',
+  'two titles with one start time settle on the first');
+select is(pg_temp.alternate('t2', 'Beta', 'Alpha'), 'Beta https://example.com/Beta unchanged unchanged', 'whichever it is');
+-- A smaller export with a title that sorts later, then a fuller one.
+create temp table exports as select
+  pg_temp.rec('t3', array[pg_temp.part('p1', '1')], '{"title":"Zeta","url":"https://example.com/z"}') as small,
+  pg_temp.rec('t3', array[pg_temp.part('p1', '1'), pg_temp.part('p2', '2')],
+    '{"title":"Alpha","url":"https://example.com/a"}') as big;
+grant select on exports to authenticated;
+select pg_temp.import(array[small]), pg_temp.import(array[big]) from exports;
+select is((select pg_temp.import(array[small]) #>> '{records,0,result}' from exports), 'unchanged',
+  'a partial export does not undo a full one');
+select is((select pg_temp.import(array[big]) #>> '{records,0,result}' from exports), 'unchanged', 'and both settle');
 select is(pg_temp.import(array[pg_temp.rec('t1', array[pg_temp.part('Alpha', 'Alpha'), pg_temp.part('Beta', 'Beta')],
   '{"title":"Arch"}')]) #>> '{records,0,result}', 'updated', 'a full export can still rename');
 select is((select title from public.records where external_id = 't1'), 'Arch', 'to anything');
@@ -202,9 +212,11 @@ set local role authenticated;
 select pg_temp.import(array[
   pg_temp.rec('h-deep', '{}', '{"projectHint":{"folder":"/work/home/shed/roof"}}'),
   pg_temp.rec('h-top', '{}', '{"projectHint":{"folder":"/work/home/shedding"}}'),
-  pg_temp.rec('h-name', '{}', '{"projectHint":{"name":"named"}}')]);
+  pg_temp.rec('h-name', '{}', '{"projectHint":{"name":"named"}}'),
+  pg_temp.rec('h-slash', '{}', '{"projectHint":{"folder":"/work/home/shed"}}')]);
 select results_eq($$select external_id, project_id from public.records where external_id like 'h-%' order by 1$$,
-  $$values ('h-deep', 'proj_00000000000b'), ('h-name', 'proj_00000000000c'), ('h-top', 'proj_00000000000a')$$,
+  $$values ('h-deep', 'proj_00000000000b'), ('h-name', 'proj_00000000000c'), ('h-slash', 'proj_00000000000b'),
+    ('h-top', 'proj_00000000000a')$$,
   'a folder goes to the project with the longest matching path');
 create temp table crowd as select pg_temp.rec('crowd', '{}', jsonb_build_object('participants',
   (select jsonb_agg('p' || i) from generate_series(1, 200) i))) as first,
