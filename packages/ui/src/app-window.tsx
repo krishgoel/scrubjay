@@ -103,8 +103,11 @@ export function AppWindow({
 			className="flex h-screen"
 			onKeyDown={(event) => {
 				if (event.key !== "Escape") return;
-				if (query) setQuery("");
-				else if (isPage(route)) onRoute(list);
+				if (query) {
+					setQuery("");
+					// The focused result is about to go.
+					search.current?.focus();
+				} else if (isPage(route)) onRoute(list);
 			}}
 		>
 			<div className="flex w-52 shrink-0 flex-col border-line border-r bg-surface">
