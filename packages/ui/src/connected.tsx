@@ -91,11 +91,13 @@ export function ConnectedAI({
 					<li key={ai.clientId} className="list-row">
 						<span className="min-w-0 flex-1">
 							<bdi>{visible(ai.name)}</bdi>
-							<span className="block text-secondary">
-								{ai.lastCallAt
-									? `Last used ${ago(ai.lastCallAt, now)}`
-									: "Not used yet"}
-							</span>
+							{(ai.lastCallAt || ai.connectedAt) && (
+								<span className="block text-secondary">
+									{ai.lastCallAt
+										? `Last used ${ago(ai.lastCallAt, now)}`
+										: `Connected ${ago(ai.connectedAt as string, now)}`}
+								</span>
+							)}
 						</span>
 						<button
 							type="button"
@@ -118,8 +120,8 @@ export function ConnectedAI({
 			{(disconnected || data.clients.length > 0) && (
 				<p role="status" className="caption px-3 pt-2">
 					{disconnected
-						? "Disconnected. Its access ends within 10 minutes."
-						: "After you disconnect an AI, its access ends within 10 minutes."}
+						? "Disconnected. Its access has ended."
+						: "Disconnecting an AI ends its access at once."}
 				</p>
 			)}
 		</>
