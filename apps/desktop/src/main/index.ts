@@ -63,7 +63,7 @@ async function start() {
 		openBrowser: (url) => shell.openExternal(url),
 		onChange: (state) => windows.emit("auth.changed", state),
 	});
-	app.on("will-quit", account.dispose);
+	app.on("will-quit", account.cancel);
 	const handlers: Handlers = {
 		...connect.handlers,
 		"auth.state": async () => account.state(),

@@ -1,20 +1,53 @@
 import { useRef, useState } from "react";
 import type { Client } from "./client.ts";
 
+/** `error` is the failed call's message, which main writes for the person. */
+type State = "idle" | "waiting" | { error: string };
+
+export function SignInStatus({
+	state,
+	onCancel,
+}: {
+	state: State;
+	onCancel: () => void;
+}) {
+	return (
+		<div role="status" className="min-h-16 pt-3">
+			{state === "idle" && (
+				<p className="text-secondary text-xs">
+					Signing in happens in your browser.
+				</p>
+			)}
+			{state === "waiting" && (
+				<>
+					<p>Finish signing in in your browser.</p>
+					<button type="button" className="button mt-2" onClick={onCancel}>
+						Cancel
+					</button>
+				</>
+			)}
+			{typeof state === "object" && (
+				// It may hold ids to copy.
+				<p className="selectable break-words text-danger-text">{state.error}</p>
+			)}
+		</div>
+	);
+}
+
 /** Shown while signed out. The app swaps it for the window on `auth.changed`. */
 export function SignIn({ client }: { client: Client }) {
-	const [state, setState] = useState<"idle" | "waiting" | "error">("idle");
+	const [state, setState] = useState<State>("idle");
 	// A cancelled attempt can still answer later, and must not touch the next one.
 	const attempt = useRef(0);
 	const signIn = () => {
 		const mine = ++attempt.current;
-		const settle = (next: "idle" | "waiting" | "error") => {
+		const settle = (next: State) => {
 			if (mine === attempt.current) setState(next);
 		};
 		setState("waiting");
 		client.call("auth.signIn", {}).then(
 			({ signedIn }) => settle(signedIn ? "waiting" : "idle"),
-			() => settle("error"),
+			(error: Error) => settle({ error: error.message }),
 		);
 	};
 	return (
@@ -37,34 +70,14 @@ export function SignIn({ client }: { client: Client }) {
 					>
 						Continue with ChatGPT
 					</button>
-					<div role="status" className="min-h-16 pt-3">
-						{state === "idle" && (
-							<p className="text-secondary text-xs">
-								Signing in happens in your browser.
-							</p>
-						)}
-						{state === "waiting" && (
-							<>
-								<p>Finish signing in in your browser.</p>
-								<button
-									type="button"
-									className="button mt-2"
-									onClick={() => {
-										attempt.current += 1;
-										setState("idle");
-										void client.call("auth.cancel", {}).catch(() => {});
-									}}
-								>
-									Cancel
-								</button>
-							</>
-						)}
-						{state === "error" && (
-							<p className="text-danger-text">
-								Sign-in didn't finish. Check your connection and try again.
-							</p>
-						)}
-					</div>
+					<SignInStatus
+						state={state}
+						onCancel={() => {
+							attempt.current += 1;
+							setState("idle");
+							void client.call("auth.cancel", {}).catch(() => {});
+						}}
+					/>
 				</div>
 			</div>
 		</main>
