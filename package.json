@@ -1,0 +1,20 @@
+{
+	"name": "scrubjay",
+	"private": true,
+	"packageManager": "bun@1.4.4",
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"scripts": {
+		"build": "bun run --filter '*' --if-present build",
+		"check": "biome check --error-on-warnings . && bun run --filter '*' --if-present typecheck",
+		"format": "biome format --write .",
+		"test": "bun run --filter '*' --if-present test"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.5.4",
+		"supabase": "3.8.0",
+		"typescript": "7.0.2"
+	}
+}

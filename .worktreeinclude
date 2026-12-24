@@ -1,0 +1,4 @@
+# Gitignored files Conductor copies from the main checkout into each new
+# workspace (https://conductor.build/docs/reference/worktreeinclude).
+.env*
+supabase/signing_keys.json
