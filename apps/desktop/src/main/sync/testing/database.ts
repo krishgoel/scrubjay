@@ -76,6 +76,23 @@ function settle(copies: ImportedPart[]) {
 	});
 }
 
+const latest = (times: (string | undefined)[]) =>
+	times
+		.filter((time) => time !== undefined)
+		.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+
+/** The length of `value` as Postgres writes it: a space after `:` and `,`. */
+function written(value: unknown): number {
+	if (typeof value !== "object" || value === null)
+		return Buffer.byteLength(JSON.stringify(value));
+	const list = Array.isArray(value);
+	const items = Object.entries(value).filter(([, item]) => item !== undefined);
+	return items.reduce(
+		(sum, [key, item]) => sum + written(item) + (list ? 0 : written(key) + 2),
+		2 + Math.max(0, items.length - 1) * 2,
+	);
+}
+
 /** A record listed twice in one call is one record. */
 function together(batch: ImportedRecord[]) {
 	const byId = new Map<string, ImportedRecord[]>();
@@ -92,6 +109,7 @@ function together(batch: ImportedRecord[]) {
 				.flatMap((record) => Object.entries(record))
 				.filter(([, value]) => value !== "" && value !== undefined),
 		) as ImportedRecord;
+		const endedAt = latest(listed.map((record) => record.endedAt));
 		const starts = listed
 			.map((record) => record.startedAt)
 			.sort((a, b) => Date.parse(a) - Date.parse(b));
@@ -99,6 +117,7 @@ function together(batch: ImportedRecord[]) {
 			...fields,
 			title: fields.title ?? "",
 			startedAt: starts[0] as string,
+			...(endedAt && { endedAt }),
 			parts: listed.flatMap((record) => record.parts),
 		};
 	});
@@ -173,6 +192,8 @@ export function fakeDatabase() {
 		record.kind = next.kind;
 		if (record.origin === "main") record.origin = next.origin;
 		if (earlier < 0) record.startedAt = next.startedAt;
+		const endedAt = latest([record.endedAt, next.endedAt]);
+		if (endedAt) record.endedAt = endedAt;
 	}
 
 	/** The last copy of a repeated page counts; later pages of a meeting go. */
@@ -188,8 +209,15 @@ export function fakeDatabase() {
 			refuse(state.poison.has(note.externalId));
 			const key = `${kind}/${note.externalId}`;
 			const old = notes.get(key);
+			// A link stands unless the copy names a record that is stored.
+			const named = note.recordExternalId;
+			const link =
+				named && records.has(`${kind}/${named}`)
+					? named
+					: (old?.recordExternalId ?? named);
 			notes.set(key, {
 				...note,
+				...(link && { recordExternalId: link }),
 				// A blank body replaces nothing.
 				body: /[^ \t\r\n\u00a0]/.test(note.body)
 					? note.body
@@ -197,7 +225,7 @@ export function fakeDatabase() {
 				superseded: false,
 			});
 			const { name, number } = page(note.externalId);
-			const set = `${note.recordExternalId}/${name}`;
+			const set = `${link}/${name}`;
 			lastPage.set(set, Math.max(lastPage.get(set) ?? 0, number));
 		}
 		for (const [key, note] of notes) {
@@ -235,7 +263,7 @@ export function fakeDatabase() {
 		const alone = batch.length === 1 && batch[0]?.kind === "meeting";
 		refuse(batch.length > 100 || pages.length > 100);
 		refuse(parts > (alone ? 20_000 : 2000));
-		refuse(Buffer.byteLength(JSON.stringify([batch, pages])) > 8_000_000);
+		refuse(written(batch) + written(pages) > 8_000_000);
 		// One transaction: nothing of a refused batch stays.
 		const before = structuredClone(records);
 		const beforeNotes = structuredClone(notes);
