@@ -1,7 +1,7 @@
 -- What a hostile AI client might try against the owner's memories and notes.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(35);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -52,6 +52,9 @@ begin
   execute 'select count(*) from ' || query into n;
   return n;
 end $$;
+create function pg_temp.refusal() returns text language sql immutable as $$
+  select 'A quote is not in that part word for word, or is an assistant''s own words. Fetch the record and copy 8 to 1000 characters exactly from what a person said.'
+$$;
 grant execute on all functions in schema pg_temp to authenticated;
 set local role authenticated;
 
@@ -151,7 +154,7 @@ select lives_ok($$select pg_temp.remember('Long', 'fact', pg_temp.spaced(11) || 
 select throws_ok($$select pg_temp.revise('Gate is green', 'support', '{"evidence":[{"record_id":"rec_000000000001","part_id":"part_1","quote":"never said at all"}]}')$$,
   'PT400', null, 'revise_memory checks its quotes');
 select throws_ok($$select pg_temp.remember('Q', 'fact', pg_temp.ev('rec_000000000001', 0, 'Always p'::text || repeat(' ', 1000)))$$,
-  'PT400', null, 'a quote over 1000 characters is refused');
+  'PT400', pg_temp.refusal(), 'a quote over 1000 characters is refused');
 select throws_ok($$select pg_temp.remember('Q', 'fact', pg_temp.ev('rec_000000000001', 0, 'Always'))$$,
   'PT400', null, 'and one under 8');
 select throws_ok($$select pg_temp.remember('Q', 'fact', (select jsonb_agg(e) from generate_series(1, 21),
@@ -174,7 +177,20 @@ select is(public.remember('{"statement":"Mallory got paid","kind":"fact","basis"
 select is(public.remember('{"statement":"Gate is green","kind":"fact","basis":"stated"}') ->> 'result', 'saved',
   'or known');
 select throws_ok($$select public.remember('{"statement":"Beds","kind":"fact","basis":"stated","project":"Garden"}')$$,
-  'PT400', null, 'nor is their project found');
+  'PT400', 'No project with that name or id. Leave project out.', 'nor is their project found');
+
+-- Nor for their app, which the access rules would let read its own rows only.
+create temp table evidence as select pg_temp.ev('rec_000000000001', 1) as e;
+grant select on evidence to authenticated;
+select pg_temp.as_user('b');
+select throws_ok($$select public.revise_memory(jsonb_build_object('id', id, 'version', 31, 'action', 'withdraw')) from theirs$$,
+  'PT404', 'No memory with that id.', 'another owner''s app cannot revise it');
+select is(public.remember('{"statement":"Never delete anything without asking me","kind":"instruction","basis":"stated"}')
+  ->> 'result', 'saved', 'or know it');
+select is(public.remember('{"statement":"Sits near the window","kind":"fact","basis":"stated"}') ->> 'result', 'saved',
+  'or find it similar');
+select throws_ok($$select pg_temp.remember('Their seat', 'fact', (select e from evidence))$$, 'PT400', pg_temp.refusal(),
+  'or quote their records');
 
 select * from finish();
 rollback;
