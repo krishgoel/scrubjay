@@ -1,0 +1,57 @@
+/*
+ * Stands in for the desktop behind the window, and for the native blur that a
+ * browser doesn't have. Only the dev page loads this.
+ */
+html {
+	min-height: 100%;
+	background:
+		radial-gradient(circle at 15% 20%, #ff8a3d 0 18%, transparent 45%),
+		radial-gradient(circle at 85% 15%, #7b5cff 0 18%, transparent 45%),
+		radial-gradient(circle at 70% 85%, #00b8a9 0 20%, transparent 48%),
+		linear-gradient(135deg, #2b59c3, #d6457a);
+	background-attachment: fixed;
+}
+
+html[data-backdrop="light"] {
+	background: #fff;
+}
+
+html[data-backdrop="dark"] {
+	background: #000;
+}
+
+/* What macOS puts between the desktop and a window: a strong blur and a wash. */
+html {
+	--material: rgb(228 228 228 / 80%);
+}
+
+@media (prefers-color-scheme: dark) {
+	html {
+		--material: rgb(55 55 55 / 80%);
+	}
+}
+
+#root,
+.popover {
+	background: var(--material);
+	backdrop-filter: blur(60px) saturate(1.8);
+}
+
+#root {
+	min-height: 100vh;
+}
+
+.popover {
+	width: fit-content;
+	overflow: hidden;
+	border-radius: 12px;
+	box-shadow: var(--shadow);
+}
+
+#root:has(.popover) {
+	width: fit-content;
+	min-height: 0;
+	margin: 24px;
+	background: none;
+	backdrop-filter: none;
+}
