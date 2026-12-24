@@ -13,7 +13,10 @@ import {
 	splitPart,
 	unknown,
 } from "../events.ts";
+import { visible } from "./hidden.ts";
 import * as schema from "./schema.ts";
+
+export { type ChatMatch, matchChats } from "./match.ts";
 
 /** A row as `SELECT data FROM <table>` returns it. */
 type Row = { data: string };
@@ -21,6 +24,8 @@ export interface LittlebirdRows {
 	projects: Iterable<Row>;
 	meetings: Iterable<Row>;
 	journals: Iterable<Row>;
+	threads: Iterable<Row>;
+	messages: Iterable<Row>;
 }
 
 type Failure = { event: SourceEvent };
@@ -163,6 +168,85 @@ function* journals(rows: Iterable<Row>): Generator<SourceEvent> {
 	}
 }
 
+function* chats(
+	threads: Iterable<Row>,
+	messages: Iterable<Row>,
+	hint: (id: string | null | undefined) => object,
+): Generator<SourceEvent> {
+	const found = new Map<string, z.infer<typeof schema.thread>>();
+	for (const read of live(threads, schema.thread, "thread")) {
+		if ("event" in read) yield read.event;
+		else found.set(read.value.id, read.value);
+	}
+
+	const said = new Map<string, { at: number; part: ImportedPart }[]>();
+	for (const read of live(messages, schema.message, "message")) {
+		if ("event" in read) {
+			yield read.event;
+			continue;
+		}
+		const m = read.value;
+		const thread = found.get(m.threadId);
+		if (!thread) {
+			yield skipped("message-without-thread");
+			continue;
+		}
+		if (m.role !== "user" && m.role !== "assistant") {
+			yield unknown(`role:${m.role}`);
+			continue;
+		}
+		const files = m.fileIds?.length ?? 0;
+		const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
+		const shown = visible(m.content, m.role, thread.origin === "routine");
+		const text = [shown.trim() ? shown : "", files ? marker : ""]
+			.filter(Boolean)
+			.join("\n");
+		if (!text) {
+			// Most of these only held reasoning or called a tool.
+			yield skipped(
+				shown === m.content ? "message-without-text" : "message-hidden-only",
+			);
+			continue;
+		}
+		if (shown !== m.content) yield unknown("trimmed:hidden-text");
+		const list = said.get(m.threadId) ?? [];
+		said.set(m.threadId, list);
+		// `createdAtMicros` is only the part below the millisecond.
+		const at = Date.parse(m.createdAt) * 1000 + (m.createdAtMicros ?? 0);
+		const { id: externalId, role, createdAt: saidAt } = m;
+		const part: ImportedPart = {
+			externalId,
+			role: role === "user" ? "user" : "assistant",
+			saidAt,
+			text,
+		};
+		for (const piece of splitPart(part)) list.push({ at, part: piece });
+	}
+
+	for (const t of found.values()) {
+		const list = said.get(t.id);
+		if (!list) {
+			yield skipped("thread-without-messages");
+			continue;
+		}
+		// A question and its answer can share a time: the question goes first.
+		list.sort(
+			(a, b) =>
+				a.at - b.at ||
+				Number(b.part.role === "user") - Number(a.part.role === "user"),
+		);
+		yield recordEvent({
+			externalId: t.id,
+			kind: "conversation",
+			origin: t.origin,
+			title: (t.title ?? "").slice(0, LIMITS.title),
+			startedAt: t.createdAt,
+			...hint(t.projectId),
+			parts: list.map((entry) => entry.part),
+		});
+	}
+}
+
 export const littlebird: FileSource<LittlebirdRows> = {
 	kind: "littlebird",
 	detect: (names) => names.includes("littlebird.sqlite"),
@@ -180,5 +264,6 @@ export const littlebird: FileSource<LittlebirdRows> = {
 		};
 		yield* meetings(rows.meetings, hint);
 		yield* journals(rows.journals);
+		yield* chats(rows.threads, rows.messages, hint);
 	},
 };
