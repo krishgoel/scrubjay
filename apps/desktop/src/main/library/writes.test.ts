@@ -69,6 +69,7 @@ function app() {
 			}),
 		// A project has no version, so its only refusal of this kind is a clash.
 		save_project: (input) =>
+			!answers.has(input.request_id) &&
 			saved.some((other) => other.name === input.name && other.id !== input.id)
 				? refuse("PT409", "That name is taken.")
 				: save(saved, "proj", input, {}),
