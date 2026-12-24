@@ -62,13 +62,13 @@ export function createAccount(options: {
 		createClient(config.url, config.key, {
 			global: {
 				// A turn waits on sign-in calls, so none may hang.
-				fetch: (input, init) =>
+				fetch: ((input, init) =>
 					fetch(
 						input,
 						String(input).includes("/auth/v1/")
 							? { ...init, signal: AbortSignal.timeout(30_000) }
 							: init,
-					),
+					)) as typeof fetch,
 			},
 			auth: {
 				detectSessionInUrl: false,
@@ -193,7 +193,7 @@ export function createAccount(options: {
 	}
 
 	async function refusal(
-		error: { message: string; status?: number },
+		error: { message: string; status?: number | undefined },
 		{ clientId, subject }: Grant,
 		linked: boolean,
 	) {
