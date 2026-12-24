@@ -8,6 +8,7 @@ import type {
 import { UserError } from "../bridge.ts";
 import type { Library } from "../library/database.ts";
 import { type Listing, WATCHED, type Watched } from "./files.ts";
+import { NOT_A_FILE, OUTSIDE } from "./open.ts";
 import type { Job } from "./protocol.ts";
 import {
 	NOT_STARTED,
@@ -23,11 +24,14 @@ const LONGEST_GAP = 1_800_000;
 const LONGEST_FILE_GAP = 21_600_000;
 const SAVE_EVERY = 2000;
 const MAY_PASS = [TIMED_OUT, STOPPED_ON_FILE, NOT_STARTED];
+const WILL_NOT_PASS = [OUTSIDE, NOT_A_FILE];
+const LIST_TIMEOUT = 60_000;
 
 export interface EngineOptions {
 	state: ReturnType<typeof openState>;
-	roots: Record<Watched, string>;
-	list: (kind: Watched, root: string) => Promise<Listing>;
+	roots: Record<Watched, string[]>;
+	list: (kind: Watched, roots: string[]) => Promise<Listing>;
+	listTimeoutMs?: number;
 	read: (job: Omit<Job, "id">) => Promise<Read>;
 	call: Library["call"];
 	/** Who `call` is signed in as, if anyone. */
@@ -59,6 +63,7 @@ export function createEngine({
 	state,
 	roots,
 	list,
+	listTimeoutMs = LIST_TIMEOUT,
 	read,
 	call,
 	account,
@@ -72,6 +77,28 @@ export function createEngine({
 	const wanted = new Set<Watched>();
 	let stopped = false;
 
+	/** Listings under way. A stuck disk must not be asked twice over. */
+	const listing = new Map<Watched, Promise<Listing>>();
+	async function listed(kind: Watched) {
+		let under = listing.get(kind);
+		if (!under) {
+			under = list(kind, roots[kind]).finally(() => listing.delete(kind));
+			listing.set(kind, under);
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() => reject(new UserError("Listing these files took too long.")),
+				listTimeoutMs,
+			);
+		});
+		try {
+			return await Promise.race([under, late]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	async function pass(who: string, kind: Watched, asked: boolean) {
 		const source = state.source(who, kind);
 		const goOn = () => {
@@ -82,17 +109,16 @@ export function createEngine({
 			goOn();
 			return call(name, args);
 		};
-		const root = roots[kind];
-		const { items, unreadable } = await list(kind, root);
+		const { items, unreadable } = await listed(kind);
 		let count = 0;
 		let saved = Date.now();
 
-		for (const { path, stamp, modified } of items) {
+		for (const { path, root, stamp, modified } of items) {
 			goOn();
 			const known = source.files[path];
 			const same = known?.stamp === stamp ? known : undefined;
 			const due = same?.retry && now() >= same.retry.at;
-			const again = asked && (same?.failed || same?.waiting);
+			const again = asked && !same?.refused && (same?.failed || same?.waiting);
 			if (same && !due && !again) continue;
 			const job = { source: kind, root, path };
 			let result = await read(job);
@@ -115,6 +141,7 @@ export function createEngine({
 					failed: true,
 					waiting: false,
 					misplaced: 0,
+					...(WILL_NOT_PASS.includes(result.error) && { refused: true }),
 					...(MAY_PASS.includes(result.error) && { retry }),
 				};
 			} else {

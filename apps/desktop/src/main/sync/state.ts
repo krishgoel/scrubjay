@@ -16,6 +16,8 @@ const file = z.object({
 	memory,
 	/** Something in it was not saved: read again when it changes, or on request. */
 	failed: z.boolean(),
+	/** The reader will not open it: only a change is worth another look. */
+	refused: z.boolean().optional(),
 	/** Something in it is still to be saved: tried again after a wait. */
 	waiting: z.boolean(),
 	misplaced: z.int(),

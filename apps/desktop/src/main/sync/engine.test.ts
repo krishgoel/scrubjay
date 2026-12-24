@@ -13,6 +13,7 @@ import { UserError } from "../bridge.ts";
 import { TooSlow } from "../library/database.ts";
 import { createEngine, type EngineOptions } from "./engine.ts";
 import { type Item, roots } from "./files.ts";
+import { NOT_A_FILE, OUTSIDE } from "./open.ts";
 import { NOT_STARTED, STOPPED_ON_FILE, TIMED_OUT } from "./reader.ts";
 import { openState } from "./state.ts";
 import { fakeDatabase } from "./testing/database.ts";
@@ -64,7 +65,7 @@ function setup(names: string[], more: Partial<EngineOptions> = {}) {
 		roots: roots(dir),
 		list: async () => ({
 			items: [...files].map(
-				([p, stamp]): Item => ({ path: p, stamp, modified: 0 }),
+				([p, stamp]): Item => ({ path: p, root: dir, stamp, modified: 0 }),
 			),
 			unreadable: 0,
 		}),
@@ -368,8 +369,8 @@ test("the newest file holding a meeting is the one that is sent", async () => {
 	const held = setup([], {
 		list: async () => ({
 			items: [
-				{ path: "new", stamp: "1", modified: 2 },
-				{ path: "old", stamp: "1", modified: 1 },
+				{ path: "new", root: dir, stamp: "1", modified: 2 },
+				{ path: "old", root: dir, stamp: "1", modified: 1 },
 			],
 			unreadable: 0,
 		}),
@@ -539,4 +540,48 @@ test("sync now during a pass still retries what had failed", async () => {
 	await engine.sync("codex", { asked: true });
 	expect(saved()).toEqual(["codex/a", "codex/b"]);
 	await pass;
+});
+
+test.each([OUTSIDE, NOT_A_FILE])(
+	"a path refused with %o waits for the file to change",
+	async (error) => {
+		const reads: string[] = [];
+		const held = setup(["a"], {
+			read: async ({ path }) => {
+				reads.push(path);
+				return { error };
+			},
+		});
+		await held.on();
+		await held.engine.sync("codex");
+		held.clock.at += 1e9;
+		await held.engine.sync("codex");
+		await held.engine.sync("codex", { asked: true });
+		expect(reads).toEqual(["a"]);
+		held.files.set("a", "2");
+		await held.engine.sync("codex");
+		expect(reads).toEqual(["a", "a"]);
+	},
+);
+
+test("a listing that never ends costs only its own source", async () => {
+	let listings = 0;
+	const held = setup(["a"], {
+		listTimeoutMs: 20,
+		list: async (kind) => {
+			if (kind !== "codex") return { items: [], unreadable: 0 };
+			listings++;
+			return new Promise(() => {});
+		},
+	});
+	await held.on();
+	await held.engine.pause("pocket", false);
+	await held.engine.sync("codex");
+	expect(held.lastError()).toBe("Listing these files took too long.");
+	await held.engine.sync("pocket");
+	const pocket = held.engine.sources().find((s) => s.kind === "pocket");
+	expect(pocket?.lastSyncedAt).not.toBeNull();
+	// The stuck one is waited on again, not started again.
+	await held.engine.sync("codex", { asked: true });
+	expect(listings).toBe(1);
 });
