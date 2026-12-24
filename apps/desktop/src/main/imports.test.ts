@@ -239,8 +239,8 @@ test("a made-up or missing handle is refused, and handles differ", async () => {
 	const second = await choose(path);
 	expect(second?.id).not.toBe(first?.id);
 	expect(second?.id).toMatch(/^[0-9a-f-]{36}$/);
-	for (const id of [first?.id, "1", undefined])
-		expect(await bring(id)).toEqual(ENDED);
+	for (const id of [first?.id, "1"]) expect(await bring(id)).toEqual(ENDED);
+	expect((await bring(undefined)).ok).toBe(false);
 });
 
 test.each([

@@ -122,7 +122,7 @@ export function createImports({
 	}
 
 	/** The preview behind a handle, if it may still be imported. */
-	function preview(id: string | undefined) {
+	function preview(id: string) {
 		if (held && (now() >= held.until || account() !== held.who)) drop();
 		if (!held || held.id !== id) throw new UserError(ENDED);
 		if (!unchanged(held.files)) {
@@ -203,7 +203,7 @@ export function createImports({
 	}
 
 	async function bring(
-		id: string | undefined,
+		id: string,
 	): Promise<{ report: ImportReport; misplaced?: number }> {
 		if (busy) throw new UserError(BUSY);
 		const { who, kind, files, chats } = preview(id);

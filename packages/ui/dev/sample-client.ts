@@ -110,6 +110,23 @@ function handlers(
 			saved(() => {
 				sources = sources.map((s) => (s.kind === kind ? { ...s, paused } : s));
 			}),
+		"sources.chooseImport": () => ({
+			preview: {
+				id: "preview_1",
+				kind: "claude",
+				zips: 1,
+				chats: 12,
+				...prepare({
+					from: "2025-11-02T10:00:00Z",
+					to: "2026-03-05T16:00:00Z",
+				}),
+				leftOut: [
+					{ reason: "attached files, which aren't imported", count: 4 },
+				],
+				failed: [{ reason: "whole files that couldn't be read", count: 1 }],
+			},
+		}),
+		"sources.cancelImport": () => ({}),
 		"sources.importFile": () => ({
 			report: {
 				read: 12,
