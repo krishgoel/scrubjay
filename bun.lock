@@ -19,6 +19,16 @@
         "@types/bun": "1.5.0",
       },
     },
+    "packages/sources": {
+      "name": "@scrubjay/sources",
+      "dependencies": {
+        "@scrubjay/core": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
     "supabase/functions": {
       "name": "@scrubjay/functions",
       "dependencies": {
@@ -52,6 +62,8 @@
     "@scrubjay/core": ["@scrubjay/core@workspace:packages/core"],
 
     "@scrubjay/functions": ["@scrubjay/functions@workspace:supabase/functions"],
+
+    "@scrubjay/sources": ["@scrubjay/sources@workspace:packages/sources"],
 
     "@supabase/cli-darwin-arm64": ["@supabase/cli-darwin-arm64@3.8.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-SiZPq584JZOPQK4NEK0KPlajuaI4xnIyIkGyKK6ZGPs7VPpr2Yy2XSSlRqSSanY+GbLHXQmHpC+hcGzXFQnerw=="],
 
