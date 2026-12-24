@@ -28,7 +28,9 @@ export function SignInStatus({
 			)}
 			{typeof state === "object" && (
 				// It may hold ids to copy.
-				<p className="selectable wrap-anywhere text-danger-text">{state.error}</p>
+				<p className="selectable wrap-anywhere text-danger-text">
+					{state.error}
+				</p>
 			)}
 		</div>
 	);
