@@ -33,6 +33,7 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.approve",
 	"memories.forget",
 	"connect.applyInstructions",
+	"sources.importFile",
 ]);
 
 // These take focus, change what the Mac does or ask a question, so each needs a
@@ -40,6 +41,7 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"app.openWindow",
 	"settings.save",
+	"sources.chooseImport",
 	...CONFIRMED,
 ]);
 
