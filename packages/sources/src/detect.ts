@@ -53,7 +53,7 @@ const conversations = (name: string) =>
 	name === "conversations.json" || numbered(name);
 
 /** True when a conversations file is there and cannot be read. */
-export const damaged = (entries: ZipEntry[]) =>
+const damaged = (entries: ZipEntry[]) =>
 	entries.some((file) => {
 		if (!conversations(file.name)) return false;
 		try {
@@ -91,23 +91,48 @@ export const exportFile = ({ name, path }: ZipEntry) =>
 	MEMORY.test(path) ||
 	name === GROK;
 
-/**
- * Which export these entries are: what the conversations files hold, and only
- * where that says nothing, the file names.
- */
-export function exportKind(
-	entries: ZipEntry[],
-): "chatgpt" | "claude" | "grok" | undefined {
+/** The export a file says it is: by what it holds, or Grok's own name. */
+function saidBy(entries: ZipEntry[]) {
 	for (const file of entries) {
 		if (!conversations(file.name)) continue;
 		const kind = contentOf(file);
 		if (kind) return kind;
 	}
+	return entries.some((entry) => entry.name === GROK) ? "grok" : undefined;
+}
+
+/**
+ * Which export these entries are: what the files hold, and only where that says
+ * nothing, their names.
+ */
+export function exportKind(
+	entries: ZipEntry[],
+): "chatgpt" | "claude" | "grok" | undefined {
+	const said = saidBy(entries);
+	if (said) return said;
 	const names = entries.map((entry) => entry.name);
-	if (names.includes(GROK)) return "grok";
 	if (chatgptNames(names)) return "chatgpt";
 	const claude = names.some((name) => CLAUDE.has(name)) && claudeNames(names);
 	return claude || hasMemory(entries.map((entry) => entry.path))
 		? "claude"
 		: undefined;
+}
+
+/**
+ * The one export these ZIPs are, or why they can't be read as one. Only what a
+ * file holds sets one ZIP against another; names alone never do.
+ */
+export function kindOf(zips: ZipEntry[][]) {
+	const said = new Set(zips.flatMap((zip) => saidBy(zip) ?? []));
+	if (said.size > 1)
+		return { problem: "These files are from different services." };
+	const entries = zips.flat();
+	// A part of a split export may be named only by the others.
+	const [kind = exportKind(entries)] = said;
+	if (kind) return { kind };
+	return {
+		problem: damaged(entries)
+			? "The conversations file in that export is damaged."
+			: "That is not a ChatGPT, Claude or Grok export.",
+	};
 }

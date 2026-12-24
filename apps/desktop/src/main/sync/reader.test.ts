@@ -591,3 +591,26 @@ test.each([
 		error: "The file could not be read.",
 	});
 });
+
+// A file's name alone must not set one part against another.
+test.each([
+	["claude", "conversations-001.json", "[]"],
+	["claude", "conversations-001.json", "{{{"],
+	["chatgpt", "memories.json", "[]"],
+])(
+	"a %s part beside one holding only %s (%s) is one export",
+	async (kind, name, data) => {
+		file("beside/1.zip", await chats(kind));
+		file("beside/2.zip", zipOf(name, data));
+		const result = await readParts("beside/1.zip", "beside/2.zip");
+		expect(result).toMatchObject({ kind });
+		expect(records(result).length).toBeGreaterThan(0);
+	},
+);
+
+test("a lone damaged export is called damaged", async () => {
+	file("lone.zip", zipOf("conversations.json", "{{{"));
+	expect(await readParts("lone.zip")).toEqual({
+		error: "The conversations file in that export is damaged.",
+	});
+});
