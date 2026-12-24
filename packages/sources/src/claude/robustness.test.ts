@@ -289,6 +289,42 @@ describe("one odd field never costs the chat", () => {
 		expect(record?.startedAt).toBe("2026-03-07T09:00:01.000Z");
 	});
 
+	test("pasted documents with no message id are each kept", () => {
+		const paste = (extracted_content: string) =>
+			msg(undefined, "human", {
+				attachments: [{ file_name: "a.txt", extracted_content }],
+			});
+		const events = parse(chat([paste("one"), paste("two")]));
+		expect(reasons(events)).toEqual([]);
+		expect(texts(events)).toHaveLength(2);
+	});
+
+	test("an id that cannot be stored or put in a link does not stop the list", () => {
+		const events = parse(
+			chat([q], { uuid: "a\ud800" }),
+			chat([q], { uuid: "\0" }),
+			chat([q]),
+		);
+		expect(records(events)).toHaveLength(3);
+	});
+
+	test("a split piece never takes another message's id", () => {
+		const events = parse(
+			chat([
+				msg("m", "human", { text: "x".repeat(1_000_001) }),
+				msg("m:1", "human", { text: "other" }),
+			]),
+		);
+		const ids = records(events).flatMap((r) =>
+			r.parts.map((p) => p.externalId),
+		);
+		expect(new Set(ids).size).toBe(3);
+	});
+
+	test("a blank title gives way to the first prompt", () => {
+		expect(records(parse(chat([q], { name: "  " })))[0]?.title).toBe("Q");
+	});
+
 	test("ids that are missing or too long are made from what is there", () => {
 		const long = "x".repeat(301);
 		const [record] = records(

@@ -6,7 +6,7 @@ import {
 	isoTime,
 	reasonOf,
 	recordEvent,
-	splitPart,
+	splitParts,
 	stableId,
 	uniqueParts,
 	unknown,
@@ -51,19 +51,12 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		for (const what of counted) yield unknown(what);
 		const id = stableId(
 			[message.uuid],
-			JSON.stringify([message.sender, message.created_at, text]),
+			JSON.stringify([message.sender, message.created_at, text, attachments]),
 		);
 		const role = message.sender === "human" ? "user" : "assistant";
 		const saidAt = isoTime(message.created_at);
 		const add = (externalId: string, text: string) =>
-			found.push(
-				...splitPart({
-					externalId,
-					role,
-					...(saidAt && { saidAt }),
-					text,
-				}),
-			);
+			found.push({ externalId, role, ...(saidAt && { saidAt }), text });
 		if (text) add(id, text);
 		for (const file of attachments)
 			add(`${id}:attachment:${file.index}`, file.text);
@@ -90,13 +83,13 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	yield recordEvent({
 		externalId: id,
 		kind: "conversation",
-		title: cut(chat.name || prompt.split("\n")[0] || "", 80),
+		title: cut(chat.name?.trim() || prompt.split("\n")[0] || "", 80),
 		...(id === given && {
 			url: `https://claude.ai/chat/${encodeURIComponent(id)}`,
 		}),
 		startedAt,
 		...(endedAt && { endedAt }),
-		parts,
+		parts: splitParts(parts),
 	});
 }
 
