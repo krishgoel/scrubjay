@@ -53,15 +53,64 @@ test("65,535 entries need no 64-bit record", () => {
 	expect(zip(...entries)).toHaveLength(0xffff);
 });
 
-test("JSON that would expand into too many values is refused unparsed", () => {
-	const bomb = Buffer.alloc(90_000_003, "{},");
-	expect(() => parseJson(bomb)).toThrow(/^JSON has too many values$/);
+test("JSON with too many values is refused unparsed", () => {
+	// Commas inside a string still count, so this stays cheap if the guard goes.
+	const many = Buffer.from(`"${",".repeat(25_000_001)}"`);
+	expect(() => parseJson(many)).toThrow(/^JSON has too many values$/);
 });
 
-test("skips symlinks", () => {
-	expect(
-		zip({ name: "link.json", data: "/etc/hosts", claim: { mode: 0o120777 } }),
-	).toEqual([]);
+test("reads a ZIP64 archive", () => {
+	const bytes = buildZip([{ name: "a.json", data: "[1]", wide: true }], {
+		zip64: true,
+	});
+	expect(readAll(bytes).map(String)).toEqual(["[1]"]);
+});
+
+test("a file system error never names the path", () => {
+	expect(() => listZip(join(directory, "private.zip"))).toThrow(
+		/^ZIP file cannot be read$/,
+	);
+});
+
+test("keeps the path as a label, to tell same-named files apart", () => {
+	const entries = zip(
+		{ name: "one/a.json", data: "1" },
+		{ name: "two/a.json", data: "2" },
+	);
+	expect(entries.map((entry) => entry.path)).toEqual([
+		"one/a.json",
+		"two/a.json",
+	]);
+});
+
+test.each(["..", "folder/.", "a\0.json", "a\n.json", "b\r/a.json"])(
+	"skips and reports the name %j",
+	(name) => {
+		const [entry] = zip({ name, data: "1" });
+		expect(entry).toMatchObject({
+			name: "",
+			path: "",
+			skipped: "unsafe name",
+		});
+		expect(() => entry?.read()).toThrow("skipped");
+	},
+);
+
+test("a comment that only looks like it ends an end record", () => {
+	const bytes = buildZip([{ name: "a.json", data: "[1]" }]);
+	bytes.writeUInt16LE(40, bytes.length - 2);
+	const padded = Buffer.concat([bytes, Buffer.alloc(40)]);
+	expect(readAll(padded).map(String)).toEqual(["[1]"]);
+});
+
+test("skips and reports symlinks", () => {
+	const [entry] = zip({
+		name: "link.json",
+		data: "/etc/hosts",
+		claim: { mode: 0o120777 },
+	});
+	expect(entry).toMatchObject({ name: "", skipped: "symlink" });
+	expect(() => entry?.read()).toThrow("skipped");
 });
 
 describe("refuses a hostile archive", () => {
@@ -87,6 +136,76 @@ describe("refuses a hostile archive", () => {
 		expect(() => readAll(bytes)).toThrow(error);
 	});
 
+	const one = [{ name: "a.json", data: "[1,2,3]" }];
+	type Damage = (bytes: Buffer) => Buffer | undefined;
+	const at = (bytes: Buffer, signature: string) => bytes.indexOf(signature);
+	const local = "PK\x03\x04";
+	const central = "PK\x01\x02";
+	const end = "PK\x05\x06";
+	const record = "PK\x06\x06";
+	const patch =
+		(signature: string, offset: number, value: number): Damage =>
+		(bytes) => {
+			bytes.writeUInt32LE(value, at(bytes, signature) + offset);
+			return undefined;
+		};
+	/** Adds `change` to the end record's 16-bit entry count. */
+	const count =
+		(change: number): Damage =>
+		(bytes) => {
+			const field = at(bytes, end) + 10;
+			bytes.writeUInt16LE(bytes.readUInt16LE(field) + change, field);
+			return undefined;
+		};
+	const gap: Damage = (bytes) => {
+		const split = at(bytes, end);
+		return Buffer.concat([
+			bytes.subarray(0, split),
+			Buffer.alloc(8),
+			bytes.subarray(split),
+		]);
+	};
+	test.each([
+		["a damaged directory", patch(central, 0, 0), "directory is damaged"],
+		["a count too high", count(1), "directory is damaged"],
+		["a count too low", count(-1), "entry count"],
+		["a gap before the end record", gap, "misplaced"],
+		["a damaged local header", patch(local, 0, 0), "header is damaged"],
+		["unreadable compressed data", patch(local, 36, -1 >>> 0), "decompressed"],
+		["a wrong checksum", patch(central, 16, 1), "checksum"],
+		["less data than declared", patch(central, 24, 100), "checksum"],
+	] as [string, Damage, string][])("%s", (_, damage, error) => {
+		const bytes = buildZip(one);
+		expect(() => readAll(damage(bytes) ?? bytes)).toThrow(error);
+	});
+
+	test.each([
+		["no 64-bit record", patch(record, 0, 0), "64-bit record is missing"],
+		["a gap after the record", patch(record, 4, 40), "64-bit record"],
+		["a directory that misses it", patch(record, 40, 1), "misplaced"],
+	] as [string, Damage, string][])("ZIP64 with %s", (_, damage, error) => {
+		const bytes = buildZip(one, { zip64: true });
+		damage(bytes);
+		expect(() => readAll(bytes)).toThrow(error);
+	});
+
+	test("ZIP64 sizes without their extra field", () => {
+		const bytes = buildZip(one, { zip64: true });
+		bytes.writeUInt32LE(0xffffffff, at(bytes, central) + 24);
+		expect(() => readAll(bytes)).toThrow("64-bit sizes are missing");
+	});
+
+	test("a directory over the size cap", () => {
+		const size = 70_000_000;
+		const bytes = buildZip([]);
+		bytes.writeUInt32LE(size, 12);
+		const path = join(directory, "wide.zip");
+		const file = openSync(path, "w");
+		writeSync(file, bytes, 0, bytes.length, size);
+		closeSync(file);
+		expect(() => listZip(path)).toThrow("too many");
+	});
+
 	test("an entry whose packed bytes are over the size cap", () => {
 		const gap = 600_000_000;
 		const bytes = buildZip([
@@ -103,21 +222,9 @@ describe("refuses a hostile archive", () => {
 	});
 
 	test("too many entries", () => {
-		const end = buildZip([]);
-		// A ZIP64 end record claiming more entries than we will walk.
-		const wide = Buffer.alloc(56 + 20);
-		wide.writeUInt32LE(0x06064b50, 0);
-		wide.writeBigUInt64LE(300_000n, 32);
-		wide.writeUInt32LE(0x07064b50, 56);
-		end.writeUInt16LE(0xffff, 10);
-		expect(() => open(Buffer.concat([wide, end]))).toThrow("too many");
-	});
-
-	test("corrupted content", () => {
-		const bytes = buildZip([{ name: "a.json", data: "[1,2,3]" }]);
-		const at = bytes.indexOf("PK\x01\x02") + 16;
-		bytes.writeUInt32LE(1, at);
-		expect(() => readAll(bytes)).toThrow("checksum");
+		const bytes = buildZip([], { zip64: true });
+		bytes.writeBigUInt64LE(300_000n, 32);
+		expect(() => open(bytes)).toThrow("too many");
 	});
 
 	test("not a ZIP at all", () => {
