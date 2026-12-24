@@ -49,6 +49,27 @@ test("summaries, meeting notes and journals become notes", () => {
 	]);
 });
 
+test("a deleted project is not named, and empty formatting is no note", () => {
+	const [meeting] = fixture.meetings;
+	const events = parse({
+		projects: [{ ...fixture.projects[0], deletedAt: "2026-03-09T00:00:00Z" }],
+		meetings: [
+			{
+				...meeting,
+				notes: {
+					type: "doc",
+					content: [
+						{ type: "heading" },
+						{ type: "bulletList", content: [{ type: "listItem" }] },
+					],
+				},
+			},
+		],
+	});
+	expect(find(events, "m1").projectHint).toEqual({ externalId: "p1" });
+	expect(notes(events).map((n) => n.externalId)).toEqual(["m1:summary", "j1"]);
+});
+
 test("text added at the end leaves earlier ids alone", () => {
 	const [meeting, ...others] = fixture.meetings;
 	const longer = {
