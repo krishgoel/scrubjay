@@ -91,14 +91,17 @@ function SourceRow({
 	now: Date;
 }) {
 	const action = useAction();
+	// Its own, so a sync that is still running can be paused.
+	const pausing = useAction();
 	let state = lastSyncedAt
 		? `Synced ${ago(lastSyncedAt, now)}`
 		: "Not synced yet";
 	if (read !== undefined) state = `Syncing… ${read} read`;
 	else if (paused) state = `Paused · ${state}`;
 	else if (lastError) state = lastError;
-	if (action.failed && read === undefined) state = "That didn't work.";
-	const problem = action.failed || (!paused && !!lastError);
+	const failed = pausing.failed || (action.failed && read === undefined);
+	if (failed) state = "That didn't work.";
+	const problem = failed || (!paused && !!lastError);
 	return (
 		<li className="list-row">
 			<span className="min-w-0 flex-1">
@@ -109,6 +112,21 @@ function SourceRow({
 					{state}
 				</span>
 			</span>
+			{!paused && (
+				<button
+					type="button"
+					className="button button-ghost"
+					aria-label={`Pause: ${SOURCE_NAMES[kind]}`}
+					disabled={pausing.busy}
+					onClick={() =>
+						pausing.run(() =>
+							client.call("sources.pause", { kind, paused: true }),
+						)
+					}
+				>
+					Pause
+				</button>
+			)}
 			<button
 				type="button"
 				className="button"

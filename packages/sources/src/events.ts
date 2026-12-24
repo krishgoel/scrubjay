@@ -77,11 +77,23 @@ export function isoTime(value: unknown): string | undefined {
 	return year >= 0 && year <= 9999 ? date.toISOString() : undefined;
 }
 
-/** Keeps the first part with each id; `repeats` counts the rest. */
+/**
+ * Exact copies collapse into one and are counted by `repeats`. A part that only
+ * shares another's id keeps its words under an id made from them.
+ */
 export function uniqueParts(parts: ImportedPart[]) {
 	const kept = new Map<string, ImportedPart>();
-	for (const part of parts)
-		if (!kept.has(part.externalId)) kept.set(part.externalId, part);
+	const same = (a: ImportedPart, b: ImportedPart) =>
+		a.role === b.role && a.text === b.text;
+	for (const part of parts) {
+		const holder = kept.get(part.externalId);
+		if (!holder) kept.set(part.externalId, part);
+		else if (!same(holder, part)) {
+			const { externalId, role, text } = part;
+			const id = stableId([], JSON.stringify([externalId, role, text]));
+			if (!kept.has(id)) kept.set(id, { ...part, externalId: id });
+		}
+	}
 	return { parts: [...kept.values()], repeats: parts.length - kept.size };
 }
 

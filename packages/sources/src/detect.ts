@@ -31,16 +31,12 @@ export const chatgptNames = (names: string[]) =>
 export const claudeNames = (names: string[]) =>
 	names.includes("conversations.json") && !names.some(chatgptMark);
 
-/** Which export these entries are, reading the file if the names do not say. */
-export function exportKind(
-	entries: ZipEntry[],
-): "chatgpt" | "claude" | undefined {
-	const names = entries.map((entry) => entry.name);
-	if (chatgptNames(names)) return "chatgpt";
-	if (names.some((name) => CLAUDE.has(name)) && claudeNames(names))
-		return "claude";
-	const file = entries.find((entry) => entry.name === "conversations.json");
-	if (!file) return undefined;
+/** Claude's memory export, on its own: nothing in it is imported yet. */
+export const memoryOnly = (names: string[]) =>
+	names.includes("memories.json") && !holds(names);
+
+/** The export a conversations file belongs to, going by what is in it. */
+function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
 	try {
 		const json = parseJson(file.read()) as { conversations?: unknown } | null;
 		const chats = [json?.conversations ?? json].flat();
@@ -55,4 +51,22 @@ export function exportKind(
 		// Unreadable: the parser that tries it will say so.
 	}
 	return undefined;
+}
+
+/**
+ * Which export these entries are: what the conversations files hold, and only
+ * where that says nothing, the file names.
+ */
+export function exportKind(
+	entries: ZipEntry[],
+): "chatgpt" | "claude" | undefined {
+	for (const file of entries) {
+		if (file.name !== "conversations.json" && !numbered(file.name)) continue;
+		const kind = contentOf(file);
+		if (kind) return kind;
+	}
+	const names = entries.map((entry) => entry.name);
+	if (chatgptNames(names)) return "chatgpt";
+	const claude = names.some((name) => CLAUDE.has(name)) && claudeNames(names);
+	return claude || memoryOnly(names) ? "claude" : undefined;
 }
