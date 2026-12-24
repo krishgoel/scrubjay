@@ -2,8 +2,9 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 
 /**
- * A small ZIP reader for untrusted exports. Nothing is written to disk, paths are
- * dropped, symlinks are skipped, and errors never carry anything from the file.
+ * A small ZIP reader for untrusted exports. Nothing is written to disk, symlinks
+ * and unsafe names are skipped, and errors never carry anything from the file or
+ * the user's path to it.
  */
 const MAX_ENTRIES = 200_000;
 const MAX_DIRECTORY = 64_000_000;
@@ -17,10 +18,19 @@ const RATIO_FLOOR = 1_000_000;
  * be caught. Real exports sit well under this.
  */
 const MAX_VALUES = 25_000_000;
+/** Control characters and line separators. */
+const UNPRINTABLE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export interface ZipEntry {
-	/** The last segment of the path. */
+	/** The last segment of the path; empty if skipped. */
 	name: string;
+	/**
+	 * The path inside the archive, to tell same-named files apart. Untrusted: a
+	 * label only, never a place to write.
+	 */
+	path: string;
+	/** Set on an entry that will not be read, so the import can report it. */
+	skipped?: "symlink" | "unsafe name";
 	read(): Buffer;
 }
 
@@ -28,13 +38,22 @@ function check(ok: boolean, what: string): asserts ok {
 	if (!ok) throw new Error(`ZIP ${what}`);
 }
 
-function readAt(path: string, offset: number, length: number): Buffer {
-	const file = openSync(path, "r");
+/** Node's own errors name the full path, which holds the user's name. */
+function onDisk<T>(path: string, use: (file: number, size: number) => T): T {
+	let file: number | undefined;
 	try {
-		check(
-			offset >= 0 && length >= 0 && offset + length <= fstatSync(file).size,
-			"is truncated",
-		);
+		file = openSync(path, "r");
+		return use(file, fstatSync(file).size);
+	} catch (error) {
+		const ours = error instanceof Error && error.message.startsWith("ZIP ");
+		throw ours ? error : new Error("ZIP file cannot be read");
+	} finally {
+		if (file !== undefined) closeSync(file);
+	}
+}
+
+const readAt = (path: string, offset: number, length: number): Buffer =>
+	onDisk(path, (file) => {
 		const buffer = Buffer.alloc(length);
 		for (let done = 0; done < length; ) {
 			const read = readSync(file, buffer, done, length - done, offset + done);
@@ -42,10 +61,7 @@ function readAt(path: string, offset: number, length: number): Buffer {
 			done += read;
 		}
 		return buffer;
-	} finally {
-		closeSync(file);
-	}
-}
+	});
 
 const u64 = (buffer: Buffer, at: number) => Number(buffer.readBigUInt64LE(at));
 
@@ -62,24 +78,30 @@ function findDirectory(path: string, fileSize: number) {
 	)
 		at--;
 	check(at >= 0, "end record is missing");
-	const found = {
-		count: tail.readUInt16LE(at + 10),
-		size: tail.readUInt32LE(at + 12),
-		offset: tail.readUInt32LE(at + 16),
+	const endAt = fileSize - tailSize + at;
+	const locator = endAt >= 20 ? readAt(path, endAt - 20, 20) : undefined;
+	// Without a locator the ordinary record stands, even for exactly 65,535
+	// entries, which fills its count without needing the wide one.
+	if (locator?.readUInt32LE(0) !== 0x07064b50)
+		return {
+			count: tail.readUInt16LE(at + 10),
+			size: tail.readUInt32LE(at + 12),
+			offset: tail.readUInt32LE(at + 16),
+			end: endAt,
+		};
+	const wideAt = u64(locator, 8);
+	const end = readAt(path, wideAt, 56);
+	check(
+		end.readUInt32LE(0) === 0x06064b50 &&
+			wideAt + 12 + u64(end, 4) === endAt - 20,
+		"64-bit record is missing",
+	);
+	return {
+		count: u64(end, 32),
+		size: u64(end, 40),
+		offset: u64(end, 48),
+		end: wideAt,
 	};
-	if (
-		found.count !== 0xffff &&
-		found.size !== 0xffffffff &&
-		found.offset !== 0xffffffff
-	)
-		return found;
-	const before = fileSize - tailSize + at - 20;
-	const locator = before >= 0 ? readAt(path, before, 20) : undefined;
-	// Exactly 65,535 entries fills the field without needing the wide record.
-	if (locator?.readUInt32LE(0) !== 0x07064b50) return found;
-	const end = readAt(path, u64(locator, 8), 56);
-	check(end.readUInt32LE(0) === 0x06064b50, "64-bit record is missing");
-	return { count: u64(end, 32), size: u64(end, 40), offset: u64(end, 48) };
 }
 
 /** Values too big for 32 bits live in the ZIP64 extra field, in this order. */
@@ -97,11 +119,11 @@ function widen(extra: Buffer, values: number[]): number[] {
 }
 
 export function listZip(path: string): ZipEntry[] {
-	const file = openSync(path, "r");
-	const fileSize = fstatSync(file).size;
-	closeSync(file);
-	const { count, size, offset } = findDirectory(path, fileSize);
+	const fileSize = onDisk(path, (_, size) => size);
+	const { count, size, offset, end } = findDirectory(path, fileSize);
 	check(count <= MAX_ENTRIES && size <= MAX_DIRECTORY, "has too many entries");
+	// Anywhere else, and a second directory could be hiding what this one omits.
+	check(offset + size === end, "directory is misplaced");
 	const directory = readAt(path, offset, size);
 	const entries: ZipEntry[] = [];
 	let at = 0;
@@ -129,9 +151,27 @@ export function listZip(path: string): ZipEntry[] {
 		check(packedTotal <= fileSize, "entries overlap");
 
 		const name = fullName.split(/[/\\]/).pop();
-		if (!name || (mode & 0o170000) === 0o120000) continue;
+		if (!name) continue; // a folder
+		const skipped =
+			(mode & 0o170000) === 0o120000
+				? "symlink"
+				: name === "." || name === ".." || UNPRINTABLE.test(fullName)
+					? "unsafe name"
+					: undefined;
+		if (skipped) {
+			entries.push({
+				name: "",
+				path: "",
+				skipped,
+				read() {
+					throw new Error(`ZIP entry skipped: ${skipped}`);
+				},
+			});
+			continue;
+		}
 		entries.push({
 			name,
+			path: fullName,
 			read() {
 				check((flags & 1) === 0, "entry is encrypted");
 				check(method === 0 || method === 8, "compression is unsupported");
@@ -167,6 +207,8 @@ export function listZip(path: string): ZipEntry[] {
 			},
 		});
 	}
+	// A count lower than the truth would import part of the archive in silence.
+	check(at === size, "directory does not match its entry count");
 	return entries;
 }
 
