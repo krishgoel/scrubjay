@@ -109,9 +109,12 @@ export function createEngine({
 			if (stopped || source.paused || account() !== who) throw new Halted();
 		};
 		// Looked at before every call: a long file takes several.
+		let answers = 0;
 		const ask: Library["call"] = async (name, args) => {
 			goOn();
-			return call(name, args);
+			const out = await call(name, args);
+			answers++;
+			return out;
 		};
 		const { items, unreadable } = await listed(kind);
 		let count = 0;
@@ -168,6 +171,7 @@ export function createEngine({
 				const partial = result.events.some((event) => event.type === "failed");
 				let kept = false;
 				let sent: Awaited<ReturnType<typeof send>>;
+				const answered = answers;
 				try {
 					sent = await send(ask, kind, { records, notes }, before, {
 						account: () => account() ?? "",
@@ -188,8 +192,11 @@ export function createEngine({
 							void state.save().catch(() => {});
 						},
 					});
-					failures = 0;
-					reached = true;
+					// A file with nothing to send says nothing about the library.
+					if (answers > answered) {
+						failures = 0;
+						reached = true;
+					}
 				} catch (error) {
 					if (
 						error instanceof Halted ||

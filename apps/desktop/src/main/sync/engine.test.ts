@@ -712,3 +712,18 @@ test("quitting during a read says nothing about the file", async () => {
 	await createEngine(held.options()).sync("codex");
 	expect(held.saved()).toEqual(["codex/a"]);
 });
+
+test("empty sessions between uploads do not keep an offline pass going", async () => {
+	const held = setup(["a", "x", "b", "y", "c", "d"], {
+		read: async ({ path }) => {
+			held.reads.push(path);
+			return { events: path > "w" ? [] : [event(path)] };
+		},
+		call: async () => {
+			throw new Error("offline");
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a", "x", "b", "y", "c"]);
+});
