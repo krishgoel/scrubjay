@@ -30,11 +30,100 @@ function timeline(rows: number) {
 	return [...base, ...extra];
 }
 
-function handlers(empty: boolean, rows: number): Handlers {
+type Emit = (name: string, event: object) => void;
+
+function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 	const records = empty ? [] : timeline(rows);
-	const memories = empty ? [] : sample.memories;
-	const notes = empty ? [] : sample.notes;
+	const memories = empty ? [] : structuredClone(sample.memories);
+	const notes = empty ? [] : structuredClone(sample.notes);
+	const find = (id: string) => {
+		const memory = memories.find((m) => m.id === id);
+		if (!memory) throw new Error("No such memory");
+		return memory;
+	};
+	/** Saves a new version, as the database would. */
+	const change = (id: string, to: Partial<(typeof memories)[number]>) => {
+		const memory = Object.assign(find(id), to);
+		memory.version += 1;
+		const { evidence: _, history, updated_at, ...fields } = memory;
+		history.push({ ...fields, reason: null, run_id: null });
+		emit("data.changed", {});
+		return { memory: { ...fields, updated_at } };
+	};
+	let sources = empty ? [] : structuredClone(sample.sources);
+	let requests = empty
+		? []
+		: [
+				{
+					requestId: "req_1",
+					clientName: "Example Assistant",
+					redirectTo: "https://assistant.example/oauth/callback",
+				},
+			];
+	let clients = empty
+		? []
+		: [
+				{
+					clientId: "client_1",
+					name: "Notebook Helper",
+					firstCallAt: "2026-03-05T10:00:00Z",
+					lastCallAt: "2026-03-06T09:20:00Z",
+				},
+			];
+	let settings = { openAtLogin: true, searchShortcut: null };
+	/** Applies a change and tells the screens, as the app would. */
+	const saved = (change: () => void) => {
+		change();
+		emit("data.changed", {});
+		return {};
+	};
+	const decide = (requestId: string) =>
+		saved(() => {
+			requests = requests.filter((r) => r.requestId !== requestId);
+		});
+	const signedOut = { signedIn: false, email: null };
 	return {
+		"sources.sync": ({ kind }) =>
+			saved(() => {
+				sources = sources.map((s) =>
+					s.kind === kind
+						? { ...s, lastError: null, lastSyncedAt: "2026-03-06T09:32:00Z" }
+						: s,
+				);
+			}),
+		"sources.pause": ({ kind, paused }) =>
+			saved(() => {
+				sources = sources.map((s) => (s.kind === kind ? { ...s, paused } : s));
+			}),
+		"sources.importFile": () => ({
+			report: {
+				read: 12,
+				added: 3,
+				updated: 1,
+				unchanged: 8,
+				failed: 0,
+				notes: 0,
+				unknown: {},
+			},
+		}),
+		"connect.info": () => ({ serverUrl: "https://project.example/mcp" }),
+		"connect.list": () => ({ requests, clients }),
+		"connect.approve": ({ requestId }) => decide(requestId),
+		"connect.deny": ({ requestId }) => decide(requestId),
+		"connect.revoke": ({ clientId }) =>
+			saved(() => {
+				clients = clients.filter((c) => c.clientId !== clientId);
+			}),
+		"settings.get": () => settings,
+		"settings.save": (next) => {
+			settings = next as typeof settings;
+			return settings;
+		},
+		"auth.state": () => ({ signedIn: true, email: "you@example.com" }),
+		// Never finishes, so the waiting state can be seen.
+		"auth.signIn": () => new Promise<typeof signedOut>(() => {}) as never,
+		"auth.cancel": () => ({}),
+		"auth.signOut": () => ({}),
 		"timeline.list": ({ cursor, kind, project }) => {
 			const matching = records.filter(
 				(r) =>
@@ -61,6 +150,44 @@ function handlers(empty: boolean, rows: number): Handlers {
 					.map(({ evidence: _, history: __, ...memory }) => memory),
 			};
 		},
+		"notes.get": ({ id }) => {
+			const note = notes.find((note) => note.id === id);
+			if (!note) throw new Error("No such note");
+			return { note };
+		},
+		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
+		"memories.save": ({ id, version, statement }) => {
+			if (!id || find(id).version !== version) throw new Error("Changed");
+			return change(id, { statement });
+		},
+		"memories.forget": ({ id }) =>
+			saved(() => {
+				memories.splice(memories.indexOf(find(id)), 1);
+			}),
+		"notes.save": ({ id, version, title, body }) => {
+			const note = notes.find((note) => note.id === id);
+			if (!note || note.version !== version) throw new Error("Changed");
+			Object.assign(note, { title, body, written_by: "you" });
+			note.version += 1;
+			note.history.push({
+				version: note.version,
+				title,
+				body,
+				written_by: "you",
+				run_id: null,
+				created_at: note.updated_at,
+			});
+			emit("data.changed", {});
+			const { history: _, ...fields } = note;
+			return { note: fields };
+		},
+		"memories.approve": ({ id }) => change(id, { status: "active" }),
+		"memories.withdraw": ({ id }) => change(id, { status: "withdrawn" }),
+		"memories.restore": ({ id, toVersion }) => {
+			const old = find(id).history.find((v) => v.version === toVersion);
+			if (!old) throw new Error("No such version");
+			return change(id, { statement: old.statement, status: old.status });
+		},
 		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
@@ -74,7 +201,7 @@ function handlers(empty: boolean, rows: number): Handlers {
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
-		"sources.list": () => ({ sources: empty ? [] : sample.sources }),
+		"sources.list": () => ({ sources }),
 		"search.query": ({ query, limit }) => ({
 			results: records
 				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
@@ -95,11 +222,11 @@ const ANSWER =
 	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
 
 export function sampleClient(state: SampleState, rows = 0): Client {
-	const table = handlers(state === "empty", rows);
 	const listeners = new Map<string, Set<(event: never) => void>>();
 	const emit = (name: string, event: object) => {
 		for (const listener of listeners.get(name) ?? []) listener(event as never);
 	};
+	const table = handlers(state === "empty", rows, emit);
 	/** A pretend answer, a word at a time. */
 	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
 	table["ask.start"] = () => {

@@ -1,11 +1,15 @@
 // Starts the built app inside a probe and prints what a page can and can't do.
 // Only what a test run can't have is replaced: the browser, and visible windows.
 const electron = require("electron");
-const { app, BrowserWindow, dialog, session, shell } = electron;
+const { app, BrowserWindow, dialog, globalShortcut, session, shell } = electron;
 const dgram = require("node:dgram");
 const http = require("node:http");
 const net = require("node:net");
 const { join } = require("node:path");
+const { spawn } = require("node:child_process");
+
+// A second launch only has to show that it leaves.
+const second = process.env.SCRUBJAY_SECOND === "1";
 
 // Nothing may reach the screen, even when the app under test is broken.
 const fail = (error) => {
@@ -28,22 +32,53 @@ app.on("web-contents-created", (_, contents) => {
 		});
 });
 let created = 0;
-let ours = false;
-app.on("browser-window-created", (_, window) => {
-	if (++created > 1 && !ours) setImmediate(() => window.destroy());
+app.on("browser-window-created", () => created++);
+app.on("web-contents-created", (_, contents) => {
+	contents.on("did-create-window", (window) => window.destroy());
 });
+
+// Never a real shortcut or login item on this Mac.
+globalShortcut.register = () => true;
+globalShortcut.unregister = () => {};
+let loginItems = 0;
+app.setLoginItemSettings = () => loginItems++;
+const workspaces = [];
+const onAll = BrowserWindow.prototype.setVisibleOnAllWorkspaces;
+BrowserWindow.prototype.setVisibleOnAllWorkspaces = function (...args) {
+	workspaces.push(args[1]);
+	return onAll.apply(this, args);
+};
+
+// The app's own idea of home is the throwaway profile.
+app.setPath("home", app.getPath("userData"));
 
 const opened = [];
 shell.openExternal = async (url) => void opened.push(url);
-app.focus = () => {};
+let focusTaken = 0;
+app.focus = () => focusTaken++;
 if (app.dock) app.dock.show = async () => {};
-BrowserWindow.prototype.show = () => {};
-BrowserWindow.prototype.showInactive = () => {};
-BrowserWindow.prototype.focus = () => {};
+// Nothing is ever put on screen; visibility is only remembered.
 let visible = true;
 let focused = true;
-BrowserWindow.prototype.isVisible = () => visible;
+BrowserWindow.prototype.show = function () {
+	this.shown = true;
+};
+BrowserWindow.prototype.hide = function () {
+	this.shown = false;
+};
+BrowserWindow.prototype.showInactive = () => {};
+BrowserWindow.prototype.focus = () => {};
+BrowserWindow.prototype.isVisible = function () {
+	return visible && this.shown === true;
+};
 BrowserWindow.prototype.isFocused = () => focused;
+
+let tray;
+const listenOn = electron.Tray.prototype.on;
+electron.Tray.prototype.on = function (...args) {
+	tray = this;
+	return listenOn.apply(this, args);
+};
 
 require("../out/main/index.js");
 
@@ -62,6 +97,51 @@ async function probe() {
 	const js = (code) =>
 		page.executeJavaScript(`(async () => { ${code} })()`, false);
 	const result = {};
+	const dropdown = () =>
+		BrowserWindow.getAllWindows().find((w) =>
+			w.webContents.getURL().endsWith("#dropdown"),
+		);
+	// Hiding and showing keeps the page; a page closing itself doesn't end it.
+	const first = dropdown();
+	await first.webContents.executeJavaScript("window.kept = 1");
+	tray.emit("click");
+	await sleep(500);
+	tray.emit("click");
+	await sleep(500);
+	result.reshownPage = await first.webContents.executeJavaScript("window.kept");
+	await first.webContents.executeJavaScript("window.close()");
+	await sleep(500);
+	const closed = first.isDestroyed();
+	tray.emit("click");
+	await sleep(1500);
+	result.dropdown = { closed, rebuilt: dropdown()?.isVisible() === true };
+	result.skipTransform = workspaces.map((o) => o.skipTransformProcessType);
+	dropdown().emit("blur");
+	result.hiddenOnBlur = !dropdown().isVisible();
+
+	// A real click in the dropdown while it is hidden does nothing.
+	const below = dropdown();
+	below.hide();
+	await below.webContents.executeJavaScript(`
+		const b = document.createElement("button");
+		b.textContent = "x"; b.style.cssText = "position:fixed;left:0;top:200px;width:100px;height:40px;-webkit-app-region:no-drag";
+		window.asked = [];
+		const say = (p) => p.then(() => asked.push("ran"), (e) => asked.push(e.message));
+		b.onclick = () => { window.open("https://example.invalid/hidden"); say(window.scrubjay.call("app.openWindow", {})); say(window.scrubjay.call("settings.save", { openAtLogin: true, searchShortcut: null })); };
+		document.body.append(b); 1`);
+	for (const type of ["mouseDown", "mouseUp"])
+		below.webContents.sendInputEvent({
+			type,
+			x: 40,
+			y: 220,
+			button: "left",
+			clickCount: 1,
+		});
+	await sleep(500);
+	result.hidden = {
+		openWindow: await below.webContents.executeJavaScript("window.asked"),
+		opened: opened.splice(0),
+	};
 
 	const metric = app
 		.getAppMetrics()
@@ -73,6 +153,7 @@ async function probe() {
 		nodeIntegration: prefs.nodeIntegration,
 		disableDialogs: prefs.disableDialogs,
 	};
+	const taken = focusTaken;
 	result.page = await js(`return {
 		require: typeof require, process: typeof process,
 		bridge: Object.keys(window.scrubjay),
@@ -86,6 +167,8 @@ async function probe() {
 		permissions: [Notification.permission, (await navigator.permissions.query({ name: "geolocation" })).state],
 		openWindow: await window.scrubjay.call("app.openWindow", {}).then(() => "ran", (e) => e.message),
 	}`);
+
+	result.focusTaken = focusTaken - taken;
 
 	const before = created;
 	await js(`window.open("app://scrubjay/index.html"); window.open("https://example.invalid/scripted");
@@ -136,8 +219,74 @@ async function probe() {
 	await sleep(500);
 	result.enter = opened.splice(0);
 
+	await js(`window.asked = []; document.getElementById("probe").onclick = () => {
+		for (let i = 0; i < 3; i++) window.scrubjay.call("app.openWindow", {}).then(() => asked.push("ran"), (e) => asked.push(e.message));
+	}`);
+	await click();
+	result.openClick = await js("return window.asked.sort()");
+	await js(`document.getElementById("probe").onclick = null`);
+
+	// A page can't size or place its own window.
+	const bounds = () => JSON.stringify([window.getBounds(), below.getBounds()]);
+	const was = bounds();
+	for (const contents of [page, below.webContents])
+		await contents.executeJavaScript(
+			"window.resizeTo(1400, 900); window.moveTo(0, 0); 1",
+		);
+	await sleep(500);
+	result.boundsKept = bounds() === was;
+
+	// Settings are saved by a click or Space, never by script alone.
+	const save = `window.scrubjay.call("settings.save", { openAtLogin: true, searchShortcut: "Command+Alt+Shift+F19" })`;
+	result.scriptedSave = await js(
+		`return ${save}.then(() => "ran", (e) => e.message)`,
+	);
+	await js(`window.saved = []; const b = document.getElementById("probe");
+		b.onclick = () => { window.open("https://example.invalid/space"); ${save}.then(() => saved.push("ran"), (e) => saved.push(e.message)); };
+		b.focus()`);
+	for (const type of ["keyDown", "keyUp"])
+		page.sendInputEvent({ type, keyCode: "Space" });
+	await sleep(500);
+	result.space = {
+		saved: await js("return window.saved"),
+		opened: opened.splice(0),
+	};
+	result.loginItems = loginItems;
+
+	for (const [media, scheme] of [
+		["reduce", "light"],
+		["reduce", "dark"],
+		["no-preference", "dark"],
+	]) {
+		if (!page.debugger.isAttached()) page.debugger.attach();
+		await page.debugger.sendCommand("Emulation.setEmulatedMedia", {
+			features: [
+				{ name: "prefers-reduced-transparency", value: media },
+				{ name: "prefers-color-scheme", value: scheme },
+			],
+		});
+		result[`body ${media} ${scheme}`] = await js(
+			"return getComputedStyle(document.body).backgroundColor",
+		);
+	}
+	page.debugger.detach();
+
+	// A second launch leaves, and brings the first one forward.
+	const before2 = focusTaken;
+	const code = await new Promise((done) =>
+		spawn(
+			process.execPath,
+			[__filename, `--user-data-dir=${app.getPath("userData")}`],
+			{
+				env: { ...process.env, SCRUBJAY_SECOND: "1" },
+				stdio: "ignore",
+			},
+		).on("exit", done),
+	);
+	await sleep(500);
+	result.secondLaunch = { code, broughtForward: focusTaken - before2 };
+
 	// A page that isn't the app's, holding the same bridge.
-	ours = true;
 	const other = new BrowserWindow({
 		show: false,
 		webPreferences: {
@@ -145,7 +294,6 @@ async function probe() {
 			sandbox: true,
 		},
 	});
-	ours = false;
 	await other.loadURL("data:text/html,other");
 	result.foreign = await other.webContents.executeJavaScript(
 		`window.scrubjay.call("auth.state", {}).then(() => "ran", (e) => e.message)`,
@@ -207,6 +355,10 @@ async function probe() {
 	return result;
 }
 
-probe().then((result) => {
-	process.stdout.write(`SMOKE ${JSON.stringify(result)}\n`, () => app.exit(0));
-}, fail);
+if (second) setTimeout(() => app.exit(3), 5000);
+else
+	probe().then((result) => {
+		process.stdout.write(`SMOKE ${JSON.stringify(result)}\n`, () =>
+			app.exit(0),
+		);
+	}, fail);

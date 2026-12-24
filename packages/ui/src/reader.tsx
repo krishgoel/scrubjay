@@ -10,7 +10,8 @@ import {
 } from "./format.ts";
 import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
-import { Notice } from "./parts.tsx";
+import { Notice, Row } from "./parts.tsx";
+import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
 const Part = memo(function Part({ part }: { part: RecordPart }) {
@@ -34,11 +35,13 @@ export function Reader({
 	client,
 	id,
 	now,
+	onOpen,
 	onBack,
 }: {
 	client: Client;
 	id: RecordId;
 	now: Date;
+	onOpen: (route: Route) => void;
 	onBack: () => void;
 }) {
 	const load = useCallback(
@@ -74,26 +77,29 @@ export function Reader({
 	return (
 		<div className="flex h-full min-h-0">
 			<div className="flex min-w-0 flex-1 flex-col">
-				<header className="flex flex-col gap-1 px-6 py-3">
-					{back}
-					<h1 className="pt-2 font-bold text-[26px] tracking-tight">
-						{record.title || "Untitled"}
-					</h1>
-					<p className="text-secondary">
-						{[
-							SOURCE_NAMES[record.source],
-							`${day}, ${timeOfDay(record.started_at)}`,
-							duration(record),
-							[...new Set(record.participants)].join(", "),
-						]
-							.filter(Boolean)
-							.join(" · ")}
-					</p>
-					{record.url && (
-						<p>
-							<ExternalLink href={record.url}>Open original</ExternalLink>
+				{/* The same box as the transcript, so their left edges line up. */}
+				<header className="shrink-0 overflow-hidden px-6 py-3 [scrollbar-gutter:stable_both-edges]">
+					<div className="mx-auto flex max-w-[712px] flex-col gap-1">
+						{back}
+						<h1 className="pt-2 font-bold text-[26px] tracking-tight">
+							{record.title || "Untitled"}
+						</h1>
+						<p className="text-secondary">
+							{[
+								SOURCE_NAMES[record.source],
+								`${day}, ${timeOfDay(record.started_at)}`,
+								duration(record),
+								[...new Set(record.participants)].join(", "),
+							]
+								.filter(Boolean)
+								.join(" · ")}
 						</p>
-					)}
+						{record.url && (
+							<p>
+								<ExternalLink href={record.url}>Open original</ExternalLink>
+							</p>
+						)}
+					</div>
 				</header>
 				{record.parts.length === 0 ? (
 					<Notice>Nothing was captured in this one.</Notice>
@@ -109,7 +115,7 @@ export function Reader({
 			</div>
 			<aside
 				aria-label="Notes and memories"
-				className="w-64 shrink-0 overflow-y-auto border-line border-l px-1 pb-6"
+				className="w-64 shrink-0 [&_.row>span]:whitespace-normal overflow-y-auto border-line border-l px-1 pb-6"
 			>
 				<h2 className="label">AI notes</h2>
 				{notes.length === 0 && <p className="px-3 text-tertiary">None yet.</p>}
@@ -124,8 +130,11 @@ export function Reader({
 				)}
 				<ul>
 					{memories.map((memory) => (
-						<li key={memory.id} className="selectable px-3 pb-2">
-							{memory.statement}
+						<li key={memory.id}>
+							<Row
+								title={memory.statement}
+								onClick={() => onOpen({ view: "memory", id: memory.id })}
+							/>
 						</li>
 					))}
 				</ul>

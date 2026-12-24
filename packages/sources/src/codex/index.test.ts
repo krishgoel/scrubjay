@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ROUTINE_MARKER } from "@scrubjay/core";
 import { codex } from "./index.ts";
 
 const fixture = await Bun.file(
@@ -384,4 +385,107 @@ test("an answer block whose text is no string is counted and stops nothing", () 
 	expect(parse(`${[meta({}), ...lines].join("\n")}\n`)).toContainEqual(
 		expect.objectContaining({ type: "failed" }),
 	);
+});
+
+const prompt = `${ROUTINE_MARKER}\nYou are running the routine.`;
+const originOf = (...lines: string[]) => {
+	const [record] = parse(`${[meta({}), ...lines].join("\n")}\n`).flatMap((e) =>
+		e.type === "record" ? [e.record] : [],
+	);
+	return record?.origin;
+};
+const sent = (text: string, role = "user") =>
+	item({ type: "message", role, content: [{ type: "input_text", text }] });
+const event = (payload: object) =>
+	JSON.stringify({
+		timestamp: "2026-03-01T09:00:02Z",
+		type: "event_msg",
+		payload,
+	});
+const call = (name: string, extra: object = {}) =>
+	item({
+		type: "function_call",
+		name,
+		call_id: "r",
+		arguments: "{}",
+		...extra,
+	});
+const exec = (input: string) =>
+	item({ type: "custom_tool_call", name: "exec", call_id: "r", input });
+const fetches = call("get_pending", { namespace: "mcp__scrubjay" });
+
+test.each([
+	["a namespaced call", fetches],
+	["a call by its full name", call("mcp__scrubjay__get_pending")],
+	["code", exec("await tools.mcp__scrubjay__get_pending({limit: 10})")],
+	[
+		"code with strings and comments around it",
+		exec(
+			"// it's first\nconst u = 'http://x'; /* ` */\nawait tools.mcp__scrubjay__get_pending({})",
+		),
+	],
+	[
+		"a finished call",
+		event({
+			type: "mcp_tool_call_end",
+			invocation: { server: "scrubjay", tool: "get_pending" },
+		}),
+	],
+	[
+		"a completed item",
+		event({
+			type: "item_completed",
+			item: { type: "McpToolCall", server: "scrubjay", tool: "get_pending" },
+		}),
+	],
+	["a copy", toolCall("mcp__scrubjay__get_pending")],
+])("a routine run that fetched by %s", (_name, fetched) => {
+	expect(originOf(sent(prompt), fetched)).toBe("routine");
+});
+
+test.each([
+	["a developer message", sent(prompt, "developer")],
+	["a skill wrapper", sent(`<skill>\n${prompt}\n</skill>`)],
+])("a routine run whose prompt is %s", (_name, first) => {
+	expect(originOf(first, fetches, sent("and then?"))).toBe("routine");
+});
+
+test.each([
+	["nothing was fetched", [sent(`Review this:\n${prompt}`)]],
+	["another tool ran", [sent(prompt), call("mcp__scrubjay__search")]],
+	["a tool only shares the name", [sent(prompt), call("get_pending")]],
+	["code only names it", [sent(prompt), exec("// get_pending is first")]],
+	...[
+		'console.log("tools.mcp__scrubjay__get_pending({})")',
+		"text('await tools.mcp__scrubjay__get_pending({})')",
+		"const sample = `\ntools.mcp__scrubjay__get_pending({})\n`;",
+		"// await tools.mcp__scrubjay__get_pending({})",
+		"/* tools.mcp__scrubjay__get_pending({})",
+		'apply("say \\"tools.mcp__scrubjay__get_pending({})\\"")',
+	].map((code): [string, string[]] => [
+		`code only quotes the call: ${code}`,
+		[sent(prompt), exec(code)],
+	]),
+	[
+		"a reply names it",
+		[sent(prompt), reply("call mcp__scrubjay__get_pending", { id: "m" })],
+	],
+	["the line comes later", [sent("hello"), sent(prompt), fetches]],
+	["no marker was sent", [sent("What is pending?"), fetches]],
+	["the assistant wrote it", [reply(prompt, { id: "m" }), fetches]],
+])("the session stays the person's when %s", (_name, lines) => {
+	expect(originOf(...lines)).toBe("main");
+});
+
+test("long routine-shaped text cannot stall the search", () => {
+	const start = performance.now();
+	originOf(
+		sent(`${" ".repeat(500_000)}x\n${"\n ".repeat(200_000)}`),
+		exec("tools.a__get_pending ".repeat(40_000)),
+		exec(`tools.${"a__".repeat(100_000)}`),
+		...['"', "'", "`", "/*", "//", '"\\'].map((open) =>
+			exec(open.repeat(100_000)),
+		),
+	);
+	expect(performance.now() - start).toBeLessThan(2000);
 });
