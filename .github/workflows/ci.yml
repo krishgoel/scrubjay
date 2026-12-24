@@ -1,0 +1,134 @@
+name: CI
+
+# No path filters on the triggers: the required Check job must report on every pull request.
+on:
+  pull_request:
+    # edited: changing the base changes what is being merged, so it must be checked again.
+    types: [opened, synchronize, reopened, edited]
+  # Checks the squash-merged result.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests cancel their superseded runs; each push to main gets its own run.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      database: ${{ steps.database.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            supabase:
+              - supabase/**
+              - package.json
+              - bun.lock
+      # A change that removes supabase/ leaves nothing to test.
+      - id: database
+        env:
+          CHANGED: ${{ steps.filter.outputs.supabase }}
+        run: |
+          if [ "$CHANGED" = true ] && [ -d supabase ]; then run=true; else run=false; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  repository:
+    name: Repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run test
+      - run: bun run build
+
+  database:
+    name: Database
+    needs: changes
+    if: needs.changes.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run supabase start
+      - run: bun run supabase test db
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          # From gitleaks_8.30.1_checksums.txt on the release.
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+      # A pull request scans its own commits; a push to main scans all history.
+      - name: Scan commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          range=HEAD
+          if [ -n "$BASE" ]; then range="$BASE..$HEAD"; fi
+          # gitleaks can pass when git fails, so prove the range resolves first.
+          git rev-list --count "$range"
+          # Show what merges add, and files git treats as binary. git log hides both by default.
+          "$RUNNER_TEMP/gitleaks" git --ignore-gitleaks-allow --redact --no-banner --log-opts="--diff-merges=first-parent --text $range" .
+
+  check:
+    name: Check
+    needs: [changes, repository, database, secrets]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          REPOSITORY: ${{ needs.repository.result }}
+          DATABASE: ${{ needs.database.result }}
+          SECRETS: ${{ needs.secrets.result }}
+        run: |
+          echo "changes=$CHANGES repository=$REPOSITORY database=$DATABASE secrets=$SECRETS"
+          for result in "$CHANGES" "$REPOSITORY" "$SECRETS"; do
+            [ "$result" = success ] || exit 1
+          done
+          # Only jobs behind Changes may be skipped.
+          [ "$DATABASE" = success ] || [ "$DATABASE" = skipped ]

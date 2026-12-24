@@ -1,0 +1,235 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.5.4/schema.json",
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true
+	},
+	"files": {
+		"ignoreUnknown": false
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab"
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended"
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "double"
+		}
+	},
+	"assist": {
+		"enabled": true,
+		"actions": {
+			"source": {
+				"organizeImports": "on"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["packages/core/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@scrubjay/*",
+											"@scrubjay/*/**",
+											"**/sources",
+											"**/sources/**",
+											"**/ui",
+											"**/ui/**",
+											"**/apps",
+											"**/apps/**",
+											"**/packages",
+											"**/packages/**",
+											"**/supabase",
+											"**/supabase/**",
+											"**/site",
+											"**/site/**"
+										],
+										"message": "core imports no other workspace."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/sources/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@scrubjay/*",
+											"@scrubjay/*/**",
+											"!@scrubjay/core",
+											"electron",
+											"electron/**",
+											"http",
+											"https",
+											"http2",
+											"net",
+											"tls",
+											"dgram",
+											"dns",
+											"dns/promises",
+											"node:http",
+											"node:https",
+											"node:http2",
+											"node:net",
+											"node:tls",
+											"node:dgram",
+											"node:dns",
+											"node:dns/promises",
+											"undici",
+											"ws",
+											"@supabase/*",
+											"**/ui",
+											"**/ui/**",
+											"**/apps",
+											"**/apps/**",
+											"**/packages",
+											"**/packages/**",
+											"**/supabase",
+											"**/supabase/**",
+											"**/site",
+											"**/site/**"
+										],
+										"message": "sources imports only core, never Electron or the network."
+									}
+								]
+							}
+						},
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"fetch": "Parsers are pure: no network.",
+									"WebSocket": "Parsers are pure: no network.",
+									"EventSource": "Parsers are pure: no network.",
+									"XMLHttpRequest": "Parsers are pure: no network."
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/ui/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@scrubjay/*",
+											"@scrubjay/*/**",
+											"!@scrubjay/core",
+											"electron",
+											"electron/**",
+											"**/sources",
+											"**/sources/**",
+											"**/apps",
+											"**/apps/**",
+											"**/packages",
+											"**/packages/**",
+											"**/supabase",
+											"**/supabase/**",
+											"**/site",
+											"**/site/**"
+										],
+										"message": "ui imports only core, never Electron or Node."
+									}
+								]
+							}
+						}
+					},
+					"correctness": {
+						"noNodejsModules": "error"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["apps/desktop/src/renderer/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"electron",
+											"electron/**",
+											"**/main",
+											"**/main/**"
+										],
+										"message": "The renderer never imports Electron, Node or main-process code."
+									}
+								]
+							}
+						}
+					},
+					"correctness": {
+						"noNodejsModules": "error"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["site/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@scrubjay/*",
+											"@scrubjay/*/**",
+											"**/apps",
+											"**/apps/**",
+											"**/packages",
+											"**/packages/**",
+											"**/supabase",
+											"**/supabase/**",
+											"**/site",
+											"**/site/**"
+										],
+										"message": "site stands alone."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		}
+	]
+}
