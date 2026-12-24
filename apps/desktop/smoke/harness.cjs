@@ -132,6 +132,17 @@ electron.Tray.prototype.on = function (...args) {
 	return listenOn.apply(this, args);
 };
 
+// The screens are behind sign-in, which a test can't do: an allowed auth.state
+// says signed in. A refused one stays refused.
+const handleSignedIn = electron.ipcMain.handle.bind(electron.ipcMain);
+electron.ipcMain.handle = (channel, run) =>
+	handleSignedIn(channel, async (event, name, input) => {
+		const reply = await run(event, name, input);
+		return name === "auth.state" && reply.ok
+			? { ...reply, value: { signedIn: true, email: null } }
+			: reply;
+	});
+
 require("../out/main/index.js");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
