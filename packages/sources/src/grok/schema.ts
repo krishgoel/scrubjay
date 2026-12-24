@@ -1,23 +1,33 @@
 import { z } from "zod";
 
-// Only what the parser needs; zod drops the rest, reasoning included.
-const text = z.string().nullish();
+// Only what the parser needs; zod drops the rest. A field of the wrong type
+// reads as absent, so that it never costs the chat or the message.
+const text = z.string().optional().catch(undefined);
+const any = z.unknown().optional();
 
 export const conversation = z.object({
 	conversation: z.object({
-		id: z.string().min(1),
+		id: any,
 		title: text,
-		create_time: z.unknown().optional(),
-		modify_time: z.unknown().optional(),
+		create_time: any,
+		modify_time: any,
 	}),
-	// Messages are checked one by one, so a bad one does not lose the chat.
-	responses: z.array(z.object({ response: z.unknown().optional() })),
+	// Entries are checked one by one, so a bad one is the only loss.
+	responses: z.array(z.unknown()),
 });
 
-export const response = z.object({
-	_id: z.union([z.string().min(1), z.object({ $oid: z.string().min(1) })]),
-	sender: z.string(),
-	message: text,
-	create_time: z.unknown().optional(),
-	file_attachments: z.array(z.unknown()).nullish(),
+export const entry = z.object({
+	response: z.object({
+		/** A string, or MongoDB's `{ $oid }`. */
+		_id: any,
+		sender: z.string(),
+		// Not dropped when odd: words in a shape we do not read must be reported.
+		message: z.string().nullish(),
+		create_time: any,
+		/** Only counted. */
+		thinking_trace: any,
+		file_attachments: z.array(z.unknown()).optional().catch(undefined),
+	}),
 });
+
+export type Response = z.infer<typeof entry>["response"];

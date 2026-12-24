@@ -41,7 +41,9 @@ test("keeps what was said, in time order, without markup or reasoning", () => {
 	});
 	expect(counted(events).sort()).toEqual([
 		"role:narrator",
+		"skipped:card",
 		"skipped:message-without-text",
+		"skipped:reasoning",
 		"skipped:thread-without-messages",
 	]);
 	expect(JSON.stringify(events)).not.toContain("private");

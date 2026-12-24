@@ -5,45 +5,69 @@ import {
 	type SourceEvent,
 } from "@scrubjay/core";
 import {
+	cleanId,
+	cut,
 	failed,
+	isoTime,
 	reasonOf,
 	recordEvent,
-	splitPart,
+	splitParts,
+	stableId,
+	uniqueParts,
 	unknown,
 } from "../events.ts";
-import { jsonFiles } from "../files.ts";
+import { jsonFiles, leftOut } from "../files.ts";
 import type { ZipEntry } from "../zip.ts";
 import * as schema from "./schema.ts";
 
-const EXPORT = "prod-grok-backend.json";
+const EXPORT = /^prod-grok-backend\.json$/;
+const skipped = (what: string) => unknown(`skipped:${what}`);
 
-/** An ISO string, epoch seconds or milliseconds, or MongoDB's `$date`. */
-function iso(value: unknown): string | undefined {
-	const wrapped = value as { $date?: unknown; $numberLong?: unknown } | null;
-	if (wrapped?.$date !== undefined) return iso(wrapped.$date);
-	if (wrapped?.$numberLong !== undefined)
-		return iso(Number(wrapped.$numberLong));
-	const ms =
-		typeof value === "number"
-			? value > 1e11
-				? value
-				: value * 1000
-			: typeof value === "string"
-				? Date.parse(value)
-				: Number.NaN;
-	const date = new Date(ms);
-	return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-/** Drops citation and card markup. One pass, so an unclosed tag costs nothing. */
-function clean(message: string): string {
+/**
+ * Drops citation and card markup. One pass, so an unclosed tag costs nothing; a
+ * closer pairs with the nearest opener, so prose after an unfinished one stays.
+ */
+function clean(message: string) {
 	const pieces = message.split("</grok:render>");
 	const tail = pieces.pop() ?? "";
+	let cards = 0;
 	const kept = pieces.map((piece) => {
-		const at = piece.indexOf("<grok:render");
-		return at < 0 ? piece : piece.slice(0, at);
+		const at = piece.lastIndexOf("<grok:render");
+		if (at < 0) return piece;
+		cards++;
+		return piece.slice(0, at);
 	});
-	return [...kept, tail].join("").trim();
+	// The first line keeps its indent.
+	const text = [...kept, tail].join("").replace(/^\s*\n/, "");
+	return { text: text.trimEnd(), cards };
+}
+
+/** One response as a message, after counting what it leaves out. */
+function* said(
+	response: schema.Response,
+): Generator<SourceEvent, ImportedPart> {
+	const { _id, create_time, file_attachments } = response;
+	const human = response.sender.toLowerCase() === "human";
+	let text = response.message ?? "";
+	if (response.thinking_trace) yield skipped("reasoning");
+	if (!human) {
+		const cleaned = clean(text);
+		text = cleaned.text;
+		for (let n = 0; n < cleaned.cards; n++) yield skipped("card");
+	}
+	const files = file_attachments?.length ?? 0;
+	const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
+	text = [text, files ? marker : ""].filter(Boolean).join("\n");
+	const saidAt = isoTime(create_time);
+	return {
+		externalId: stableId(
+			[(_id as { $oid?: unknown } | null)?.$oid ?? _id],
+			JSON.stringify([human, saidAt, text]),
+		),
+		role: human ? "user" : "assistant",
+		...(saidAt && { saidAt }),
+		text,
+	};
 }
 
 function* conversation(raw: unknown): Generator<SourceEvent> {
@@ -54,69 +78,67 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		return;
 	}
 	const chat = read.data.conversation;
-	const said: { at: number; part: ImportedPart }[] = [];
-	for (const { response } of read.data.responses) {
-		const message = schema.response.safeParse(response);
-		if (!message.success) {
-			yield failed(`message: ${reasonOf(message.error)}`, chat.id);
+	const given = cleanId(chat.id);
+	const found: { at: number; part: ImportedPart }[] = [];
+	let last = 0;
+	for (const value of read.data.responses) {
+		const entry = schema.entry.safeParse(value);
+		if (!entry.success) {
+			yield failed(`message: ${reasonOf(entry.error)}`, given);
 			continue;
 		}
-		const { _id, sender, create_time, file_attachments } = message.data;
-		const from = sender.toLowerCase();
+		const from = entry.data.response.sender.toLowerCase();
 		if (from !== "human" && from !== "assistant") {
 			yield unknown(`role:${from}`);
 			continue;
 		}
-		const files = file_attachments?.length ?? 0;
-		const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
-		const text = [clean(message.data.message ?? ""), files ? marker : ""]
-			.filter(Boolean)
-			.join("\n");
-		if (!text) {
-			yield unknown("skipped:message-without-text");
+		const part = yield* said(entry.data.response);
+		if (!part.text) {
+			yield skipped("message-without-text");
 			continue;
 		}
-		const saidAt = iso(create_time);
-		said.push({
-			at: saidAt ? Date.parse(saidAt) : Number.MAX_SAFE_INTEGER,
-			part: {
-				externalId: typeof _id === "string" ? _id : _id.$oid,
-				role: from === "human" ? "user" : "assistant",
-				...(saidAt && { saidAt }),
-				text,
-			},
-		});
-	}
-	if (!said.length) {
-		yield unknown("skipped:thread-without-messages");
-		return;
+		// A message without a time stays beside the one listed before it.
+		last = part.saidAt ? Date.parse(part.saidAt) : last;
+		found.push({ at: last, part });
 	}
 	// Retries are all listed, so every message is kept, in the order it happened.
-	// One with no time keeps its place in the file.
-	if (said.every((entry) => entry.part.saidAt))
-		said.sort((a, b) => a.at - b.at);
-	const startedAt = iso(chat.create_time) ?? said[0]?.part.saidAt;
-	if (!startedAt) {
-		yield failed("conversation has no time", chat.id);
+	found.sort((a, b) => a.at - b.at);
+	const { parts, repeats } = uniqueParts(found.map((message) => message.part));
+	for (let n = 0; n < repeats; n++) yield failed("repeated message id", given);
+	const [first] = parts;
+	if (!first) {
+		yield skipped("thread-without-messages");
 		return;
 	}
-	const endedAt = iso(chat.modify_time);
+	const id = given ? stableId([given], given) : `chat:${first.externalId}`;
+	const startedAt =
+		isoTime(chat.create_time) ??
+		parts.flatMap((part) => part.saidAt ?? []).sort()[0];
+	if (!startedAt) {
+		yield failed("conversation has no time", id);
+		return;
+	}
+	const endedAt = isoTime(chat.modify_time);
 	yield recordEvent({
-		externalId: chat.id,
+		externalId: id,
 		kind: "conversation",
-		title: (chat.title ?? "").slice(0, LIMITS.title),
-		url: `https://grok.com/c/${encodeURIComponent(chat.id)}`,
+		title: cut(chat.title ?? "", LIMITS.title),
+		// A replaced id would link nowhere.
+		...(id === chat.id && {
+			url: `https://grok.com/c/${encodeURIComponent(id)}`,
+		}),
 		startedAt,
 		...(endedAt && { endedAt }),
-		parts: said.flatMap((entry) => splitPart(entry.part)),
+		parts: splitParts(parts),
 	});
 }
 
 export const grok: FileSource<ZipEntry[]> = {
 	kind: "grok",
-	detect: (names) => names.includes(EXPORT),
+	detect: (names) => names.some((name) => EXPORT.test(name)),
 	*parse(entries) {
-		for (const file of jsonFiles(entries, /^prod-grok-backend\.json$/)) {
+		yield* leftOut(entries, EXPORT);
+		for (const file of jsonFiles(entries, EXPORT)) {
 			if ("event" in file) {
 				yield file.event;
 				continue;

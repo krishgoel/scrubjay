@@ -20,8 +20,17 @@ A ZIP from grok.com data export, holding `prod-grok-backend.json` several folder
 
 ## Quirks
 
-- `<grok:render>` citation and file card markup is removed, so cited links are not kept.
-- Reasoning (`thinking_trace`) is never read.
-- Retries are all listed and all imported, in time order.
-- The export's projects, tasks and media posts are not imported.
+- `<grok:render>` citation and file card markup is removed from replies and counted, so cited links are not kept. What the user typed is left alone.
+- Reasoning (`thinking_trace`) is counted, never imported.
+- Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it.
+- A missing or overlong id is replaced by a hash, and such a chat has no link. A repeated id keeps the first message and reports the rest.
+- Every other JSON file is counted by kind; projects, tasks and media posts are not imported.
 - Empty messages and chats are counted as `skipped:…`. A message over 1,000,000 characters is split.
+
+## Unconfirmed
+
+Every fact on this page comes from third-party parsers. Check these first against a real export:
+
+- the file name, the other files beside it and where the lists sit;
+- the field names, the sender values and the shapes of `_id` and `create_time`;
+- the `grok:render` markup and the link form.
