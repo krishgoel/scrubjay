@@ -98,14 +98,23 @@ export function createReader({
 						return fail("The file could not be read.");
 					if ("done" in parsed.data) return end({ events });
 					if ("error" in parsed.data) return end({ error: parsed.data.error });
-					held += JSON.stringify(parsed.data.event).length;
+					try {
+						held += JSON.stringify(parsed.data.event).length;
+					} catch {
+						// Longer than a string can be.
+						held = Number.POSITIVE_INFINITY;
+					}
 					if (held > maxResult)
 						return fail("This file holds too much to import at once.");
 					// Zod types an absent field as possibly `undefined`; it is the same.
 					events.push(parsed.data.event as SourceEvent);
 				},
 			};
-			reader.send({ ...job, id });
+			try {
+				reader.send({ ...job, id });
+			} catch {
+				fail("The reader stopped on this file.");
+			}
 		});
 	}
 
@@ -116,7 +125,11 @@ export function createReader({
 			const asked = closed;
 			const next = queue.then(() => (asked === closed ? one(job) : stopped));
 			// A spawn that throws must not stop the files after it.
-			queue = next.catch(() => {});
+			// Resolves to nothing, so main does not hold the last file's results.
+			queue = next.then(
+				() => {},
+				() => {},
+			);
 			return next.catch(() => ({ error: "The reader could not start." }));
 		},
 		/** Ends the read under way and any waiting, and stops the process. */

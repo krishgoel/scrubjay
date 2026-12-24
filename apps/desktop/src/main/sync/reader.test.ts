@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { buildZip } from "../../../../../packages/sources/src/testing/zip.ts";
 import { openInside, readInside, unzstd } from "./open.ts";
+import { handle } from "./parse.ts";
+import type { Job, Reply } from "./protocol.ts";
 import { type Child, createReader, type Read } from "./reader.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "reader-"));
@@ -262,4 +264,159 @@ test("closing ends the read under way and those waiting", async () => {
 	const stopped = { error: "Reading was stopped." };
 	expect(await both).toEqual([stopped, stopped]);
 	expect(started).toBe(1);
+});
+
+/** A reader that answers each job with whatever `replies` makes of it. */
+const answering = (replies: (job: Job) => unknown) => {
+	const seen = { kills: 0, polls: 0 };
+	let message: (data: unknown) => void = () => {};
+	const start = (): Child => ({
+		send: (job) => queueMicrotask(() => message(replies(job))),
+		listen(onMessage) {
+			message = onMessage;
+		},
+		kill: () => void seen.kills++,
+		memory: () => {
+			seen.polls++;
+			return 0;
+		},
+	});
+	return { seen, start };
+};
+
+test("an answer to the job before is not taken for this one", async () => {
+	const late = answering((sent) => ({ id: sent.id - 1, done: true }));
+	const reader = createReader({ spawn: late.start });
+	expect(await reader.read(job)).toEqual({
+		error: "The file could not be read.",
+	});
+});
+
+test("a job's timer and memory watch end with it", async () => {
+	const quick = answering((sent) => ({ id: sent.id, done: true }));
+	const reader = createReader({ spawn: quick.start, timeoutMs: 20, pollMs: 5 });
+	expect(await reader.read(job)).toEqual({ events: [] });
+	const { polls } = quick.seen;
+	await Bun.sleep(60);
+	expect(quick.seen).toEqual({ kills: 0, polls });
+});
+
+test("a job that cannot be sent fails alone and leaves nothing running", async () => {
+	let polls = 0;
+	const deaf = createReader({
+		spawn: () => ({
+			...silent(() => {}),
+			send() {
+				throw new Error("channel closed");
+			},
+			memory: () => ++polls && 0,
+		}),
+		pollMs: 5,
+	});
+	expect(await deaf.read(job)).toEqual({
+		error: "The reader stopped on this file.",
+	});
+	await Bun.sleep(30);
+	expect(polls).toBe(0);
+});
+
+test("a reader that could not start does not stop the next file", async () => {
+	const quick = answering((sent) => ({ id: sent.id, done: true }));
+	let starts = 0;
+	const reader = createReader({
+		spawn: () => {
+			if (!starts++) throw new Error("no process");
+			return quick.start();
+		},
+	});
+	expect(await Promise.all([reader.read(job), reader.read(job)])).toEqual([
+		{ error: "The reader could not start." },
+		{ events: [] },
+	]);
+});
+
+test("a result too long to measure is over the budget", async () => {
+	const huge = answering((sent) => ({
+		id: sent.id,
+		event: { type: "unknown", what: "huge" },
+	}));
+	const reader = createReader({ spawn: huge.start });
+	const { stringify } = JSON;
+	// What a string past the engine's limit does, without building one.
+	JSON.stringify = () => {
+		throw new RangeError("Invalid string length");
+	};
+	try {
+		expect(await reader.read(job)).toEqual({
+			error: "This file holds too much to import at once.",
+		});
+	} finally {
+		JSON.stringify = stringify;
+	}
+});
+
+test("nothing of a finished read is kept for the next", async () => {
+	const path = file("s.jsonl", await session());
+	// Made elsewhere, so no local here holds on to the result.
+	const forgotten = async () => {
+		const result = await reader.read({ source: "claude_code", root, path });
+		return new WeakRef(result);
+	};
+	const last = await forgotten();
+	await Bun.sleep(10);
+	Bun.gc(true);
+	expect(last.deref()).toBeUndefined();
+});
+
+test("a folder that only starts like the source's is outside it", () => {
+	const sibling = join(`${root}-other`, "s.jsonl");
+	mkdirSync(join(sibling, ".."));
+	writeFileSync(sibling, "not yours");
+	expect(() => openInside(root, sibling)).toThrow("outside");
+});
+
+test("an export swapped after the check is still the one checked", async () => {
+	const chats = await fixture("chatgpt", "v1.json");
+	const path = file(
+		"swapped.zip",
+		buildZip([{ name: "conversations.json", data: chats }]),
+	);
+	const other = file(
+		"other.zip",
+		buildZip([{ name: "conversations.json", data: "[]" }]),
+	);
+	const sent: Reply[] = [];
+	await handle(
+		{ id: 1, source: "chatgpt", root, path },
+		(reply) => sent.push(reply),
+		(from, name) => {
+			const opened = openInside(from, name);
+			renameSync(other, path);
+			return opened;
+		},
+	);
+	expect(sent.some((r) => "event" in r && r.event.type === "record")).toBe(
+		true,
+	);
+});
+
+test.each([
+	["notes.md", "a link out of the folder"],
+	["meta.json", "a link out of the folder"],
+	["notes.md", "a folder"],
+	["meta.json", "a link to nothing"],
+])("a %s that is %s does not lose the transcript", async (name, what) => {
+	const folder = `${name}-${what}/20260301090000`;
+	file(`${folder}/transcript.json`, await fixture("pocket", "transcript.json"));
+	const bad = join(root, folder, name);
+	const outside = join(dir, "private.txt");
+	writeFileSync(outside, "not yours");
+	if (what === "a folder") mkdirSync(bad);
+	else symlinkSync(what === "a link to nothing" ? `${bad}.gone` : outside, bad);
+	const result = await read(join(root, folder), "pocket");
+	expect(records(result)).toHaveLength(1);
+	expect("events" in result && result.events).toContainEqual({
+		type: "failed",
+		reason: `${name} could not be read.`,
+	});
 });
