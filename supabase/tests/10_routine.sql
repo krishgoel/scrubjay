@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(33);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -140,6 +140,62 @@ select is((select count(distinct e.record_id) from public.memory_evidence e join
   where m.statement = 'Ada takes oat milk'), 1::bigint, 'kept with the earlier one');
 select is((select count(*) from public.memory_evidence e join public.memories m on m.id = e.memory_id and m.version = e.version
   where m.statement = 'Ada takes oat milk'), 2::bigint, 'two quotes in all');
+
+-- A first import runs over many calls, and may be resumed a day later. A third owner, starting fresh.
+reset role;
+insert into auth.users (id, email) values ('cccccccc-0000-0000-0000-00000000000c', 'c@example.com');
+set local role authenticated;
+select pg_temp.as_user('c');
+select pg_temp.import(array[pg_temp.old('first'), pg_temp.old('long')]);
+reset role;
+update public.records set created_at = created_at - interval '1 day' where owner_id = 'cccccccc-0000-0000-0000-00000000000c';
+set local role authenticated;
+select pg_temp.import(array[pg_temp.old('late'), pg_temp.old('first'),
+  pg_temp.rec('long', now() - interval '1 year', array[pg_temp.part('p2', 'the second half', now() - interval '11 months')]),
+  pg_temp.rec('silent', now() - interval '2 years', array['{"externalId":"p","role":"user","text":"no time"}'::jsonb])]);
+select pg_temp.as_user('c', 'client-1');
+select is(pg_temp.titles(pg_temp.pending()), '', 'what happened before the first delivery stays processed, however late it arrives');
+select pg_temp.as_user('c');
+select pg_temp.import(array[pg_temp.rec('ongoing', now() - interval '1 year', array[
+  pg_temp.part('p1', 'last year', now() - interval '1 year'), pg_temp.part('p2', 'an hour ago', now() - interval '1 hour')])]);
+select pg_temp.as_user('c', 'client-1');
+select is(pg_temp.titles(pg_temp.pending()), 'ongoing', 'an old chat still going after the first delivery is not history');
+
+-- The write limit belongs to one client of one owner.
+reset role;
+insert into public.operations (owner_id, actor, action, target_type, target_id, to_version)
+  select 'cccccccc-0000-0000-0000-00000000000c', 'runaway', 'remember', 'memory', 'mem_000000000000', 1
+  from generate_series(1, 600);
+set local role authenticated;
+select pg_temp.as_user('c', 'runaway');
+select throws_ok('select pg_temp.pending()', 'PT429', null, 'a runaway client is stopped');
+select pg_temp.as_user('c', 'client-1');
+select lives_ok('select pg_temp.pending()', 'the same owner''s other client is not');
+select pg_temp.as_user('b', 'runaway');
+select lives_ok('select pg_temp.pending()', 'nor another owner''s client of the same name');
+
+-- Asking again and again does not pile up runs.
+select pg_temp.as_user('c', 'client-1');
+create temp table asked as select pg_temp.pending() ->> 'run_id' as first;
+grant select on asked to authenticated;
+select is(pg_temp.pending() ->> 'run_id', (select first from asked), 'an open run is used again');
+select pg_temp.as_user('b', 'client-1');
+select pg_temp.submit(pg_temp.pending());
+select is(pg_temp.pending() ->> 'run_id', pg_temp.pending() ->> 'run_id', 'and so is an empty one');
+reset role;
+select is((select count(*) from public.runs where owner_id = 'bbbbbbbb-0000-0000-0000-00000000000b' and actor = 'client-1'),
+  1::bigint, 'no run is added for having nothing to do');
+
+-- A reused run marks only what it offered last.
+set local role authenticated;
+select pg_temp.as_user('c');
+select pg_temp.import(array[pg_temp.rec('n1', now() + interval '1 minute', array[pg_temp.part('p', 'one', now())]),
+  pg_temp.rec('n2', now() + interval '2 minutes', array[pg_temp.part('p', 'two', now())])]);
+select pg_temp.as_user('c', 'client-1');
+select pg_temp.pending();
+select pg_temp.submit(public.get_pending('{"limit":1}'));
+select is(pg_temp.titles(pg_temp.pending()), 'n1 n2', 'what it did not offer again stays pending');
+
 
 select * from finish();
 rollback;

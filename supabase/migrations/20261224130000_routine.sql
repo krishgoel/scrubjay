@@ -24,8 +24,9 @@ $$;
 create trigger mark_history before insert on public.records
   for each row execute function private.mark_history();
 
--- A new message reopens its record. A record created by this same import is judged by mark_history alone,
--- and a message from before the source's first delivery is history too: a long record arrives in batches.
+-- A message said since the source first delivered anything reopens its record, one that began long ago
+-- included. An older message is history however late it arrives: a long record comes in batches. A message
+-- with no time reopens a record only if the record was there already.
 create function private.reopen_records() returns trigger
 language plpgsql set search_path = ''
 as $$
@@ -33,8 +34,8 @@ begin
   update public.records r set processed_at = null, run_id = null
   where r.id in (
     select n.record_id from added n join public.records x on x.id = n.record_id
-    where x.created_at < now() and (n.said_at is null or n.said_at >= (
-      select min(f.created_at) from public.records f where f.source_id = x.source_id)));
+    where n.said_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id)
+      or (n.said_at is null and x.created_at < now()));
   return null;
 end;
 $$;
@@ -72,9 +73,18 @@ begin
     where r.owner_id = owner and r.processed_at is null and r.origin <> 'routine'
       and exists (select 1 from public.parts p where p.record_id = r.id and p.superseded_at is null);
   ids := coalesce(ids, '{}');
-  insert into public.runs (owner_id, actor, status)
-    values (owner, private.writer(), case when total = 0 then 'done' else 'open' end)
-    returning id into run;
+  -- A client keeps one open run, and one for having nothing to do, so asking again adds no rows.
+  select r.id into run from public.runs r
+    where r.owner_id = owner and r.actor = private.writer()
+      and r.status = case when total = 0 then 'done' else 'open' end
+    order by r.started_at desc, r.id limit 1;
+  if run is null then
+    insert into public.runs (owner_id, actor, status)
+      values (owner, private.writer(), case when total = 0 then 'done' else 'open' end)
+      returning id into run;
+  end if;
+  -- A run marks what it offered last, not what an earlier abandoned call listed.
+  update public.records r set run_id = null where r.owner_id = owner and r.run_id = run;
   update public.records r set run_id = run where r.owner_id = owner and r.id = any (ids);
 
   select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'source', s.kind, 'kind', r.kind, 'origin', r.origin,
