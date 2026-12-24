@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(25);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -72,23 +72,22 @@ select is((select string_agg(ctid::text, ',' order by id) from public.parts), (s
 select is(pg_temp.import(array[pg_temp.rec('m', 'alpha delta charlie')]) #> '{records,0,parts}',
   '{"added":0,"updated":1,"unchanged":2,"superseded":0}'::jsonb, 'a part that comes back is restored');
 select is(pg_temp.shown('m'), 'alpha delta charlie', 'and shown');
-select pg_temp.import(array[pg_temp.rec('twice', 'one two')]);
-select is(pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice', 'one two')]) #>> '{records,1,result}',
-  'unchanged', 'a meeting listed twice in a batch is judged as a whole');
-
-select pg_temp.import(array[pg_temp.rec('split', 'a b'),
-  jsonb_set(pg_temp.rec('split', 'c d'), '{parts}', '[{"externalId":"2","role":"speaker","text":"c"},{"externalId":"3","role":"speaker","text":"d"}]')]);
-select is(pg_temp.shown('split'), 'a b c d', 'a meeting listed in two pieces keeps the batch''s order');
+select throws_ok($$select pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice', 'one two')])$$,
+  'PT400', 'A record is listed twice. Send each listing in its own call.', 'a meeting listed twice in a batch is refused');
 
 -- The same part twice, the second copy with nothing in it.
-select pg_temp.import(array[pg_temp.rec('copies', 'hello'), jsonb_set(pg_temp.rec('copies', 'x'), '{parts,0,text}', '""')]);
-select pg_temp.import(array[jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0,speaker}', '"Ada"'),
-  jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0,speaker}', '""')]);
+create function pg_temp.twice(id text, field text, first text, second text) returns jsonb language sql as $$
+  select jsonb_set(pg_temp.rec(id, 'hello'), '{parts}', jsonb_build_array(
+    jsonb_set(pg_temp.rec(id, 'hello') #> '{parts,0}', array[field], to_jsonb(first)),
+    jsonb_set(pg_temp.rec(id, 'hello') #> '{parts,0}', array[field], to_jsonb(second))))
+$$;
+grant execute on all functions in schema pg_temp to authenticated;
+select pg_temp.import(array[pg_temp.twice('copies', 'text', 'hello', ''), pg_temp.twice('copies2', 'speaker', 'Ada', '')]);
 select is(pg_temp.shown('copies') || ' ' || (select p.speaker from public.parts p join public.records r on r.id = p.record_id
   where r.external_id = 'copies2'), 'hello Ada', 'a later empty copy of a part erases nothing');
 
-select throws_ok($$select pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')])$$,
-  'PT400', 'A record holds two different messages with one id.', 'two copies of a meeting that disagree are refused');
+select throws_ok($$select pg_temp.import(array[pg_temp.twice('differs', 'text', 'alpha', 'bravo')])$$,
+  'PT400', 'A record holds two different messages with one id.', 'two copies of a line that disagree are refused');
 
 -- Note pages.
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:2', 'two'),

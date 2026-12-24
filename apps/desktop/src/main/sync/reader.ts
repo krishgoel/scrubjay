@@ -14,7 +14,9 @@ export interface Child {
 	memory(): number;
 }
 
-export type Read = { events: SourceEvent[] } | { error: string };
+export type Read =
+	| { events: SourceEvent[]; kind?: "chatgpt" | "claude" | "grok" }
+	| { error: string };
 
 export function createReader({
 	spawn,
@@ -96,7 +98,13 @@ export function createReader({
 					const parsed = reply.safeParse(data);
 					if (!parsed.success || parsed.data.id !== id)
 						return fail("The file could not be read.");
-					if ("done" in parsed.data) return end({ events });
+					if ("done" in parsed.data) {
+						const { kind } = parsed.data;
+						// An export's reply names its kind, and no other does.
+						if (!kind === (job.source === "export"))
+							return fail("The file could not be read.");
+						return end({ events, ...(kind && { kind }) });
+					}
 					if ("error" in parsed.data) return end({ error: parsed.data.error });
 					try {
 						held += JSON.stringify(parsed.data.event).length;

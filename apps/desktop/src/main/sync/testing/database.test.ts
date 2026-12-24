@@ -1,25 +1,64 @@
 import { expect, test } from "bun:test";
 import { fakeDatabase } from "./database.ts";
 
-test("of a record listed twice, the earliest moment is its start", async () => {
+const base = {
+	externalId: "r",
+	kind: "conversation",
+	title: "Kettle",
+	startedAt: "2026-03-01T09:00:00Z",
+	parts: [] as { externalId: string; role: string; text: string }[],
+};
+const put = (
+	db: ReturnType<typeof fakeDatabase>,
+	records: object[],
+	notes: object[] = [],
+) => db.call("import_records", { source_kind: "codex", records, notes });
+
+test("a call that lists one record twice is refused", async () => {
 	const db = fakeDatabase();
-	const listed = (startedAt: string) => ({
-		externalId: "a",
-		kind: "conversation",
-		title: "Kettle",
-		startedAt,
-		parts: [],
-	});
-	// The second is 07:00 UTC, though it reads as the later of the two.
-	const records = ["2026-03-01T08:00:00Z", "2026-03-01T09:00:00+02:00"].map(
-		listed,
-	);
-	await db.call("import_records", {
-		source_kind: "codex",
-		records,
-		notes: [],
-	});
-	expect(db.records.get("codex/a")?.startedAt).toBe(records[1]?.startedAt);
+	await expect(put(db, [base, base])).rejects.toThrow();
+	expect(db.records.size).toBe(0);
+});
+
+test("the earlier moment is the start, though it reads as the later", async () => {
+	const db = fakeDatabase();
+	// The second is 07:00 UTC.
+	const times = ["2026-03-01T08:00:00Z", "2026-03-01T09:00:00+02:00"];
+	for (const startedAt of times) await put(db, [{ ...base, startedAt }]);
+	expect(db.records.get("codex/r")?.startedAt).toBe(times[1]);
+});
+
+const meeting = (...texts: string[]) => ({
+	...base,
+	kind: "meeting",
+	parts: texts.map((text, n) => ({
+		externalId: `p${n}`,
+		role: "user",
+		speaker: n ? "" : "Sam",
+		text,
+	})),
+});
+
+test("a meeting line whose words changed is kept, hidden", async () => {
+	const db = fakeDatabase();
+	await put(db, [meeting("one", "two")]);
+	await put(db, [meeting("uno", "two")]);
+	expect(db.read("codex", "r").map((p) => [p.text, p.speaker])).toEqual([
+		["uno", "Sam"],
+		["two", ""],
+	]);
+	expect(db.hidden("codex", "r").map((p) => p.text)).toEqual(["one"]);
+	// The first words again: the hidden line returns, and no third is made.
+	await put(db, [meeting("one", "two")]);
+	expect(db.read("codex", "r").map((p) => p.text)).toEqual(["one", "two"]);
+	expect(db.hidden("codex", "r").map((p) => p.text)).toEqual(["uno"]);
+});
+
+test("a new ending of the kind the database ignores hides nothing", async () => {
+	const db = fakeDatabase();
+	await put(db, [meeting("one")]);
+	await put(db, [meeting("one [...]\u200b")]);
+	expect(db.hidden("codex", "r")).toEqual([]);
 });
 
 test("a message listed twice keeps its first place", async () => {
@@ -43,19 +82,6 @@ test("a message listed twice keeps its first place", async () => {
 	});
 	expect(db.read("codex", "r").map((p) => p.externalId)).toEqual(["a", "b"]);
 });
-
-const base = {
-	externalId: "r",
-	kind: "conversation",
-	title: "Kettle",
-	startedAt: "2026-03-01T09:00:00Z",
-	parts: [] as { externalId: string; role: string; text: string }[],
-};
-const put = (
-	db: ReturnType<typeof fakeDatabase>,
-	records: object[],
-	notes: object[] = [],
-) => db.call("import_records", { source_kind: "codex", records, notes });
 
 test("a record's end is the latest it was ever given", async () => {
 	const db = fakeDatabase();
@@ -92,4 +118,20 @@ test("a batch is measured as the database writes it", async () => {
 		8_000_000,
 	);
 	await expect(put(db, [record])).rejects.toThrow();
+});
+
+test("a note waits for the record its latest copy names", async () => {
+	const db = fakeDatabase();
+	const page = (recordExternalId: string) => ({
+		externalId: "n",
+		kind: "note",
+		title: "Notes",
+		body: "one",
+		writtenAt: "2026-03-01T09:00:00Z",
+		recordExternalId,
+	});
+	await put(db, [], [page("x")]);
+	await put(db, [], [page("r")]);
+	await put(db, [base]);
+	expect(db.pages("codex", "r")).toHaveLength(1);
 });
