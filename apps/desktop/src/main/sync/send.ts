@@ -18,7 +18,10 @@ export type Call = (
 export class Rejected extends Error {}
 
 export interface Sent {
-	/** Of the whole record as last saved. */
+	/**
+	 * Of the whole record as last saved. While it stands the record is not sent
+	 * again, even if the database keeps a longer text than ours.
+	 */
 	digest: string;
 	/** Per part, for a record too long to resend whole. */
 	parts?: Record<string, string>;
@@ -36,9 +39,13 @@ const BYTES = 7_000_000;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const digest = (value: unknown) => hash(JSON.stringify(value));
-/** What `import_state` cannot compare: it knows only each part's text. */
-const look = ({ role, speaker, saidAt }: ImportedRecord["parts"][number]) =>
-	digest([role, speaker, saidAt]).slice(0, 12);
+const look = ({
+	role,
+	speaker,
+	saidAt,
+	text,
+}: ImportedRecord["parts"][number]) =>
+	digest([role, speaker, saidAt, text]).slice(0, 16);
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const size = (part: unknown) => bytes(part) + 16;
 
@@ -113,7 +120,7 @@ async function deliver<T>(
 	for (const batch of all) await attempt(batch);
 }
 
-/** The text hashes the database holds, by record and part. */
+/** The parts the database holds, by record. */
 async function stored(call: Call, kind: SourceKind, ids: string[]) {
 	if (!ids.length) return new Map<string, Record<string, string>>();
 	const rows = (await call("import_state", {
@@ -152,13 +159,14 @@ export async function send(
 		const now = digest(record);
 		const sent = before.records[id];
 		const there = held.get(id);
-		const same = (part: ImportedRecord["parts"][number]) =>
-			there?.[part.externalId] === hash(part.text);
+		const has = (part: ImportedRecord["parts"][number]) =>
+			there?.[part.externalId] !== undefined;
 		// A meeting's batch replaces it, so parts it has lost must be sent too.
 		const extra =
 			record.kind === "meeting" &&
+			record.parts.length > 0 &&
 			Object.keys(there ?? {}).length !== record.parts.length;
-		if (there && sent?.digest === now && record.parts.every(same) && !extra) {
+		if (there && sent?.digest === now && record.parts.every(has) && !extra) {
 			memory.records[id] = sent;
 			continue;
 		}
@@ -179,16 +187,14 @@ export async function send(
 		if (whole) units.push(record);
 		else {
 			// New parts are appended: nothing puts one before those stored.
-			const stored = record.parts.map(
-				(p) => there?.[p.externalId] !== undefined,
-			);
+			const stored = record.parts.map(has);
 			if (
 				stored.indexOf(false) >= 0 &&
 				stored.indexOf(false) < stored.lastIndexOf(true)
 			)
 				unordered.add(id);
 			const changed = record.parts.filter(
-				(part) => !same(part) || sent?.parts?.[part.externalId] !== look(part),
+				(part) => !has(part) || sent?.parts?.[part.externalId] !== look(part),
 			);
 			units.push(...pieces(record, changed));
 		}

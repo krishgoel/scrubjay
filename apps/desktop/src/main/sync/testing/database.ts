@@ -49,7 +49,8 @@ export function fakeDatabase() {
 			record.parts.set(part.externalId, {
 				...old,
 				...part,
-				text: part.text || old?.text || "",
+				// Sent only its beginning, the database keeps what it has.
+				text: old?.text.startsWith(part.text) ? old.text : part.text,
 				position: complete ? index : (old?.position ?? ++last),
 				superseded: false,
 			});

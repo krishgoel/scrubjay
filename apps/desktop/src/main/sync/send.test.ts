@@ -84,6 +84,16 @@ test("a meeting is skipped only if the database holds exactly its parts", async 
 	expect(texts(db, "m")).toEqual(["p0", "p1"]);
 });
 
+// The database supersedes nothing for an empty batch, so sending it cannot help.
+test("a meeting with no parts left is sent once", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(meeting()));
+	const first = await send(db.call, "codex", file(meeting([])));
+	db.calls.length = 0;
+	await send(db.call, "codex", file(meeting([])), first.memory);
+	expect(db.calls).toEqual([]);
+});
+
 test("a long conversation arrives in order, and grows by what is new", async () => {
 	const db = fakeDatabase();
 	const order = many(5000).map((p) => p.externalId);
@@ -197,13 +207,35 @@ test("an unreachable database remembers nothing and refuses nothing", async () =
 	);
 });
 
-test("what the database no longer matches is sent again", async () => {
+// Its hash then never matches ours, which must not mean sending for ever.
+test("a text the database keeps longer is sent once", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a", [part(0, "words and more")])));
+	const shorter = file(record("a", [part(0, "words")]));
+	const sent = await send(db.call, "codex", shorter);
+	db.calls.length = 0;
+	await send(db.call, "codex", shorter, sent.memory);
+	expect(db.calls).toEqual([]);
+	expect(db.read("codex", "a")[0]?.text).toBe("words and more");
+});
+
+test("nor is it sent again when a long conversation grows", async () => {
+	const db = fakeDatabase();
+	const longer = many(2500);
+	longer[0] = part(0, "words 0 and more");
+	await send(db.call, "codex", file(record("a", longer)));
+	const first = await send(db.call, "codex", file(record("a", many(2500))));
+	db.calls.length = 0;
+	await send(db.call, "codex", file(record("a", many(2503))), first.memory);
+	expect(db.calls.map((c) => c.parts)).toEqual([3]);
+});
+
+test("a part the database no longer has is sent again", async () => {
 	const db = fakeDatabase();
 	const mine = await send(db.call, "codex", file(record("a")));
-	const other = [part(0, "rewritten"), part(1)];
-	await send(db.call, "codex", file(record("a", other)));
+	db.records.get("codex/a")?.parts.delete("p1");
 	await send(db.call, "codex", file(record("a")), mine.memory);
-	expect(db.read("codex", "a")[0]?.text).toBe("words 0");
+	expect(texts(db, "a")).toEqual(["p0", "p1"]);
 });
 
 test("a connection lost while sending refuses nothing", async () => {
