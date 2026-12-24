@@ -130,7 +130,7 @@ function Answer({
 			{!reply.done && !reply.text && <p role="status">Thinking…</p>}
 			{reply.error && (
 				<div className="flex items-center gap-3">
-					<p role="alert" className="text-danger">
+					<p role="alert" className="text-danger-text">
 						{reply.error}
 					</p>
 					<button type="button" className="button" onClick={onRetry}>
