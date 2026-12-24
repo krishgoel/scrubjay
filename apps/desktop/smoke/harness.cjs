@@ -253,6 +253,22 @@ async function probe() {
 	};
 	result.loginItems = loginItems;
 
+	// Space saves settings and nothing else; a click reaches the real describer.
+	const ask = `window.answers = []; const b = document.getElementById("probe");
+		const say = (p) => p.then(() => answers.push("ran"), (e) => answers.push(e.message));
+		b.onclick = () => { say(window.scrubjay.call("app.openWindow", {})); say(window.scrubjay.call("connect.applyInstructions", { target: "codex" })); };
+		b.focus()`;
+	await js(ask);
+	for (const type of ["keyDown", "keyUp"])
+		page.sendInputEvent({ type, keyCode: "Space" });
+	await sleep(500);
+	result.spaceElsewhere = await js("return window.answers.sort()");
+	await js(
+		`window.answers = []; document.getElementById("probe").onclick = () => window.scrubjay.call("connect.applyInstructions", { target: "codex" }).then(() => answers.push("ran"), (e) => answers.push(e.message))`,
+	);
+	await click();
+	result.question = await js("return window.answers");
+
 	for (const [media, scheme] of [
 		["reduce", "light"],
 		["reduce", "dark"],
@@ -285,6 +301,60 @@ async function probe() {
 	);
 	await sleep(500);
 	result.secondLaunch = { code, broughtForward: focusTaken - before2 };
+
+	// The real screens, and the route a menu or the dropdown asks for.
+	const text = () =>
+		js(
+			`await new Promise((r) => setTimeout(r, 700)); return document.body.innerText`,
+		);
+	await js(
+		`window.blocked = []; addEventListener("securitypolicyviolation", (e) => blocked.push(e.effectiveDirective))`,
+	);
+	const start = await text();
+	result.screens = {
+		sections: ["Today", "Meetings", "Memory", "Connected AI"].every((name) =>
+			start.includes(name),
+		),
+		unavailable: start.includes("Couldn't load"),
+		dropdownSearch: await below.webContents.executeJavaScript(
+			`!!document.querySelector('input[aria-label="Search or ask"]')`,
+		),
+	};
+	const heading = () =>
+		js(
+			`await new Promise((r) => setTimeout(r, 700)); return document.querySelector("h1")?.textContent`,
+		);
+	// The menu's Settings.
+	await window.loadURL("app://scrubjay/index.html#settings");
+	result.screens.menu = await heading();
+	await js(
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+	);
+	await window.loadURL("app://scrubjay/index.html#settings");
+	result.screens.menuAgain = await heading();
+	await js(
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+	);
+	// The dropdown's own Settings button, with a real click.
+	below.show();
+	const spot = await below.webContents.executeJavaScript(
+		`(() => { const r = document.querySelector('button[aria-label="Settings"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+	);
+	for (const type of ["mouseDown", "mouseUp"])
+		below.webContents.sendInputEvent({
+			type,
+			...spot,
+			button: "left",
+			clickCount: 1,
+		});
+	result.screens.dropdown = await heading();
+	for (const signedIn of [false, true]) {
+		page.send("scrubjay:event:auth.changed", { signedIn, email: null });
+		result.screens[signedIn ? "signedIn" : "signedOut"] = (
+			await text()
+		).includes("Continue with ChatGPT");
+	}
+	result.screens.blocked = await js("return window.blocked");
 
 	// A page that isn't the app's, holding the same bridge.
 	const other = new BrowserWindow({
