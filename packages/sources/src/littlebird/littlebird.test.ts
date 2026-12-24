@@ -70,6 +70,53 @@ test("a deleted project is not named, and empty formatting is no note", () => {
 	expect(notes(events).map((n) => n.externalId)).toEqual(["m1:summary", "j1"]);
 });
 
+test("deleted rows and blank journals are counted, not silently dropped", () => {
+	const gone = { deletedAt: "2026-03-09T00:00:00Z" };
+	const [meeting] = fixture.meetings;
+	const [journal] = fixture.journals;
+	const events = parse({
+		projects: [{ ...fixture.projects[0], ...gone }],
+		meetings: [{ ...meeting, ...gone }],
+		journals: [
+			{ ...journal, ...gone },
+			{ ...journal, id: "blank", text: " " },
+		],
+	});
+	expect(
+		events.map((event) => (event.type === "unknown" ? event.what : event)),
+	).toEqual([
+		"skipped:deleted-project",
+		"skipped:deleted-meeting",
+		"skipped:deleted-journal",
+		"skipped:journal-without-text",
+	]);
+});
+
+test("odd line breaks keep the speaker, and a huge turn is split, not lost", () => {
+	const [meeting] = fixture.meetings;
+	const long = "x".repeat(1_000_000);
+	const events = parse({
+		meetings: [
+			{
+				...meeting,
+				personifiedTranscript: `[Ada]: one\r\n[Bo]: two\u2028more\r\n[Cy]: ${long}tail`,
+			},
+		],
+	});
+	expect(
+		find(events, "m1").parts.map((p) => [
+			p.externalId,
+			p.speaker,
+			p.text.length > 20 ? p.text.length : p.text,
+		]),
+	).toEqual([
+		["m1:0", "Ada", "one"],
+		["m1:1", "Bo", "two\u2028more"],
+		["m1:2", "Cy", 1_000_000],
+		["m1:2:1", "Cy", "tail"],
+	]);
+});
+
 test("text added at the end leaves earlier ids alone", () => {
 	const [meeting, ...others] = fixture.meetings;
 	const longer = {

@@ -5,7 +5,14 @@ import {
 	type SourceEvent,
 } from "@scrubjay/core";
 import type { z } from "zod";
-import { failed, noteEvent, reasonOf, recordEvent } from "../events.ts";
+import {
+	failed,
+	noteEvent,
+	reasonOf,
+	recordEvent,
+	splitPart,
+	unknown,
+} from "../events.ts";
 import * as schema from "./schema.ts";
 
 /** A row as `SELECT data FROM <table>` returns it. */
@@ -34,15 +41,20 @@ function decode<T>(row: Row, shape: z.ZodType<T>): { value: T } | Failure {
 	}
 }
 
+/** Something deliberately left out, counted so that nothing goes quietly. */
+const skipped = (what: string) => unknown(`skipped:${what}`);
+
 /** Rows that parse and have not been deleted in Littlebird. */
 function* live<T extends { deletedAt?: unknown; deleted_at?: unknown }>(
 	rows: Iterable<Row>,
 	shape: z.ZodType<T>,
+	kind: string,
 ): Generator<{ value: T } | Failure> {
 	for (const row of rows) {
 		const read = decode(row, shape);
 		if ("event" in read || !(read.value.deletedAt || read.value.deleted_at))
 			yield read;
+		else yield { event: skipped(`deleted-${kind}`) };
 	}
 }
 
@@ -74,8 +86,9 @@ function docText(node: schema.DocNode): string {
 /** One part per `[Name]: words` line; other lines continue the turn above. */
 function turns(id: string, transcript: string): ImportedPart[] {
 	const found: { speaker?: string; text: string }[] = [];
-	for (const line of transcript.split("\n")) {
-		const turn = /^\[([^\]]*)\]:\s?(.*)$/.exec(line);
+	for (const line of transcript.split(/\r?\n/)) {
+		// `s`, so that a stray carriage return or U+2028 does not hide the speaker.
+		const turn = /^\[([^\]]*)\]:\s?(.*)$/s.exec(line);
 		const last = found.at(-1);
 		if (turn)
 			found.push({
@@ -86,18 +99,16 @@ function turns(id: string, transcript: string): ImportedPart[] {
 		else if (last) last.text += `\n${line}`;
 		else found.push({ text: line });
 	}
-	return found.map((turn, index) => ({
-		externalId: `${id}:${index}`,
-		role: "speaker",
-		...turn,
-	}));
+	return found.flatMap((turn, index) =>
+		splitPart({ externalId: `${id}:${index}`, role: "speaker", ...turn }),
+	);
 }
 
 function* meetings(
 	rows: Iterable<Row>,
 	hint: (id: string | null | undefined) => object,
 ): Generator<SourceEvent> {
-	for (const read of live(rows, schema.meeting)) {
+	for (const read of live(rows, schema.meeting, "meeting")) {
 		if ("event" in read) {
 			yield read.event;
 			continue;
@@ -138,9 +149,10 @@ function* meetings(
 }
 
 function* journals(rows: Iterable<Row>): Generator<SourceEvent> {
-	for (const read of live(rows, schema.journal)) {
+	for (const read of live(rows, schema.journal, "journal")) {
 		if ("event" in read) yield read.event;
-		else if (read.value.text.trim())
+		else if (!read.value.text.trim()) yield skipped("journal-without-text");
+		else
 			yield noteEvent({
 				externalId: read.value.id,
 				kind: "note",
@@ -156,7 +168,7 @@ export const littlebird: FileSource<LittlebirdRows> = {
 	detect: (names) => names.includes("littlebird.sqlite"),
 	*parse(rows) {
 		const names = new Map<string, string>();
-		for (const read of live(rows.projects, schema.project)) {
+		for (const read of live(rows.projects, schema.project, "project")) {
 			if ("event" in read) yield read.event;
 			else names.set(read.value.id, read.value.name);
 		}

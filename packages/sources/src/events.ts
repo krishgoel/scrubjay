@@ -1,4 +1,5 @@
 import {
+	type ImportedPart,
 	importedNote,
 	importedRecord,
 	LIMITS,
@@ -26,6 +27,27 @@ export const unknown = (what: string): SourceEvent => ({
 	type: "unknown",
 	what: /^[\w.:-]{1,60}$/.test(what) ? what : "other",
 });
+
+/** Cuts text too long for one part, so that none of it is lost. */
+export function splitPart(part: ImportedPart): ImportedPart[] {
+	const pieces: ImportedPart[] = [];
+	let rest = part.text;
+	do {
+		let end = Math.min(rest.length, LIMITS.partText);
+		// Not between the two halves of one character.
+		if (end < rest.length && /[\ud800-\udbff]/.test(rest.charAt(end - 1)))
+			end--;
+		pieces.push({
+			...part,
+			externalId: pieces.length
+				? `${part.externalId}:${pieces.length}`
+				: part.externalId,
+			text: rest.slice(0, end),
+		});
+		rest = rest.slice(end);
+	} while (rest);
+	return pieces;
+}
 
 export function recordEvent(
 	input: z.input<typeof importedRecord>,

@@ -16,7 +16,7 @@ Learned from one real database (keys, types and counts only). Last checked 2026-
 
 ## Ids
 
-Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<position>`, so turns added at the end leave earlier ids alone. Meeting notes are `<meeting id>:summary` and `<meeting id>:note`.
+Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<position>`, so turns added at the end leave earlier ids alone. A turn inserted earlier shifts every id after it: these ids are not stable, and a meeting's parts are to be replaced as a set. Meeting notes are `<meeting id>:summary` and `<meeting id>:note`.
 
 ## Quirks
 
@@ -25,7 +25,8 @@ Rows have UUID ids, used as external ids. A transcript turn is `<meeting id>:<po
 - Most empty notes are a document of blank lines. They are skipped.
 - A journal's `date` is midnight UTC on its day, and two entries can share a day. `text` already includes edits made in `document`.
 - `attendees` includes rooms (`resource`), which are left out.
-- Rows with a deletion time are skipped.
+- Rows with a deletion time, and journals with no text, are skipped and counted as `skipped:…`.
+- A turn over 1,000,000 characters is split into `<id>`, `<id>:1` and so on. A note over 20,000 characters is reported as failed, alone.
 
 ## Not imported
 
