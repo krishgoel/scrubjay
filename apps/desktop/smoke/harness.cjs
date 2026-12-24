@@ -48,7 +48,7 @@ async function probe() {
 		inline: (() => { const s = document.createElement("script"); s.textContent = "window.ran = 1"; document.head.append(s); return window.ran ?? "blocked" })(),
 		fetchSelf: await fetch(location.href).then(() => "allowed", () => "blocked"),
 		refused: await new Promise((done) => {
-			addEventListener("securitypolicyviolation", (e) => done(e.effectiveDirective), { once: true });
+			addEventListener("securitypolicyviolation", (e) => e.blockedURI.includes("example.invalid") && done(e.effectiveDirective));
 			fetch("https://example.invalid").catch(() => setTimeout(() => done("by the network"), 300));
 		}),
 		notify: await Notification.requestPermission(),

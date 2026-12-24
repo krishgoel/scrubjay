@@ -1,0 +1,24 @@
+{
+	"name": "@scrubjay/ui",
+	"private": true,
+	"type": "module",
+	"types": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@scrubjay/core": "workspace:*",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"react-markdown": "10.1.0"
+	},
+	"devDependencies": {
+		"@types/bun": "1.5.0",
+		"@types/react": "19.3.4",
+		"@types/react-dom": "19.3.0"
+	}
+}
