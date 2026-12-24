@@ -10,6 +10,7 @@ import {
 	screen,
 	session,
 	shell,
+	type WebContents,
 } from "electron";
 import { eventChannel } from "../channels.ts";
 import type { Question } from "./bridge.ts";
@@ -76,15 +77,26 @@ export function lockDown(rendererRoot: string) {
 	session.defaultSession.on("will-download", (event) => event.preventDefault());
 }
 
+const gates = new WeakMap<WebContents, ReturnType<typeof inputGate>>();
+
+/** True once for each real input, and only while its window is in front. */
+export function spendInput(contents: WebContents): boolean {
+	const window = BrowserWindow.fromWebContents(contents);
+	return !!(
+		window?.isVisible() &&
+		window.isFocused() &&
+		gates.get(contents)?.spend()
+	);
+}
+
 app.on("web-contents-created", (_, contents) => {
 	contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
 	const gate = inputGate();
+	gates.set(contents, gate);
 	contents.on("input-event", (_, input) => gate.saw(input));
 	contents.setWindowOpenHandler(({ url }) => {
-		const window = BrowserWindow.fromWebContents(contents);
 		const link = externalUrl(url);
-		if (link && window?.isVisible() && window.isFocused() && gate.spend())
-			void shell.openExternal(link);
+		if (link && spendInput(contents)) void shell.openExternal(link);
 		return { action: "deny" };
 	});
 	// A page can't hold the window, or Quit, open.

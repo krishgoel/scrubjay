@@ -31,11 +31,11 @@ beforeEach(() => {
 		refreshError: null,
 		refreshDelay: 0,
 		expiresIn: 3600,
+		jwksDelay: 0,
 		tokenRequests: [],
 		revoked: [],
 	});
-	supabase.state.refusal = null;
-	supabase.state.requests = [];
+	Object.assign(supabase.state, { refusal: null, delay: 0, requests: [] });
 });
 
 /** Not real encryption; enough to see what is written in the clear. */
@@ -207,6 +207,109 @@ test("an unusable refresh token signs you out", async () => {
 	expect(await account.accessToken()).toBeNull();
 	expect(account.state().signedIn).toBe(false);
 	expect(await saved()).not.toMatch(/"refreshToken"/);
+});
+
+const loggedOut = () =>
+	supabase.state.requests.some((r) => r.path === "/auth/v1/logout");
+const latest = () => `refresh-${openai.state.issued}`;
+const session = async (account: ReturnType<typeof createAccount>) =>
+	(await account.supabase?.auth.getSession())?.data.session;
+
+test("signing out beats a refresh that is still being checked", async () => {
+	const first = await setUp();
+	openai.state.expiresIn = 30;
+	await first.account.signIn();
+	// A fresh start has no signing keys yet, so the check takes a while.
+	const { account, saved } = await setUp({ file: first.file });
+	openai.state.jwksDelay = 150;
+	const refreshing = account.accessToken();
+	await Bun.sleep(50);
+	await account.signOut();
+	expect(await refreshing).toBeNull();
+	expect(await saved()).not.toMatch(/access-\d|refresh-\d/);
+	expect(openai.state.revoked).toContain(latest());
+});
+
+test("an unusable refresh token ends the server session too", async () => {
+	const { account, saved } = await setUp();
+	openai.state.expiresIn = 30;
+	await account.signIn();
+	openai.state.refreshError = "invalid_grant";
+	expect(await account.accessToken()).toBeNull();
+	expect(loggedOut()).toBe(true);
+	expect(await session(account)).toBeNull();
+	expect(await saved()).not.toContain("supabase-");
+});
+
+test("a server session that ends takes the OpenAI one with it", async () => {
+	const { account, saved } = await setUp();
+	await account.signIn();
+	// Supabase does this by itself when it can't renew a session.
+	await account.supabase?.auth.signOut({ scope: "local" });
+	await Bun.sleep(50);
+	expect(await account.accessToken()).toBeNull();
+	expect(await saved()).not.toMatch(/access-\d|refresh-\d/);
+	expect(openai.state.revoked).toEqual([latest()]);
+});
+
+/** Fails to save anything `refused` matches, as a full disk would. */
+function failing(refused: () => RegExp | null): Cipher {
+	return {
+		...cipher,
+		encryptString(text) {
+			if (refused()?.test(text)) throw new Error("disk full");
+			return cipher.encryptString(text);
+		},
+	};
+}
+
+test("a sign-in that can't be saved leaves no access behind", async () => {
+	const { account, saved } = await setUp({
+		cipher: failing(() => /"tokens"/),
+	});
+	await expect(account.signIn()).rejects.toThrow("disk full");
+	expect(openai.state.revoked).toEqual([latest()]);
+	expect(loggedOut()).toBe(true);
+	expect(await session(account)).toBeNull();
+	expect(await saved()).not.toContain("supabase-");
+});
+
+test("rotated tokens that can't be saved are not thrown away", async () => {
+	let refused: RegExp | null = null;
+	const { account } = await setUp({ cipher: failing(() => refused) });
+	openai.state.expiresIn = 30;
+	await account.signIn();
+	openai.state.expiresIn = 3600;
+	refused = /./;
+	await expect(account.accessToken()).rejects.toThrow("disk full");
+	// The old refresh token is spent, so the new one is all there is.
+	expect(await account.accessToken()).toBe(`access-${openai.state.issued}`);
+});
+
+test("signing out during the server sign-in wins", async () => {
+	const { account, saved } = await setUp();
+	supabase.state.delay = 150;
+	const signingIn = account.signIn();
+	signingIn.catch(() => {});
+	await Bun.sleep(75);
+	await account.signOut();
+	await expect(signingIn).rejects.toThrow("cancelled");
+	expect(account.state().signedIn).toBe(false);
+	expect(await session(account)).toBeNull();
+	expect(await saved()).not.toMatch(/access-\d|refresh-\d|supabase-/);
+	expect(openai.state.revoked).toContain(latest());
+});
+
+test("a replaced sign-in doesn't undo the one that replaced it", async () => {
+	const { account } = await setUp();
+	supabase.state.delay = 150;
+	const first = account.signIn();
+	first.catch(() => {});
+	await Bun.sleep(75);
+	await account.signIn();
+	await expect(first).rejects.toThrow("cancelled");
+	expect(account.state().signedIn).toBe(true);
+	expect(await session(account)).not.toBeNull();
 });
 
 test("the server comes from the build, with a publishable key only", () => {

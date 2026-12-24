@@ -68,11 +68,15 @@ export function createStore(file: string, cipher: Cipher) {
 					"Scrubjay can't read its saved sign-in. Allow keychain access and restart.",
 				);
 		},
-		/** One change at a time, each written whole. */
-		update(change: (saved: Saved) => Saved) {
+		/**
+		 * One change at a time, each written whole. With `always` it holds in
+		 * memory even if the write fails: for forgetting, and for rotated tokens.
+		 */
+		update(change: (saved: Saved) => Saved, always = false) {
 			const done = queue.then(async () => {
 				this.check();
 				const next = change(current);
+				if (always) current = next;
 				await writePrivate(file, cipher.encryptString(JSON.stringify(next)));
 				current = next;
 			});

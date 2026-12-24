@@ -23,6 +23,10 @@ export async function standInOpenAI() {
 		refreshDelay: 0,
 		/** Seconds the next access tokens last. */
 		expiresIn: 3600,
+		/** How long a code exchange takes. */
+		exchangeDelay: 0,
+		/** How long serving the signing keys takes. */
+		jwksDelay: 0,
 		issued: 0,
 		tokenRequests: [] as URLSearchParams[],
 		revoked: [] as string[],
@@ -33,7 +37,10 @@ export async function standInOpenAI() {
 		port: 0,
 		async fetch(request): Promise<Response> {
 			const path = new URL(request.url).pathname;
-			if (path === "/jwks") return Response.json({ keys: [jwk] });
+			if (path === "/jwks") {
+				await Bun.sleep(state.jwksDelay);
+				return Response.json({ keys: [jwk] });
+			}
 			const body = new URLSearchParams(await request.text());
 			if (path === "/revoke") {
 				state.revoked.push(body.get("token") ?? "");
@@ -58,6 +65,7 @@ export async function standInOpenAI() {
 				)
 					return refused("invalid_grant");
 				nonce = asked.searchParams.get("nonce") ?? undefined;
+				await Bun.sleep(state.exchangeDelay);
 			} else {
 				await Bun.sleep(state.refreshDelay);
 				if (state.refreshError) return refused(state.refreshError);

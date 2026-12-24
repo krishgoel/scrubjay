@@ -3,6 +3,8 @@ export function standInSupabase() {
 	const state = {
 		/** What the next ID token sign-in is refused with. */
 		refusal: null as { status: number; msg: string } | null,
+		/** How long the next ID token sign-in takes. */
+		delay: 0,
 		requests: [] as { path: string; body: string }[],
 	};
 	const server: ReturnType<typeof Bun.serve> = Bun.serve({
@@ -19,7 +21,9 @@ export function standInSupabase() {
 				url.searchParams.get("grant_type") !== "id_token"
 			)
 				return new Response(null, { status: 404 });
-			const { refusal } = state;
+			const { refusal, delay } = state;
+			state.delay = 0;
+			await Bun.sleep(delay);
 			if (refusal)
 				return Response.json(
 					{ code: refusal.status, msg: refusal.msg },
