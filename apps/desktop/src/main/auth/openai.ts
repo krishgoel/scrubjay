@@ -48,7 +48,14 @@ const tokenResponse = z.object({
 const random = () => randomBytes(32).toString("base64url");
 const sha256 = (value: string) => createHash("sha256").update(value);
 
-export function createOpenAI(provider: Provider) {
+/**
+ * `giveUp` takes a grant that was issued and won't be used; the caller can write
+ * it down before revoking.
+ */
+export function createOpenAI(
+	provider: Provider,
+	giveUp?: (clientId: string, refreshToken: string) => Promise<unknown>,
+) {
 	const keys = createRemoteJWKSet(new URL(provider.jwks));
 
 	const post = (url: string, fields: Record<string, string>) =>
@@ -71,7 +78,7 @@ export function createOpenAI(provider: Provider) {
 			// Issued but unusable: don't leave it alive.
 			const left = z.object({ refresh_token: z.string() }).safeParse(body);
 			if (left.success && fields.client_id)
-				await revoke(fields.client_id, left.data.refresh_token);
+				await abandon(fields.client_id, left.data.refresh_token);
 			throw new UserError("OpenAI's answer wasn't understood. Try again.");
 		}
 		const code = z.string();
@@ -100,8 +107,10 @@ export function createOpenAI(provider: Provider) {
 		return false;
 	}
 
-	/** `nonce` is the hash sent to authorize; a refreshed token has none. */
-	async function verify(idToken: string, clientId: string, nonce?: string) {
+	const abandon = giveUp ?? revoke;
+
+	/** `nonce` is the hash sent to authorize. */
+	async function verify(idToken: string, clientId: string, nonce: string) {
 		try {
 			const { payload } = await jwtVerify(idToken, keys, {
 				issuer: provider.issuer,
@@ -112,7 +121,7 @@ export function createOpenAI(provider: Provider) {
 			});
 			if (Array.isArray(payload.aud) && payload.aud.length > 1)
 				throw new Error("audience");
-			if (nonce && payload.nonce !== nonce) throw new Error("nonce");
+			if (payload.nonce !== nonce) throw new Error("nonce");
 			return z
 				.object({
 					sub: z.string().min(1),
@@ -151,16 +160,15 @@ export function createOpenAI(provider: Provider) {
 			if (reply.error && UNUSABLE.has(reply.error)) return null;
 			if (!reply.tokens)
 				throw new UserError("Couldn't reach OpenAI. Try again.");
-			const { access_token, refresh_token, id_token, expires_in } =
-				reply.tokens;
+			const { access_token, refresh_token, expires_in } = reply.tokens;
 			return {
 				accessToken: access_token,
 				refreshToken: refresh_token,
-				idToken: id_token,
 				expiresAt: Date.now() + expires_in * 1000,
 			};
 		},
 		revoke,
+		abandon,
 	};
 }
 
@@ -259,11 +267,13 @@ export async function authorize(
 		onRegistered?: (clientId: string) => void;
 		openBrowser: (url: string) => Promise<void>;
 		signal: AbortSignal;
+		/** See `createOpenAI`. */
+		giveUp?: (clientId: string, refreshToken: string) => Promise<unknown>;
 		/** How long to wait for the browser, in ms. */
 		limit?: number;
 	},
 ) {
-	const openai = createOpenAI(provider);
+	const openai = createOpenAI(provider, options.giveUp);
 	const state = random();
 	const verifier = random();
 	const rawNonce = random();
@@ -329,7 +339,7 @@ export async function authorize(
 				expiresAt: Date.now() + tokens.expires_in * 1000,
 			};
 		} catch (error) {
-			await openai.revoke(clientId, tokens.refresh_token);
+			await openai.abandon(clientId, tokens.refresh_token);
 			throw error;
 		}
 	} finally {
