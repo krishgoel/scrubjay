@@ -6,6 +6,14 @@
 alter table public.records
   add column run_id text,
   add foreign key (run_id, owner_id) references public.runs (id, owner_id);
+-- The records a run was handed, so the same batch asked for again gets the same run.
+alter table public.runs add column batch text[];
+-- A record the routine read and skipped is logged like a write, so the owner sees it and undo can reopen it.
+alter table public.operations
+  drop constraint operations_target_type_check,
+  alter column to_version drop not null,
+  add constraint operations_target_type_check check (target_type in ('note', 'memory', 'record')),
+  add constraint operations_to_version_check check (to_version is not null or target_type = 'record');
 create index records_source_created_idx on public.records (source_id, created_at);
 -- Anything imported before this is history.
 update public.records set processed_at = now() where processed_at is null;
@@ -32,12 +40,18 @@ create function private.reopen_records() returns trigger
 language plpgsql set search_path = ''
 as $$
 begin
-  update public.records r set processed_at = null, run_id = null
-  where r.id in (
-    select n.record_id from added n join public.records x on x.id = n.record_id
-    where n.said_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id)
-      or (n.said_at is null and x.created_at < now() and (x.kind = 'conversation'
-        or x.started_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id))));
+  with reopened as (
+    update public.records r set processed_at = null, run_id = null
+    where r.id in (
+      select n.record_id from added n join public.records x on x.id = n.record_id
+      where n.said_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id)
+        or (n.said_at is null and x.created_at < now() and (x.kind = 'conversation'
+          or x.started_at >= (select min(f.created_at) from public.records f where f.source_id = x.source_id))))
+    returning r.id, r.owner_id
+  )
+  -- A run that was handed one of these must not be handed out again: its chat read the older words.
+  update public.runs u set batch = null from reopened x
+    where u.owner_id = x.owner_id and u.status = 'open' and x.id = any (u.batch);
   return null;
 end;
 $$;
@@ -82,17 +96,15 @@ begin
     where r.owner_id = owner and r.processed_at is null and r.origin <> 'routine'
       and exists (select 1 from public.parts p where p.record_id = r.id and p.superseded_at is null);
   ids := coalesce(ids, '{}');
-  -- Asking again with nothing changed adds no rows. A different batch is a new run: an earlier chat of the
-  -- same client may still submit the old one, and must not mark what it never saw.
+  -- A batch asked for before gets its run again, so asking in turns for different sizes adds no rows without
+  -- end. A different batch is a different run: an earlier chat of the same client may still submit the old one.
   select r.id into run from public.runs r
     where r.owner_id = owner and r.actor = private.writer()
-      and r.status = case when total = 0 then 'done' else 'open' end
-      and (total = 0 or ids = array(select x.id from public.records x
-        where x.owner_id = owner and x.run_id = r.id order by x.started_at, x.id))
+      and r.status = case when total = 0 then 'done' else 'open' end and r.batch = ids
     order by r.started_at desc, r.id limit 1;
   if run is null then
-    insert into public.runs (owner_id, actor, status)
-      values (owner, private.writer(), case when total = 0 then 'done' else 'open' end)
+    insert into public.runs (owner_id, actor, status, batch)
+      values (owner, private.writer(), case when total = 0 then 'done' else 'open' end, ids)
       returning id into run;
   end if;
   update public.records r set run_id = run where r.owner_id = owner and r.id = any (ids);
@@ -130,8 +142,20 @@ exception when data_exception or integrity_constraint_violation or program_limit
 end;
 $$;
 
+-- Whether this run has already put every one of these quotes behind the memory, so sending them again adds none.
+create function private.supported(owner uuid, run text, memory text, evidence jsonb) returns boolean
+language sql stable set search_path = ''
+as $$
+  select not exists (
+    select 1 from jsonb_array_elements(evidence) e where not exists (
+      select 1 from public.memory_versions v
+      join public.memory_evidence x on x.memory_id = v.memory_id and x.version = v.version
+      where v.owner_id = owner and v.memory_id = memory and v.run_id = run and x.record_id = e ->> 'record_id'
+        and 'part_' || x.part_id = e ->> 'part_id' and x.quote = e ->> 'quote'))
+$$;
+
 -- One operation or note of a run. A refusal is an answer, not an error, so the others still save.
-create function private.run_item(owner uuid, run text, item jsonb, is_note boolean) returns jsonb
+create function private.run_item(owner uuid, run text, item jsonb, is_note boolean, good jsonb) returns jsonb
 language plpgsql set search_path = ''
 as $$
 declare
@@ -139,6 +163,18 @@ declare
   note public.notes;
 begin
   if is_note then
+    -- The same new note sent again by this run is the one it already made.
+    if item ->> 'id' is null then
+      select jsonb_build_object('status', 'accepted', 'id', n.id, 'version', n.version) into answer
+        from public.note_versions v join public.notes n on n.id = v.note_id
+        where v.owner_id = owner and v.run_id = run and v.version = 1 and n.kind = item ->> 'kind'
+          and v.title = item ->> 'title' and v.body = item ->> 'body'
+          and v.record_id is not distinct from item ->> 'record_id' and n.day is not distinct from (item ->> 'day')::date
+        limit 1;
+      if answer is not null then
+        return answer;
+      end if;
+    end if;
     -- A record that grew is summarised again: that edits the routine's earlier summary.
     if item ->> 'kind' = 'summary' and item ->> 'id' is null then
       select * into note from public.notes n
@@ -160,18 +196,24 @@ begin
     and (item ->> 'op' = 'remember' or item ->> 'action' in ('replace', 'support')) then
     return jsonb_build_object('status', 'rejected', 'reason', 'Add evidence: record_id, part_id and exact words.');
   elsif item ->> 'op' = 'remember' then
-    answer := private.remember(owner, item, 'routine', run);
+    answer := private.remember(owner, item, 'routine', run, good);
     if answer ->> 'result' = 'similar_exists' then
       return jsonb_build_object('status', 'rejected', 'reason', 'Similar memories exist: '
         || (select string_agg(m ->> 'id', ', ') from jsonb_array_elements(answer -> 'matches') m)
         || '. Use revise_memory, or list them in distinct_from.');
     elsif answer ->> 'result' = 'already_known' then
       -- Meeting it again is more support for it.
-      answer := private.revise_memory(owner, jsonb_build_object('id', answer ->> 'id',
-        'version', answer -> 'version', 'action', 'support', 'evidence', item -> 'evidence'), 'routine', run);
+      if not private.supported(owner, run, answer ->> 'id', item -> 'evidence') then
+        answer := private.revise_memory(owner, jsonb_build_object('id', answer ->> 'id',
+          'version', answer -> 'version', 'action', 'support', 'evidence', item -> 'evidence'), 'routine', run, good);
+      end if;
     end if;
   elsif item ->> 'op' = 'revise_memory' then
-    answer := private.revise_memory(owner, item, 'routine', run);
+    if item ->> 'action' = 'support' and private.supported(owner, run, item ->> 'id', item -> 'evidence') then
+      return (select jsonb_build_object('status', 'accepted', 'id', m.id, 'version', m.version)
+        from public.memories m where m.owner_id = owner and m.id = item ->> 'id');
+    end if;
+    answer := private.revise_memory(owner, item, 'routine', run, good);
     if answer ->> 'result' = 'conflict' then
       return jsonb_build_object('status', 'rejected',
         'reason', 'That memory changed. Its version is now ' || (answer #>> '{current,version}') || '.');
@@ -181,13 +223,15 @@ begin
   end if;
   return jsonb_build_object('status', 'accepted', 'id', answer ->> 'id', 'version', answer -> 'version');
 exception
-  when sqlstate 'PT400' or sqlstate 'PT404' or sqlstate 'PT409' then
+  when sqlstate 'PT400' or sqlstate 'PT403' or sqlstate 'PT404' or sqlstate 'PT409' then
     return jsonb_build_object('status', 'rejected', 'reason', sqlerrm);
   when data_exception or integrity_constraint_violation or program_limit_exceeded then
     return jsonb_build_object('status', 'rejected', 'reason', 'Check the arguments against the tool''s input schema.');
 end;
 $$;
 
+-- A record is done once something accepted rests on it, a note about it or a quote from it, or the run says it
+-- holds nothing. The rest of the batch stays pending, so an empty run or another AI's cannot empty the queue.
 create function public.submit_run(input jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -195,30 +239,60 @@ declare
   owner uuid := private.client();
   run text := input ->> 'run_id';
   item jsonb;
+  answer jsonb;
+  good jsonb;
+  used text[] := '{}';
   operations jsonb := '[]';
   notes jsonb := '[]';
 begin
+  if jsonb_array_length(coalesce(input -> 'operations', '[]')) > 50
+    or jsonb_array_length(coalesce(input -> 'notes', '[]')) > 20
+    or jsonb_array_length(coalesce(input -> 'skipped', '[]')) > 20 then
+    raise sqlstate 'PT400' using message = 'At most 50 operations, 20 notes and 20 skipped records.';
+  end if;
+  -- Every quote is checked before anything is locked.
+  good := private.verified(owner, (select jsonb_agg(e)
+    from jsonb_array_elements(coalesce(input -> 'operations', '[]')) o,
+      jsonb_array_elements(case when jsonb_typeof(o -> 'evidence') = 'array' then o -> 'evidence' else '[]' end) e));
   perform private.lock_writes(owner);
   perform private.hold_imports(owner);
   if not exists (select 1 from public.runs r
     where r.owner_id = owner and r.id = run and r.actor = private.writer() and r.status = 'open') then
     raise sqlstate 'PT404' using message = 'No open run with that id. Call get_pending.';
   end if;
-  if jsonb_array_length(coalesce(input -> 'operations', '[]')) > 50
-    or jsonb_array_length(coalesce(input -> 'notes', '[]')) > 20 then
-    raise sqlstate 'PT400' using message = 'At most 50 operations and 20 notes.';
-  end if;
 
   for item in select value from jsonb_array_elements(coalesce(input -> 'operations', '[]')) loop
-    operations := operations || private.run_item(owner, run, item, false);
+    answer := private.run_item(owner, run, item, false, good);
+    operations := operations || answer;
+    if answer ->> 'status' = 'accepted' then
+      used := used || array(select e ->> 'record_id' from jsonb_array_elements(
+        case when jsonb_typeof(item -> 'evidence') = 'array' then item -> 'evidence' else '[]' end) e);
+    end if;
   end loop;
   for item in select value from jsonb_array_elements(coalesce(input -> 'notes', '[]')) loop
-    notes := notes || private.run_item(owner, run, item, true);
+    answer := private.run_item(owner, run, item, true, good);
+    notes := notes || answer;
+    if answer ->> 'status' = 'accepted' then
+      used := used || (select n.record_id from public.notes n where n.owner_id = owner and n.id = answer ->> 'id');
+    end if;
   end loop;
+
+  insert into public.operations (owner_id, run_id, actor, action, target_type, target_id)
+  select owner, run, private.writer(), 'skip', 'record', r.id from public.records r
+  where r.owner_id = owner and r.run_id = run and coalesce(input -> 'skipped', '[]') ? r.id
+    and not exists (select 1 from public.operations o
+      where o.owner_id = owner and o.run_id = run and o.action = 'skip' and o.target_id = r.id);
 
   if (input ->> 'done')::boolean then
     -- A record that gained a message since get_pending no longer names this run, so it stays pending.
-    update public.records r set processed_at = now() where r.owner_id = owner and r.run_id = run;
+    update public.records r set processed_at = now() where r.owner_id = owner and r.run_id = run and r.id in (
+      select unnest(used)
+      union select v.record_id from public.note_versions v where v.owner_id = owner and v.run_id = run
+      union select e.record_id from public.memory_versions v
+        join public.memory_evidence e on e.memory_id = v.memory_id and e.version = v.version
+        where v.owner_id = owner and v.run_id = run
+      union select o.target_id from public.operations o
+        where o.owner_id = owner and o.run_id = run and o.action = 'skip');
     update public.runs r set status = 'done', finished_at = now() where r.id = run;
   end if;
   return jsonb_build_object('operations', operations, 'notes', notes);

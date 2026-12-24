@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(57);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -140,9 +140,9 @@ select results_eq($$select version, title from public.notes where kind = 'summar
 select is((select pg_temp.submit(pg_temp.pending(), jsonb_build_object('operations', jsonb_build_array(jsonb_build_object(
   'op', 'remember', 'statement', 'Ada takes oat milk', 'kind', 'preference', 'basis', 'inferred', 'evidence', pg_temp.ev('Assistant'))))) #>> '{operations,0,version}'),
   '2', 'a known memory gains the new quote');
-select is((select count(distinct e.record_id) from public.memory_evidence e join public.memories m on m.id = e.memory_id and m.version = e.version
+select is((select count(distinct e.record_id) from public.memory_evidence e join public.memories m on m.id = e.memory_id
   where m.statement = 'Ada takes oat milk'), 1::bigint, 'kept with the earlier one');
-select is((select count(*) from public.memory_evidence e join public.memories m on m.id = e.memory_id and m.version = e.version
+select is((select count(*) from public.memory_evidence e join public.memories m on m.id = e.memory_id
   where m.statement = 'Ada takes oat milk'), 2::bigint, 'two quotes in all');
 
 -- A first import runs over many calls, and may be resumed a day later. A third owner, starting fresh.
@@ -198,8 +198,9 @@ select pg_temp.import(array[pg_temp.rec('n1', now() + interval '1 minute', array
   pg_temp.rec('n2', now() + interval '2 minutes', array[pg_temp.part('p', 'two', now())])]);
 select pg_temp.as_user('c', 'client-1');
 select pg_temp.pending();
-select pg_temp.submit(public.get_pending('{"limit":1}'));
-select is(pg_temp.titles(pg_temp.pending()), 'n1 n2', 'what it did not offer again stays pending');
+select pg_temp.submit(r, jsonb_build_object('skipped', jsonb_build_array(r #>> '{records,0,id}')))
+from (select public.get_pending('{"limit":1}') as r) x;
+select is(pg_temp.titles(pg_temp.pending()), 'n1 n2', 'only the record it skipped is done');
 
 
 -- A meeting transcribed again, from a source with no times on its lines.
@@ -292,6 +293,87 @@ select throws_ok(q, 'PT400', 'Check the arguments against the tool''s input sche
 from unnest(array[$$select public.get_pending('{"limit":"ZEBRA"}')$$,
   format($$select public.submit_run('{"run_id":"%s","operations":"ZEBRA"}')$$, pg_temp.pending() ->> 'run_id'),
   format($$select public.submit_run('{"run_id":"%s","done":"ZEBRA"}')$$, pg_temp.pending() ->> 'run_id')]) q;
+
+-- What a run closes.
+reset role;
+insert into auth.users (id, email) values ('eeeeeeee-0000-0000-0000-00000000000e', 'e@example.com');
+set local role authenticated;
+select pg_temp.as_user('e');
+select pg_temp.import(array[pg_temp.rec('first', now() - interval '1 year', array[pg_temp.part('p', 'history', now() - interval '1 year')])]);
+select pg_temp.later();
+select pg_temp.import(array[pg_temp.rec('k1', now() + interval '1 minute', array[pg_temp.part('p', 'Kit likes green doors', now())]),
+  pg_temp.rec('k2', now() + interval '2 minutes', array[pg_temp.part('p', 'Kit hums while cooking', now())]),
+  pg_temp.rec('k3', now() + interval '3 minutes', array[pg_temp.part('p', 'nothing much', now())])]);
+create function pg_temp.id(title text) returns text language sql as $$
+  select id from public.records where records.title = id.title and owner_id = auth.uid()
+$$;
+create function pg_temp.quote(title text) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('record_id', p.record_id, 'part_id', 'part_' || p.id, 'quote', p.text))
+  from public.parts p where p.record_id = pg_temp.id(title)
+$$;
+grant execute on all functions in schema pg_temp to authenticated;
+select pg_temp.as_user('e', 'client-1');
+create temp table w_held as select pg_temp.pending() as r;
+grant select on w_held to authenticated;
+select pg_temp.submit(r) from w_held;
+reset role;
+select is((select count(*) from public.records where owner_id = 'eeeeeeee-0000-0000-0000-00000000000e' and processed_at is null),
+  3::bigint, 'an empty run closes nothing');
+set local role authenticated;
+-- Sent twice without finishing, nothing doubles.
+create temp table w_sent as select jsonb_build_object('done', false,
+  'notes', jsonb_build_array(jsonb_build_object('kind', 'note', 'title', 'Doors', 'body', 'Green.', 'record_id', pg_temp.id('k1'))),
+  'operations', jsonb_build_array(jsonb_build_object('op', 'remember', 'statement', 'Kit hums', 'kind', 'fact',
+    'basis', 'observed', 'evidence', pg_temp.quote('k2')))) as body;
+grant select on w_sent to authenticated;
+create temp table w_again as select pg_temp.pending() as r;
+grant select on w_again to authenticated;
+select is((select pg_temp.submit(r, body) from w_again, w_sent), (select pg_temp.submit(r, body) from w_again, w_sent),
+  'the same unfinished run answers the same');
+select is((select count(*) from public.notes where title = 'Doors') || ' '
+  || (select count(*) from public.memory_evidence) || ' ' || (select count(*) from public.memory_versions), '1 1 1',
+  'with one note, one quote and one version');
+-- Only what something rests on, or the run skipped, is done.
+select pg_temp.submit(r, jsonb_build_object('skipped', jsonb_build_array(pg_temp.id('k3')))) from w_again;
+reset role;
+select is((select string_agg(title, ' ' order by title) from public.records
+  where owner_id = 'eeeeeeee-0000-0000-0000-00000000000e' and processed_at is null), null,
+  'a note from an earlier call, a quote and a skip close their records');
+select is((select count(*) from public.operations where action = 'skip' and target_type = 'record'
+  and owner_id = 'eeeeeeee-0000-0000-0000-00000000000e'), 1::bigint, 'and the skip is logged');
+set local role authenticated;
+
+-- Asking in turns for different sizes.
+select pg_temp.as_user('e');
+select pg_temp.import(array[pg_temp.rec('m1', now() + interval '4 minutes', array[pg_temp.part('p', 'one', now())]),
+  pg_temp.rec('m2', now() + interval '5 minutes', array[pg_temp.part('p', 'two', now())])]);
+select pg_temp.as_user('e', 'client-2');
+create temp table w_turns as select public.get_pending(jsonb_build_object('limit', 1 + i % 2)) ->> 'run_id' as run
+  from generate_series(1, 8) i;
+select is((select count(distinct run) from w_turns), 2::bigint, 'two sizes make two runs, however often');
+
+-- A routine never overwrites a summary the owner edited.
+create temp table w_mine as select pg_temp.pending() as r;
+grant select on w_mine to authenticated;
+select pg_temp.submit(r, jsonb_build_object('done', false, 'notes', jsonb_build_array(jsonb_build_object('kind', 'summary',
+  'title', 'S', 'body', 'routine words', 'record_id', pg_temp.id('m1'))))) from w_mine;
+reset role;
+update public.notes set body = 'owner words', written_by = 'owner', version = 2 where title = 'S';
+set local role authenticated;
+select pg_temp.submit(r, jsonb_build_object('done', false, 'notes', jsonb_build_array(jsonb_build_object('kind', 'summary',
+  'title', 'S', 'body', 'newer routine words', 'record_id', pg_temp.id('m1'))))) from w_mine;
+select is((select string_agg(body, ' / ' order by body) from public.notes where title = 'S'),
+  'newer routine words / owner words', 'the owner''s words stay');
+
+-- Limits, and another owner's memories.
+select throws_ok(format('select public.submit_run(%L)', jsonb_build_object('run_id', r ->> 'run_id', 'done', false,
+  k, (select jsonb_agg('{}'::jsonb) from generate_series(1, n)))), 'PT400', null, 'too many ' || k)
+from w_mine, (values ('operations', 51), ('notes', 21), ('skipped', 21)) v(k, n);
+reset role;
+insert into public.memories (owner_id, kind, statement, basis, status, written_by)
+  values ('aaaaaaaa-0000-0000-0000-00000000000a', 'fact', 'one two', 'entered', 'active', 'owner');
+set local role authenticated;
+select is(public.get_pending('{}') -> 'related_memories', '[]'::jsonb, 'another owner''s memory is not related');
 
 select * from finish();
 rollback;

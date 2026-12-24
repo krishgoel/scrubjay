@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(8);
+select plan(10);
 
 select dblink_connect(name, format('host=%s port=%s dbname=%s user=%s password=postgres',
   host(inet_server_addr()), inet_server_port(), current_database(), current_user))
@@ -74,6 +74,11 @@ select is(pg_temp.race(pg_temp.revise('Coffee'), pg_temp.revise('Water'))::jsonb
 select is((select s from dblink('first', $$select statement from public.memories
   where owner_id = 'cccccccc-0000-0000-0000-00000000000c'$$) as t(s text)), 'Coffee', 'and the first is not lost');
 
+select pg_temp.race($$select public.remember('{"statement":"Milk","kind":"fact","basis":"stated"}')::text$$,
+  $$select public.remember('{"statement":"Milk","kind":"fact","basis":"stated"}')::text$$);
+select is((select n from dblink('first', $$select count(*) from public.memories
+  where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and statement = 'Milk'$$) as t(n int)), 1,
+  'the same memory saved twice at once is saved once');
 -- A message arriving while a run is being handed out again must not be marked done by the earlier chat.
 create function pg_temp.z(part text) returns text language sql as $$
   select pg_temp.import(format('[{"externalId":"z","kind":"conversation","title":"Z","startedAt":"2030-01-01T00:00:00Z",
@@ -87,7 +92,9 @@ create temp table earlier as select r::jsonb ->> 'run_id' as run from dblink('se
 select isnt(pg_temp.race(pg_temp.z('p2'), $$select public.get_pending('{}')::text$$)::jsonb ->> 'run_id',
   (select run from earlier), 'the batch that changed under the call is a new run');
 select pg_temp.run('second', format('select public.submit_run(%L)::text',
-  jsonb_build_object('run_id', run, 'operations', '[]'::jsonb, 'notes', '[]'::jsonb, 'done', true))) from earlier;
+  jsonb_build_object('run_id', run, 'operations', '[]'::jsonb, 'notes', '[]'::jsonb, 'done', true,
+    'skipped', (select jsonb_agg(id) from dblink('first', $$select id from public.records
+      where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and external_id = 'z'$$) as r(id text))))) from earlier;
 select ok((select waiting from dblink('first', $$select processed_at is null from public.records
   where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and external_id = 'z'$$) as t(waiting boolean)),
   'so the earlier one cannot mark it done');
@@ -124,6 +131,12 @@ exception when others then
   return sqlerrm;
 end $$;
 select alike(pg_temp.crossing($$select public.get_pending('{}')::text$$), '{%', 'neither side of a crossing is aborted');
+-- Closing a run takes the same lock, or it would cross an import as handing one out would.
+create temp table closing as select format('select public.submit_run(%L)::text', jsonb_build_object(
+    'run_id', run, 'done', true, 'skipped', (select jsonb_agg(x ->> 'id') from jsonb_array_elements(records) x))) as query
+  from dblink('second', $$select public.get_pending('{"limit":20}')::text$$) as t(r text),
+    lateral (select r::jsonb ->> 'run_id' as run, r::jsonb -> 'records' as records) a;
+select alike(pg_temp.crossing((select query from closing)), '{%', 'nor closing one');
 
 select dblink_exec('first', $$delete from auth.users where id = 'cccccccc-0000-0000-0000-00000000000c'$$);
 select dblink_disconnect(name) from unnest(array['first', 'second']) name;

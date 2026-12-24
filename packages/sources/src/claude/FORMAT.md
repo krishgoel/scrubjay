@@ -35,9 +35,13 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 - A message or attachment over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
 - Numbered files (`conversations-000.json`) are read too. What the files hold tells the export from ChatGPT's; names are the fallback (`detect.ts`).
 
+## Order at a shared time
+
+With no parent links, an answer listed before its question at the same time is put after it, unless a question already comes right before the answer. A chat that opens with a greeting and has one time throughout can still come out in the wrong order.
+
 ## Not imported
 
-Claude's memory. An export holding only memory is recognised and says that it is not imported; beside conversations it is counted as unread.
+Claude's memory (`memories.json`, or `memories/<account>.json`). An export holding only memory is recognised and says that it is not imported; beside conversations it is counted as unread.
 
 ## Unconfirmed
 

@@ -43,3 +43,17 @@ Access tokens already issued work until they expire, one hour by default. Don't 
 ## Imports
 
 Titles: between imports holding the same messages, the last one wins. A partial export does not rename a fuller record, and a note you or an AI edited keeps its title.
+
+A call that lists one record twice is refused, so send each listing in its own call. A meeting line whose words change is hidden, not overwritten, and the new words get their own part.
+
+## What an AI client may call
+
+A token with a `client_id` may only `POST` to the functions behind the MCP tools: no table, no other function, no GraphQL. `public.check_request` holds the one list, and PostgREST runs it before every request because the migration sets `pgrst.db_pre_request` on the `authenticator` role. A new tool needs adding to that list. It covers the Data API only, not Auth or Realtime.
+
+After `db push` on the hosted project, check both halves in the SQL editor:
+
+```sql
+select rolconfig from pg_roles where rolname = 'authenticator';
+```
+
+The answer must include `pgrst.db_pre_request=public.check_request`. Then, with an AI client's token, `GET /rest/v1/memories` must answer 403 "An AI client can only use Scrubjay's tools." If it answers with rows or an empty list, the setting is not live: run `notify pgrst, 'reload config';` and try again.
