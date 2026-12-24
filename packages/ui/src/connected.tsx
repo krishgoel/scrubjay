@@ -1,0 +1,99 @@
+import type { ConnectRequest } from "./approval.tsx";
+import { visible } from "./approval.tsx";
+import { type Client, useLoad } from "./client.ts";
+import { ago } from "./format.ts";
+import { Notice } from "./parts.tsx";
+import { useAction } from "./use-action.ts";
+
+const loadConnected = async (client: Client) => {
+	const [{ serverUrl }, list] = await Promise.all([
+		client.call("connect.info", {}),
+		client.call("connect.list", {}),
+	]);
+	return { serverUrl, ...list };
+};
+
+export function ConnectedAI({
+	client,
+	now,
+	onReview,
+}: {
+	client: Client;
+	now: Date;
+	onReview: (request: ConnectRequest) => void;
+}) {
+	const { data, failed, retry } = useLoad(client, loadConnected);
+	const action = useAction();
+	if (!data)
+		return failed ? (
+			<Notice onRetry={retry}>Couldn't load connected AI.</Notice>
+		) : (
+			<Notice>Loading…</Notice>
+		);
+	return (
+		<>
+			<p className="text-secondary">Add this address to an AI to connect it:</p>
+			<div className="flex items-center gap-3 pt-1 pb-4">
+				<code className="selectable min-w-0 flex-1 break-all">
+					{data.serverUrl}
+				</code>
+				<button
+					type="button"
+					className="button"
+					onClick={() => void navigator.clipboard.writeText(data.serverUrl)}
+				>
+					Copy
+				</button>
+			</div>
+			{action.failed && (
+				<p role="alert" className="text-danger">
+					Couldn't disconnect it.
+				</p>
+			)}
+			{data.requests.length + data.clients.length === 0 && (
+				<Notice>No AI is connected yet.</Notice>
+			)}
+			<ul>
+				{data.requests.map((request) => (
+					<li key={request.requestId} className="list-row">
+						<span className="min-w-0 flex-1">
+							<bdi className="font-semibold">{visible(request.clientName)}</bdi>
+							<span className="block text-accent">Waiting for you</span>
+						</span>
+						<button
+							type="button"
+							className="button"
+							onClick={() => onReview(request)}
+						>
+							Review
+						</button>
+					</li>
+				))}
+				{data.clients.map((ai) => (
+					<li key={ai.clientId} className="list-row">
+						<span className="min-w-0 flex-1">
+							<bdi className="font-semibold">{visible(ai.name)}</bdi>
+							<span className="block text-tertiary">
+								{ai.lastCallAt
+									? `Last used ${ago(ai.lastCallAt, now)}`
+									: "Not used yet"}
+							</span>
+						</span>
+						<button
+							type="button"
+							className="button"
+							disabled={action.busy}
+							onClick={() =>
+								action.run(() =>
+									client.call("connect.revoke", { clientId: ai.clientId }),
+								)
+							}
+						>
+							Disconnect
+						</button>
+					</li>
+				))}
+			</ul>
+		</>
+	);
+}

@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
+import { ConnectedAI } from "./connected.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
 import { NoteList, NotePage } from "./notes.tsx";
-import { arrowKeys, Notice, Page } from "./parts.tsx";
+import { arrowKeys, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
+import { Settings } from "./settings.tsx";
+import { Sources } from "./sources.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** Views that open over the list the user was reading. */
@@ -17,6 +21,9 @@ const TITLES: Partial<Record<Route["view"], string>> = {
 	conversations: "Conversations",
 	notes: "Notes",
 	memory: "Memory",
+	sources: "Sources",
+	connected: "Connected AI",
+	settings: "Settings",
 };
 
 const loadProjects = (client: Client) => client.call("projects.list", {});
@@ -47,6 +54,17 @@ export function AppWindow({
 		list.view === "project"
 			? projects.data?.projects.find((p) => p.id === list.id)
 			: undefined;
+
+	// The sheet keeps the request it opened with: a newer one must not take its
+	// place under the pointer.
+	const [asking, setAsking] = useState<ConnectRequest>();
+	useEffect(
+		() =>
+			client.on("connect.requested", (request) =>
+				setAsking((shown) => shown ?? request),
+			),
+		[client],
+	);
 
 	const search = useRef<HTMLInputElement>(null);
 	useEffect(() => {
@@ -127,6 +145,10 @@ export function AppWindow({
 				{projects.data?.projects.map((p) =>
 					nav({ view: "project", id: p.id }, p.name),
 				)}
+				<div className="mt-auto pt-4">
+					{nav({ view: "sources" }, "Sources")}
+					{nav({ view: "connected" }, "Connected AI")}
+				</div>
 			</nav>
 			<main className="flex min-w-0 flex-1 flex-col">
 				<div className="px-6 pt-3">
@@ -148,7 +170,25 @@ export function AppWindow({
 						<h1 className="mx-auto w-full max-w-2xl px-2 pt-5 font-bold text-2xl">
 							{project?.name ?? TITLES[list.view]}
 						</h1>
-						{list.view === "notes" ? (
+						{list.view === "sources" ||
+						list.view === "connected" ||
+						list.view === "settings" ? (
+							<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8">
+								<div className="mx-auto max-w-2xl px-2">
+									{list.view === "sources" ? (
+										<Sources client={client} now={now} />
+									) : list.view === "connected" ? (
+										<ConnectedAI
+											client={client}
+											now={now}
+											onReview={setAsking}
+										/>
+									) : (
+										<Settings client={client} />
+									)}
+								</div>
+							</div>
+						) : list.view === "notes" ? (
 							<NoteList client={client} onOpen={open} />
 						) : list.view === "memory" ? (
 							<MemoryList
@@ -214,15 +254,19 @@ export function AppWindow({
 									onOpen={open}
 									onBack={() => onRoute(list)}
 								/>
-							) : (
-								<Page onBack={() => onRoute(list)}>
-									<Notice>This screen isn't built yet.</Notice>
-								</Page>
-							)}
+							) : null}
 						</div>
 					)}
 				</div>
 			</main>
+			{asking && (
+				<ApprovalSheet
+					key={asking.requestId}
+					client={client}
+					request={asking}
+					onClose={() => setAsking(undefined)}
+				/>
+			)}
 		</div>
 	);
 }

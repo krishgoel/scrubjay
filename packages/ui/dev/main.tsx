@@ -1,8 +1,8 @@
 // A page to look at the screens:
-// index.html?view=window|dropdown&state=empty|loading|error&rows=13000&backdrop=light|dark
+// index.html?view=window|dropdown|signin&state=empty|loading|error&rows=13000&backdrop=light|dark
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AppWindow, Dropdown, type Route } from "../src/index.ts";
+import { AppWindow, Dropdown, type Route, SignIn } from "../src/index.ts";
 import { type SampleState, sampleClient } from "./sample-client.ts";
 
 /** The sample data's "today". */
@@ -17,6 +17,7 @@ const client = sampleClient(
 
 function Page() {
 	const [route, setRoute] = useState<Route>({ view: "today" });
+	if (params.get("view") === "signin") return <SignIn client={client} />;
 	if (params.get("view") !== "window")
 		return (
 			<div className="popover">

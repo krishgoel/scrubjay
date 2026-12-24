@@ -50,7 +50,80 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 		emit("data.changed", {});
 		return { memory: { ...fields, updated_at } };
 	};
+	let sources = empty ? [] : structuredClone(sample.sources);
+	let requests = empty
+		? []
+		: [
+				{
+					requestId: "req_1",
+					clientName: "Example Assistant",
+					redirectTo: "https://assistant.example/oauth/callback",
+				},
+			];
+	let clients = empty
+		? []
+		: [
+				{
+					clientId: "client_1",
+					name: "Notebook Helper",
+					firstCallAt: "2026-03-05T10:00:00Z",
+					lastCallAt: "2026-03-06T09:20:00Z",
+				},
+			];
+	let settings = { openAtLogin: true, searchShortcut: null };
+	/** Applies a change and tells the screens, as the app would. */
+	const saved = (change: () => void) => {
+		change();
+		emit("data.changed", {});
+		return {};
+	};
+	const decide = (requestId: string) =>
+		saved(() => {
+			requests = requests.filter((r) => r.requestId !== requestId);
+		});
+	const signedOut = { signedIn: false, email: null };
 	return {
+		"sources.sync": ({ kind }) =>
+			saved(() => {
+				sources = sources.map((s) =>
+					s.kind === kind
+						? { ...s, lastError: null, lastSyncedAt: "2026-03-06T09:32:00Z" }
+						: s,
+				);
+			}),
+		"sources.pause": ({ kind, paused }) =>
+			saved(() => {
+				sources = sources.map((s) => (s.kind === kind ? { ...s, paused } : s));
+			}),
+		"sources.importFile": () => ({
+			report: {
+				read: 12,
+				added: 3,
+				updated: 1,
+				unchanged: 8,
+				failed: 0,
+				notes: 0,
+				unknown: {},
+			},
+		}),
+		"connect.info": () => ({ serverUrl: "https://project.example/mcp" }),
+		"connect.list": () => ({ requests, clients }),
+		"connect.approve": ({ requestId }) => decide(requestId),
+		"connect.deny": ({ requestId }) => decide(requestId),
+		"connect.revoke": ({ clientId }) =>
+			saved(() => {
+				clients = clients.filter((c) => c.clientId !== clientId);
+			}),
+		"settings.get": () => settings,
+		"settings.save": (next) => {
+			settings = next as typeof settings;
+			return settings;
+		},
+		"auth.state": () => ({ signedIn: true, email: "you@example.com" }),
+		// Never finishes, so the waiting state can be seen.
+		"auth.signIn": () => new Promise<typeof signedOut>(() => {}) as never,
+		"auth.cancel": () => ({}),
+		"auth.signOut": () => ({}),
 		"timeline.list": ({ cursor, kind, project }) => {
 			const matching = records.filter(
 				(r) =>
@@ -103,7 +176,7 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
-		"sources.list": () => ({ sources: empty ? [] : sample.sources }),
+		"sources.list": () => ({ sources }),
 		"search.query": ({ query, limit }) => ({
 			results: records
 				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
