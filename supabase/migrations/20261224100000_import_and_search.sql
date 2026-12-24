@@ -152,7 +152,8 @@ begin
       where r.source_id = source and r.external_id = item ->> 'recordExternalId'), stored_note.record_id)
       into next_note.record_id;
     next_note.record_external_id :=
-      case when next_note.record_id is null then item ->> 'recordExternalId' end;
+      case when next_note.record_id is null
+        then coalesce(item ->> 'recordExternalId', stored_note.record_external_id) end;
     next_note.kind := item ->> 'kind';
 
     if stored_note.id is null then

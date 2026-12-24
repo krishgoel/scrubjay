@@ -130,6 +130,7 @@ select results_eq($$select v.body from public.note_versions v join public.notes 
     where n.external_id = 's1' order by v.version$$, array['short', 'longer'], 'and keeps both versions');
 select lives_ok($$select pg_temp.import('{}', array[pg_temp.note('s2', 'orphan', 'summary', 'later')])$$,
   'a summary whose record has not arrived is still saved');
+select pg_temp.import('{}', array[pg_temp.note('s2', 'orphan', 'summary')]);
 select pg_temp.import(array[pg_temp.rec('later', '{}')]);
 select results_eq($$select kind, record_id is not null from public.notes where external_id = 's2'$$,
   $$values ('summary', true)$$, 'and is linked when the record alone arrives');
