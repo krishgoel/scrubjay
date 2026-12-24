@@ -49,6 +49,8 @@ test("the built app keeps its page boxed in", async () => {
 			signedIn: false,
 			blocked: [],
 		},
+		escape: false,
+		activated: 0,
 		secondLaunch: { code: 0, broughtForward: 1 },
 		process: {
 			sandboxed: true,

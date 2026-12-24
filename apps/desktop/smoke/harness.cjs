@@ -8,6 +8,10 @@ const net = require("node:net");
 const { join } = require("node:path");
 const { spawn } = require("node:child_process");
 
+// A test run never takes the keyboard from whoever is at this Mac.
+app.setActivationPolicy?.("prohibited");
+let activated = 0;
+app.on("did-become-active", () => activated++);
 // A second launch only has to show that it leaves.
 const second = process.env.SCRUBJAY_SECOND === "1";
 
@@ -356,6 +360,13 @@ async function probe() {
 	}
 	result.screens.blocked = await js("return window.blocked");
 
+	// Escape closes the dropdown.
+	below.show();
+	for (const type of ["keyDown", "keyUp"])
+		below.webContents.sendInputEvent({ type, keyCode: "Escape" });
+	await sleep(400);
+	result.escape = below.isDestroyed() || below.isVisible();
+
 	// A page that isn't the app's, holding the same bridge.
 	const other = new BrowserWindow({
 		show: false,
@@ -422,6 +433,7 @@ async function probe() {
 	window.close();
 	await sleep(500);
 	result.closedDespitePage = window.isDestroyed();
+	result.activated = activated;
 	return result;
 }
 
