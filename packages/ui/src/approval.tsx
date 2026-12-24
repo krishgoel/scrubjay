@@ -82,7 +82,7 @@ export function ApprovalSheet({
 			ref={dialog}
 			tabIndex={-1}
 			aria-labelledby="approval"
-			className="sheet panel m-auto w-[28rem] rounded-xl p-5 text-foreground"
+			className="sheet m-auto w-[28rem] rounded-xl p-5 text-foreground"
 			onClose={onClose}
 		>
 			<ApprovalContent

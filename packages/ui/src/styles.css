@@ -275,7 +275,9 @@ body {
 	}
 
 	/* The sheet that asks before an AI is let in. */
+	/* Opaque: nothing behind may show through what is being agreed to. */
 	.sheet {
+		background: light-dark(#fafafa, #222);
 		box-shadow: var(--shadow);
 	}
 
