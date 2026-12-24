@@ -591,3 +591,65 @@ test.each([
 		error: "The file could not be read.",
 	});
 });
+
+// A file's name alone must not set one part against another.
+test.each([
+	["claude", "conversations-001.json", "[]"],
+	["claude", "conversations-001.json", "{{{"],
+	["chatgpt", "memories.json", "[]"],
+])(
+	"a %s part beside one holding only %s (%s) is one export",
+	async (kind, name, data) => {
+		file("beside/1.zip", await chats(kind));
+		file("beside/2.zip", zipOf(name, data));
+		const result = await readParts("beside/1.zip", "beside/2.zip");
+		expect(result).toMatchObject({ kind });
+		expect(records(result).length).toBeGreaterThan(0);
+	},
+);
+
+test("a lone damaged export is called damaged", async () => {
+	file("lone.zip", zipOf("conversations.json", "{{{"));
+	expect(await readParts("lone.zip")).toEqual({
+		error: "The conversations file in that export is damaged.",
+	});
+});
+
+const grokBeside = "These files are from different services.";
+
+test("Grok beside a damaged ChatGPT part is refused, not read as Grok", async () => {
+	file("grokbeside/1.zip", await chats("grok"));
+	file(
+		"grokbeside/2.zip",
+		buildZip([
+			{ name: "conversations-001.json", data: "{{{" },
+			{ name: "user.json", data: "{}" },
+		]),
+	);
+	expect(await readParts("grokbeside/1.zip", "grokbeside/2.zip")).toEqual({
+		error: grokBeside,
+	});
+});
+
+test("Grok beside a ChatGPT part with a very long first title is refused", async () => {
+	const long = JSON.stringify([{ title: "x".repeat(1_100_000), mapping: {} }]);
+	file("longtitle/1.zip", await chats("grok"));
+	file("longtitle/2.zip", zipOf("conversations.json", long));
+	expect(await readParts("longtitle/1.zip", "longtitle/2.zip")).toEqual({
+		error: grokBeside,
+	});
+});
+
+test("one ZIP holding Claude chats and the Grok file is refused", async () => {
+	file(
+		"both.zip",
+		buildZip([
+			{
+				name: "conversations.json",
+				data: await fixture("claude", "v1.json"),
+			},
+			{ name: "prod-grok-backend.json", data: "{}" },
+		]),
+	);
+	expect(await readParts("both.zip")).toEqual({ error: grokBeside });
+});
