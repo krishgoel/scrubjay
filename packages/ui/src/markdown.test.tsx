@@ -57,6 +57,8 @@ test.each([
 	"Agenda\n\n[00:01]: hello",
 	"```we agreed to cancel\n```",
 	"~~~ hello there",
+	"```cancel\nthe meeting\n```",
+	"~~~ Cancelled\nthe meeting\n~~~",
 	"[see](notes/plan.md)",
 	"![](https://e.example/plan.png)",
 ])("no words go missing: %s", (text) => {
