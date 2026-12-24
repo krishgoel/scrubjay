@@ -26,6 +26,11 @@ const TYPES: Record<string, string> = {
 	".woff2": "font/woff2",
 };
 const DROPDOWN = { width: 360, height: 520 };
+// Native blur behind a page that paints nothing opaque, so nothing flashes.
+const GLASS = {
+	visualEffectState: "active",
+	backgroundColor: "#00000000",
+} as const;
 
 /** Must run before the app is ready. */
 export function registerAppScheme() {
@@ -92,6 +97,8 @@ export function createWindows() {
 	// Built at launch and only hidden, so a click shows it at once.
 	const dropdown = create({
 		...DROPDOWN,
+		...GLASS,
+		vibrancy: "popover",
 		type: "panel",
 		frame: false,
 		resizable: false,
@@ -125,6 +132,10 @@ export function createWindows() {
 				minWidth: 800,
 				minHeight: 500,
 				title: "Scrubjay",
+				...GLASS,
+				vibrancy: "under-window",
+				titleBarStyle: "hidden",
+				trafficLightPosition: { x: 20, y: 20 },
 			});
 			const window = main;
 			window.once("ready-to-show", () => window.show());
