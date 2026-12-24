@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import type { DesktopCall, DesktopOutput } from "@scrubjay/core";
+import { type DesktopCall, type DesktopOutput, recordId } from "@scrubjay/core";
 import { SignedOut } from "../auth/signed-out.ts";
 import { createBridge } from "../bridge.ts";
 import { database } from "./database.ts";
@@ -211,6 +211,36 @@ test("a change between two requests loses and repeats nothing", async () => {
 	});
 	const found = await reads(library)["projects.list"]?.({});
 	expect(found?.projects.map((p) => `${p.name}`)).toEqual(["a", "b", "c"]);
+});
+
+test("notes beside a record are newest first, with or without fractions", async () => {
+	const at = (seconds: string) => `2026-03-01T00:00:${seconds}+00:00`;
+	const all = tables();
+	all.notes = [
+		note(1, { updated_at: at("00") }),
+		note(2, { updated_at: at("00.1") }),
+		note(3, { updated_at: at("00.099999") }),
+		note(4, { updated_at: at("00.1") }),
+	];
+	const found = await reads(database(fakePostgrest(all).send))["record.get"]?.({
+		id: recordId.parse(id("rec", 1)),
+	});
+	// Equal times go by id, as the lists do.
+	expect(found?.notes.map((n) => `${n.id}`)).toEqual(
+		[4, 2, 3, 1].map((n) => id("note", n)),
+	);
+});
+
+test("a server that repeats itself can't keep a list going", async () => {
+	const row = { id: id("proj", 1), name: "Invented", folders: [] };
+	let requests = 0;
+	const library = database(async () =>
+		// Gives up eventually, so a missing guard fails rather than hangs.
+		Response.json(requests++ < 5 ? [row] : []),
+	);
+	await expect(reads(library)["projects.list"]?.({})).rejects.toThrow(
+		"didn't move",
+	);
 });
 
 test("a record comes with its current parts, notes and memories only", async () => {

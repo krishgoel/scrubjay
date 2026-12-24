@@ -44,9 +44,16 @@ const source = ({ sources, ...row }: Row) => ({
 	source: (sources as Row | null)?.kind,
 });
 
-// Timestamps come back in one format, so as text they sort by time.
+// Postgres drops a fraction's trailing zeros, so pad it before comparing as text.
+const sortable = (time: unknown) =>
+	String(time).replace(
+		/(\.\d+)?\+/,
+		(_, fraction = ".") => `${fraction.padEnd(7, "0")}+`,
+	);
 const newestFirst = (a: Row, b: Row) =>
-	String(b.updated_at).localeCompare(String(a.updated_at));
+	`${sortable(b.updated_at)} ${b.id}`.localeCompare(
+		`${sortable(a.updated_at)} ${a.id}`,
+	);
 const inOrder = (a: Row, b: Row) =>
 	(a.position as number) - (b.position as number) ||
 	(a.id as number) - (b.id as number);
@@ -79,7 +86,11 @@ export function reads(library: Library): Handlers {
 			if (!last) break;
 			rows.push(...page);
 			const values = key.map((column) => last[column] as string | number);
-			next = after(key, values, direction);
+			const moved = after(key, values, direction);
+			// Or a server that ignores the filter would be read forever.
+			if (JSON.stringify(moved) === JSON.stringify(next))
+				throw new Error("The read didn't move.");
+			next = moved;
 		}
 		return rows;
 	}
