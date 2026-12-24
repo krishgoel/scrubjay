@@ -168,3 +168,23 @@ test("attachments in an odd shape are counted", () => {
 	expect(texts(events)).toEqual(["Q"]);
 	expect(counted(events)).toEqual(["skipped:unreadable-attachment"]);
 });
+
+test("the export's other lists are counted", () => {
+	const events = [
+		...(grok.parse([
+			entry("prod-grok-backend.json", {
+				conversations: [],
+				projects: [{ name: "private" }],
+				tasks: [{}, {}],
+				media_posts: [{}],
+			}),
+		]) as Iterable<SourceEvent>),
+	];
+	expect(counted(events)).toEqual([
+		"skipped:project",
+		"skipped:task",
+		"skipped:task",
+		"skipped:media-post",
+	]);
+	expect(JSON.stringify(events)).not.toContain("private");
+});

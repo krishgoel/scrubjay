@@ -22,6 +22,12 @@ import * as schema from "./schema.ts";
 
 const EXPORT = /^prod-grok-backend\.json$/;
 const skipped = (what: string) => unknown(`skipped:${what}`);
+/** The export's other lists, none imported, and how each item is counted. */
+const NOT_IMPORTED = [
+	["projects", "project"],
+	["tasks", "task"],
+	["media_posts", "media-post"],
+] as const;
 
 /**
  * Drops citation and card markup. One pass, so an unclosed tag costs nothing; a
@@ -145,8 +151,12 @@ export const grok: FileSource<ZipEntry[]> = {
 				yield file.event;
 				continue;
 			}
-			const list = (file.json as { conversations?: unknown } | null)
-				?.conversations;
+			const data = (file.json ?? {}) as Record<string, unknown>;
+			for (const [key, what] of NOT_IMPORTED) {
+				const items = data[key];
+				if (Array.isArray(items)) for (const _ of items) yield skipped(what);
+			}
+			const list = data.conversations;
 			if (!Array.isArray(list)) yield failed("not a list of conversations");
 			else for (const raw of list) yield* conversation(raw);
 		}
