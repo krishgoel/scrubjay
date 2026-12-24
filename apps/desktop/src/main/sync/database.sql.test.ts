@@ -10,7 +10,7 @@
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { SQL } from "bun";
-import { type Call, Rejected } from "./call.ts";
+import { type Library, Rejected } from "../library/database.ts";
 import { fakeDatabase } from "./testing/database.ts";
 
 const url = process.env.SCRUBJAY_TEST_DB;
@@ -40,7 +40,8 @@ const signedIn = <T>(run: (tx: SQL) => Promise<T>) =>
 	}) as Promise<T>;
 
 const json = (value: unknown) => JSON.stringify(value);
-const real: Call = async (name, args) => {
+const real: Library["call"] = async (name, input) => {
+	const args = input as Record<string, unknown>;
 	try {
 		return await signedIn(async (tx) => {
 			const [row] =
@@ -198,7 +199,10 @@ function history(seed: number) {
 	};
 }
 
-const outcome = async (call: Call, step: Record<string, unknown>) => {
+const outcome = async (
+	call: Library["call"],
+	step: Record<string, unknown>,
+) => {
 	try {
 		await call("import_records", structuredClone(step));
 		return "saved";
@@ -208,7 +212,7 @@ const outcome = async (call: Call, step: Record<string, unknown>) => {
 	}
 };
 
-const state = async (call: Call, ids: string[]) => {
+const state = async (call: Library["call"], ids: string[]) => {
 	try {
 		const rows = (await call("import_state", {
 			source_kind: "codex",
