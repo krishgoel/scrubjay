@@ -137,6 +137,12 @@ begin
           and n.written_by = 'routine'
         order by n.updated_at desc limit 1;
       if note.id is not null then
+        -- Only a run that still holds the record may replace it. Another may have saved a newer one since.
+        if not exists (select 1 from public.records r where r.owner_id = owner and r.id = note.record_id
+          and r.run_id = run) then
+          return jsonb_build_object('status', 'rejected',
+            'reason', 'That record changed or was offered again after this run read it. Call get_pending.');
+        end if;
         item := item || jsonb_build_object('id', note.id, 'version', note.version);
       end if;
     end if;

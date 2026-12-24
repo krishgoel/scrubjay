@@ -25,6 +25,8 @@ const events = littlebird.parse({
 	projects: table("projects"),
 	meetings: table("meetings"),
 	journals: table("journals"),
+	threads: table("threads"),
+	messages: table("messages"),
 }) as Iterable<SourceEvent>;
 for (const event of events) {
 	if (event.type === "record") {

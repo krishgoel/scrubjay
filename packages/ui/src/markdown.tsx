@@ -2,6 +2,17 @@ import Markdown, { type Components, type Options } from "react-markdown";
 
 /** The parser's time grows with the square of some inputs, so longer text stays plain. */
 const MAX_FORMATTED = 20_000;
+/**
+ * Emphasis markers are matched against each other, so thousands of them take
+ * seconds at a length that is otherwise fine.
+ */
+const MAX_EMPHASIS_RUNS = 1000;
+/** Each line costs the parser more than the one before. */
+const MAX_LINES = 2000;
+/** Pictures opened inside one another cost more with each one. */
+const MAX_IMAGES = 100;
+/** Lists indented this far can build trees hundreds deep, a line at a time. */
+const DEEPLY_INDENTED = /^\uFEFF?(?:[ \t]*>)*[ \t]{100}/m;
 /** Twenty quote or list markers on one line stall the parser at any length. */
 const DEEPLY_NESTED = /^\uFEFF?(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){20}/m;
 
@@ -49,7 +60,7 @@ export function ExternalLink({
 				title={to.href}
 				target="_blank"
 				rel="noreferrer"
-				className="text-accent underline"
+				className="text-accent-text underline"
 			>
 				<bdi>{children}</bdi>
 			</a>
@@ -118,12 +129,21 @@ const options: Options = {
 	urlTransform: (url) => url,
 };
 
+const quickToParse = (text: string) =>
+	text.length <= MAX_FORMATTED &&
+	!DEEPLY_NESTED.test(text) &&
+	// A tab indents as far as four spaces.
+	!DEEPLY_INDENTED.test(text.replaceAll("\t", "    ")) &&
+	(text.match(/\*+|_+/g)?.length ?? 0) <= MAX_EMPHASIS_RUNS &&
+	(text.match(/!\[/g)?.length ?? 0) <= MAX_IMAGES &&
+	text.split(/\r\n?|\n/).length <= MAX_LINES;
+
 const plain = (text: string) => <p className="whitespace-pre-wrap">{text}</p>;
 
 /** Markdown from anywhere. Raw HTML is shown as text, never parsed. */
 export function SafeMarkdown({ text }: { text: string }) {
 	let body = plain(text);
-	if (text.length <= MAX_FORMATTED && !DEEPLY_NESTED.test(text)) {
+	if (quickToParse(text)) {
 		try {
 			// Called directly (it uses no hooks) so that a failure is caught here.
 			body = Markdown({ ...options, children: text });
