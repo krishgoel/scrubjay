@@ -148,7 +148,7 @@ export function MemoryPage({
 				<blockquote className="selectable">“{evidence.quote}”</blockquote>
 				<button
 					type="button"
-					className="text-accent underline"
+					className="text-accent-text underline"
 					onClick={() => onOpen({ view: "record", id: evidence.record_id })}
 				>
 					Show where this was said
@@ -173,7 +173,7 @@ export function MemoryPage({
 					act("Undo last change", restore(memory.version - 1))}
 			</div>
 			{action.failed && (
-				<p role="alert" className="pt-2 text-danger">
+				<p role="alert" className="pt-2 text-danger-text">
 					That didn't work. It may have changed since you opened it.
 				</p>
 			)}
