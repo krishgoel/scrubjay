@@ -25,6 +25,8 @@ const file = z.object({
 	/** Something in it was not saved: read again when it changes, or on request. */
 	failed: z.boolean(),
 	misplaced: z.int(),
+	/** Set when the failure may not be the file's: try again from `at`. */
+	retry: z.object({ gap: z.number(), at: z.number() }).optional(),
 });
 const source = z.object({
 	paused: z.boolean(),

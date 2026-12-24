@@ -16,6 +16,11 @@ export interface Child {
 
 export type Read = { events: SourceEvent[] } | { error: string };
 
+// Failures that may not be the file's doing, so it is worth another try.
+export const TIMED_OUT = "Reading this file took too long.";
+export const STOPPED_ON_FILE = "The reader stopped on this file.";
+export const NOT_STARTED = "The reader could not start.";
+
 export function createReader({
 	spawn,
 	timeoutMs = 120_000,
@@ -50,7 +55,7 @@ export function createReader({
 			() => {
 				if (child !== started) return;
 				child = undefined;
-				waiting?.end({ error: "The reader stopped on this file." });
+				waiting?.end({ error: STOPPED_ON_FILE });
 			},
 		);
 		return started;
@@ -82,10 +87,7 @@ export function createReader({
 				drop();
 				end({ error });
 			};
-			const timer = setTimeout(
-				() => fail("Reading this file took too long."),
-				timeoutMs,
-			);
+			const timer = setTimeout(() => fail(TIMED_OUT), timeoutMs);
 			const watch = setInterval(() => {
 				if (reader.memory() > maxMemory)
 					fail("This file needs too much memory to read.");
@@ -113,7 +115,7 @@ export function createReader({
 			try {
 				reader.send({ ...job, id });
 			} catch {
-				fail("The reader stopped on this file.");
+				fail(STOPPED_ON_FILE);
 			}
 		});
 	}
@@ -130,7 +132,7 @@ export function createReader({
 				() => {},
 				() => {},
 			);
-			return next.catch(() => ({ error: "The reader could not start." }));
+			return next.catch(() => ({ error: NOT_STARTED }));
 		},
 		/** Ends the read under way and any waiting, and stops the process. */
 		close() {

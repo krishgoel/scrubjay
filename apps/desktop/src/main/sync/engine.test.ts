@@ -15,6 +15,7 @@ import { importedRecord, type SourceEvent } from "@scrubjay/core";
 import { UserError } from "../bridge.ts";
 import { createEngine, type EngineOptions } from "./engine.ts";
 import { type Item, list, roots } from "./files.ts";
+import { NOT_STARTED, STOPPED_ON_FILE, TIMED_OUT } from "./reader.ts";
 import { openState } from "./state.ts";
 import { fakeDatabase } from "./testing/database.ts";
 
@@ -245,4 +246,76 @@ test("lists each source's own files, and enters no linked folder", async () => {
 		items: [],
 		unreadable: 0,
 	});
+});
+
+test("a file that changes while it is read is read again", async () => {
+	const held = setup(["a"], {
+		read: async ({ path: name }) => {
+			held.reads.push(name);
+			held.files.set(name, "2");
+			return { events: [event(name)] };
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	await held.engine.sync("codex");
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a", "a"]);
+});
+
+test.each([TIMED_OUT, STOPPED_ON_FILE, NOT_STARTED])(
+	"%s is tried again later, with growing gaps",
+	async (error) => {
+		let ok = false;
+		let reads = 0;
+		const held = setup(["a"], {
+			read: async ({ path: name }) => {
+				reads++;
+				return ok ? { events: [event(name)] } : { error };
+			},
+		});
+		await held.on();
+		const pass = async (after: number) => {
+			held.clock.at += after;
+			const before = reads;
+			await held.engine.sync("codex");
+			return reads > before;
+		};
+		expect(await pass(0)).toBe(true);
+		expect(held.lastError()).toBe("Files with something not saved: 1.");
+		expect(await pass(29_000)).toBe(false);
+		expect(await pass(1000)).toBe(true);
+		expect(await pass(59_000)).toBe(false);
+		ok = true;
+		expect(await pass(1000)).toBe(true);
+		expect(held.saved()).toEqual(["codex/a"]);
+		expect(held.lastError()).toBeNull();
+	},
+);
+
+test("a stopped reader is given the file once more at once", async () => {
+	let reads = 0;
+	const held = setup(["a"], {
+		read: async ({ path: name }) =>
+			++reads === 1 ? { error: STOPPED_ON_FILE } : { events: [event(name)] },
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect([reads, held.saved(), held.lastError()]).toEqual([
+		2,
+		["codex/a"],
+		null,
+	]);
+});
+
+test("what a parser could not read counts, though the rest is saved", async () => {
+	const held = setup(["a"], {
+		read: async ({ path: name }) => ({
+			events: [event(name), { type: "failed", reason: "notes.md" }],
+		}),
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.saved()).toEqual(["codex/a"]);
+	expect(held.lastError()).toBe("Files with something not saved: 1.");
 });

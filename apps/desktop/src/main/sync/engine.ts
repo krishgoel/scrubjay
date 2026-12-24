@@ -8,13 +8,20 @@ import type {
 import { UserError } from "../bridge.ts";
 import { type Listing, WATCHED, type Watched } from "./files.ts";
 import type { Job } from "./protocol.ts";
-import type { Read } from "./reader.ts";
+import {
+	NOT_STARTED,
+	type Read,
+	STOPPED_ON_FILE,
+	TIMED_OUT,
+} from "./reader.ts";
 import { type Call, type Memory, send } from "./send.ts";
 import type { openState, SourceState } from "./state.ts";
 
 const FIRST_GAP = 30_000;
 const LONGEST_GAP = 1_800_000;
+const LONGEST_FILE_GAP = 21_600_000;
 const SAVE_EVERY = 2000;
+const MAY_PASS = [TIMED_OUT, STOPPED_ON_FILE, NOT_STARTED];
 
 export interface EngineOptions {
 	state: ReturnType<typeof openState>;
@@ -65,18 +72,30 @@ export function createEngine({
 		for (const { path, stamp } of items) {
 			if (halted()) return;
 			const known = source.files[path];
-			if (known?.stamp === stamp && !(asked && known.failed)) continue;
-			const result = await read({ source: kind, root, path });
+			const same = known?.stamp === stamp ? known : undefined;
+			const due = same?.retry && now() >= same.retry.at;
+			if (same && !due && !(asked && same.failed)) continue;
+			const job = { source: kind, root, path };
+			let result = await read(job);
+			// It may have died while idle, which says nothing about this file.
+			if ("error" in result && result.error === STOPPED_ON_FILE && !halted())
+				result = await read(job);
 			// Stopped while reading: that says nothing about the file.
 			if (halted()) return;
 			// Zod types an absent field as possibly `undefined`; it is the same.
 			const before = (known?.memory ?? { records: {} }) as Memory;
 			if ("error" in result) {
+				const gap = same?.retry
+					? Math.min(same.retry.gap * 2, LONGEST_FILE_GAP)
+					: FIRST_GAP;
 				source.files[path] = {
 					stamp,
 					memory: before,
 					failed: true,
 					misplaced: 0,
+					...(MAY_PASS.includes(result.error) && {
+						retry: { gap, at: now() + gap },
+					}),
 				};
 			} else {
 				const records: ImportedRecord[] = [];
@@ -89,7 +108,9 @@ export function createEngine({
 				source.files[path] = {
 					stamp,
 					memory: sent.memory,
-					failed: sent.refused > 0,
+					failed:
+						sent.refused > 0 ||
+						result.events.some((event) => event.type === "failed"),
 					misplaced: sent.misplaced,
 				};
 				if (sent.saved) changed();
