@@ -10,7 +10,7 @@ import {
 	stillWanted,
 } from "./openai.ts";
 import { SignedOut } from "./signed-out.ts";
-import type { Secrets, Store, Tokens } from "./store.ts";
+import type { Parked, Secrets, Store, Tokens } from "./store.ts";
 import { type Config, createServerAuth } from "./supabase.ts";
 
 /**
@@ -48,7 +48,7 @@ export function createAccount(options: {
 	onChange: (state: State) => void;
 }) {
 	const { provider, store, config } = options;
-	const openai = createOpenAI(provider);
+	const openai = createOpenAI(provider, giveUp);
 	const server = config && createServerAuth(config);
 	let current: Secrets | null = store.load();
 	/** The sign-in under way in the browser, if any. */
@@ -81,14 +81,37 @@ export function createAccount(options: {
 		changed();
 	}
 
-	/** Gives up whatever an attempt or a late renewal was issued. */
-	async function drop(
-		clientId: string,
-		half: Half,
-		tokens: Tokens,
-	): Promise<void> {
-		if (half === "openai") await openai.revoke(clientId, tokens.refreshToken);
-		else await server?.logout(tokens.accessToken).catch(() => {});
+	/** Revokes both halves. False if either went unconfirmed. */
+	async function revoke(grant: Parked) {
+		const done = await Promise.all([
+			!grant.openai || openai.revoke(grant.clientId, grant.openai.refreshToken),
+			!grant.server || (server?.end(grant.server) ?? false),
+		]);
+		return done.every(Boolean);
+	}
+
+	/**
+	 * Gives up what was issued and won't be used. It is written down first, so a
+	 * quit or a lost connection doesn't leave it alive.
+	 */
+	async function drop(grant: Parked) {
+		let discard = () => {};
+		try {
+			discard = store.park(grant);
+		} catch {
+			// Nothing can be saved, so this try is the only one.
+		}
+		if (await revoke(grant)) discard();
+	}
+
+	/** `drop` for an OpenAI grant that never became part of a sign-in. */
+	function giveUp(clientId: string, refreshToken: string) {
+		return drop({
+			clientId,
+			email: "",
+			openai: { accessToken: "", refreshToken, expiresAt: 0 },
+			server: null,
+		});
 	}
 
 	async function renew(session: Secrets, half: Half) {
@@ -98,7 +121,8 @@ export function createAccount(options: {
 				? await openai.refresh(session.clientId, held.refreshToken)
 				: await server?.refresh(held.refreshToken);
 		if (current !== session) {
-			if (next) await drop(session.clientId, half, next);
+			if (next)
+				await drop({ ...session, openai: null, server: null, [half]: next });
 			throw new SignedOut();
 		}
 		if (!next) {
@@ -147,6 +171,7 @@ export function createAccount(options: {
 			onRegistered: (clientId) =>
 				store.register({ ...store.registration(), clientId }),
 			openBrowser: options.openBrowser,
+			giveUp,
 			signal,
 		});
 		let issued: Tokens | undefined;
@@ -174,12 +199,22 @@ export function createAccount(options: {
 				server: reply.tokens,
 			};
 			store.register({ hostId, clientId, subject });
+			// A file that couldn't be opened still has to be revoked, not replaced.
+			store.retire();
 			store.save(session);
 			current = session;
 		} catch (failure) {
 			// Only what this attempt received: nothing else is touched.
-			if (issued) await drop(grant.clientId, "server", issued);
-			await openai.revoke(grant.clientId, grant.refreshToken);
+			await drop({
+				clientId: grant.clientId,
+				email: grant.email,
+				openai: {
+					accessToken: grant.accessToken,
+					refreshToken: grant.refreshToken,
+					expiresAt: grant.expiresAt,
+				},
+				server: issued ?? null,
+			});
 			throw failure;
 		}
 		changed();
@@ -217,7 +252,6 @@ export function createAccount(options: {
 			if (current !== session) throw new SignedOut();
 		};
 		async function ask(accessToken: string) {
-			stillCurrent();
 			const headers = new Headers(init.headers);
 			headers.set("apikey", config?.key ?? "");
 			headers.set("authorization", `Bearer ${accessToken}`);
@@ -257,10 +291,6 @@ export function createAccount(options: {
 		async accessToken(rejected?: string) {
 			if (!current) throw new SignedOut();
 			return token(current, "openai", rejected);
-		},
-		/** For when the app quits. */
-		dispose() {
-			attempt?.abort();
 		},
 	};
 }

@@ -29,6 +29,8 @@ export async function standInOpenAI() {
 		tokenRequests: [] as URLSearchParams[],
 		revoked: [] as string[],
 		revokeStatus: 200,
+		/** Answer the token address with a redirect to one that would work. */
+		redirect: false,
 		/** A field the next token replies lack. */
 		omit: null as string | null,
 	};
@@ -44,7 +46,13 @@ export async function standInOpenAI() {
 				state.revoked.push(body.get("token") ?? "");
 				return new Response(null, { status: state.revokeStatus });
 			}
-			if (path !== "/token") return new Response(null, { status: 404 });
+			if (path === "/token" && state.redirect)
+				return new Response(null, {
+					status: 307,
+					headers: { location: "/moved" },
+				});
+			if (path !== "/token" && path !== "/moved")
+				return new Response(null, { status: 404 });
 			state.tokenRequests.push(body);
 			const refused = (error: string | object) =>
 				Response.json(typeof error === "string" ? { error } : error, {

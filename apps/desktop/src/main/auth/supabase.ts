@@ -11,6 +11,8 @@ const session = z.object({
 	expires_in: z.number().positive(),
 });
 const failure = z.object({ msg: z.string() });
+/** Only the auth server names an error. A gateway refusing the key does not. */
+const coded = z.object({ error_code: z.string() });
 
 const toTokens = (body: unknown) => {
 	const { access_token, refresh_token, expires_in } = session.parse(body);
@@ -35,6 +37,22 @@ export function createServerAuth({ url, key }: Config) {
 			signal: AbortSignal.timeout(30_000),
 		});
 
+	/** New tokens, or null when this session is over. */
+	async function refresh(refreshToken: string) {
+		const response = await post("token?grant_type=refresh_token", {
+			refresh_token: refreshToken,
+		});
+		const body: unknown = await response.json().catch(() => null);
+		if (response.ok) return toTokens(body);
+		// Anything but the server's own refusal counts as not reaching it.
+		if ([400, 401, 403].includes(response.status))
+			if (coded.safeParse(body).success) return null;
+		throw new UserError("Couldn't reach your server. Try again.");
+	}
+	/** Ends this session on the server, and no other. */
+	const logout = (accessToken: string) =>
+		post("logout?scope=local", {}, accessToken);
+
 	return {
 		/** A session for this ID token and its raw nonce, or why not. */
 		async signIn(idToken: string, nonce: string) {
@@ -44,26 +62,34 @@ export function createServerAuth({ url, key }: Config) {
 				nonce,
 			});
 			const body: unknown = await response.json().catch(() => null);
-			if (response.ok) return { tokens: toTokens(body) };
-			const said = failure.safeParse(body);
-			return {
-				status: response.status,
-				message: said.success ? said.data.msg : "",
-			};
+			if (!response.ok) {
+				const said = failure.safeParse(body);
+				return {
+					status: response.status,
+					message: said.success ? said.data.msg : "",
+				};
+			}
+			if (session.safeParse(body).success) return { tokens: toTokens(body) };
+			// A session was opened that can't be used, so close it.
+			const opened = session.pick({ access_token: true }).safeParse(body);
+			if (opened.success)
+				await logout(opened.data.access_token).catch(() => {});
+			throw new UserError("Your server's answer wasn't understood. Try again.");
 		},
-		/** New tokens, or null when this session is over. */
-		async refresh(refreshToken: string) {
-			const response = await post("token?grant_type=refresh_token", {
-				refresh_token: refreshToken,
-			});
-			if ([400, 401, 403].includes(response.status)) return null;
-			if (!response.ok)
-				throw new UserError("Couldn't reach your server. Try again.");
-			return toTokens(await response.json());
+		refresh,
+		/** For signing out: false if the server never confirmed it. */
+		async end(held: { accessToken: string; refreshToken: string }) {
+			try {
+				const first = await logout(held.accessToken);
+				if (first.ok) return true;
+				if (![401, 403].includes(first.status)) return false;
+				// The access token ran out: renew once to have one to sign out with.
+				const next = await refresh(held.refreshToken);
+				return !next || (await logout(next.accessToken)).ok;
+			} catch {
+				return false;
+			}
 		},
-		/** Ends this session on the server, and no other. */
-		logout: (accessToken: string) =>
-			post("logout?scope=local", {}, accessToken),
 	};
 }
 export type ServerAuth = ReturnType<typeof createServerAuth>;
