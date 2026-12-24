@@ -89,6 +89,11 @@ export const taskStarted = z.looseObject({
 });
 
 const tool = z.literal("get_pending");
+/** Comments and strings, where a call is only written about. */
+const QUOTED =
+	/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"?|'[^'\\\n]*(?:\\[\s\S][^'\\\n]*)*'?|`[^`\\]*(?:\\[\s\S][^`\\]*)*`?/g;
+const calls = (script: string) =>
+	/\btools\.\w+__get_pending\s*\(/.test(script.replace(QUOTED, " "));
 /** The ways a rollout records a call for the routine's work. */
 export const routineCall = z.union([
 	z.looseObject({
@@ -104,7 +109,7 @@ export const routineCall = z.union([
 	z.looseObject({
 		type: z.literal("custom_tool_call"),
 		name: z.literal("exec"),
-		input: z.string().regex(/\btools\.\w+__get_pending\s*\(/),
+		input: z.string().refine(calls),
 	}),
 	z.looseObject({
 		type: z.literal("mcp_tool_call_end"),

@@ -98,11 +98,15 @@ function* read(
 /** Whether a reply calls for the routine's work. */
 const fetches = (body: z.infer<typeof content>) =>
 	typeof body !== "string" &&
-	body.some(
-		(block) =>
+	body.some((block) => {
+		// The name comes from the file and need not be a string.
+		const { name } = block as { name?: unknown };
+		return (
 			block.type === "tool_use" &&
-			MCP_ROUTINE_TOOL.test(String((block as { name?: unknown }).name ?? "")),
-	);
+			typeof name === "string" &&
+			MCP_ROUTINE_TOOL.test(name)
+		);
+	});
 
 /** Why a whole line is nothing anyone said, if it is not. */
 function left(line: z.infer<typeof messageLine>): string | undefined {

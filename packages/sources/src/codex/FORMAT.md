@@ -32,7 +32,7 @@ They are imported like any other session. A copy of a Claude Code session theref
 
 Two files can carry the same `payload.id` with different messages. Both yield a record with that id, so whatever saves records must add to the parts already there, not replace them.
 
-A session is the daily routine's (origin `routine`) when both are true: core's `ROUTINE_MARKER` is on a line of its own in something sent to the model up to the person's first words, and the session called Scrubjay's `get_pending`. The call is a `function_call` (`get_pending` with a `namespace`, or `mcp__<server>__get_pending`), `tools.<server>__get_pending(` inside an `exec` script, an `mcp_tool_call_end` or completed `McpToolCall` event, or a copied call, under any server name. Pasting the prompt is therefore not enough. Anything typed inside a routine run stays with the routine.
+A session is the daily routine's (origin `routine`) when both are true: core's `ROUTINE_MARKER` is on a line of its own in something sent to the model up to the person's first words, and the session called Scrubjay's `get_pending`. The call is a `function_call` (`get_pending` with a `namespace`, or `mcp__<server>__get_pending`), `tools.<server>__get_pending(` in the code of an `exec` script (not in a comment or string), an `mcp_tool_call_end` or completed `McpToolCall` event, or a copied call, under any server name. Pasting the prompt is therefore not enough. Anything typed inside a routine run stays with the routine.
 
 Not confirmed: how a real scheduled task stores its first message, and its call.
 

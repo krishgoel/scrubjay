@@ -490,3 +490,13 @@ test.each([
 ])("the session stays the person's when %s", (_name, lines) => {
 	expect(originOf(...lines)).toBe("main");
 });
+
+test("a tool name that is no string costs nothing", () => {
+	const odd = line("call", null, {
+		type: "assistant",
+		message: {
+			content: [{ type: "tool_use", id: "c", name: { toString: null } }],
+		},
+	});
+	expect(originOf(line("1", "hello"), odd)).toBe("main");
+});

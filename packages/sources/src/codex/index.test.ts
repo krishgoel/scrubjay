@@ -419,6 +419,12 @@ test.each([
 	["a call by its full name", call("mcp__scrubjay__get_pending")],
 	["code", exec("await tools.mcp__scrubjay__get_pending({limit: 10})")],
 	[
+		"code with strings and comments around it",
+		exec(
+			"// it's first\nconst u = 'http://x'; /* ` */\nawait tools.mcp__scrubjay__get_pending({})",
+		),
+	],
+	[
 		"a finished call",
 		event({
 			type: "mcp_tool_call_end",
@@ -449,6 +455,17 @@ test.each([
 	["another tool ran", [sent(prompt), call("mcp__scrubjay__search")]],
 	["a tool only shares the name", [sent(prompt), call("get_pending")]],
 	["code only names it", [sent(prompt), exec("// get_pending is first")]],
+	...[
+		'console.log("tools.mcp__scrubjay__get_pending({})")',
+		"text('await tools.mcp__scrubjay__get_pending({})')",
+		"const sample = `\ntools.mcp__scrubjay__get_pending({})\n`;",
+		"// await tools.mcp__scrubjay__get_pending({})",
+		"/* tools.mcp__scrubjay__get_pending({})",
+		'apply("say \\"tools.mcp__scrubjay__get_pending({})\\"")',
+	].map((code): [string, string[]] => [
+		`code only quotes the call: ${code}`,
+		[sent(prompt), exec(code)],
+	]),
 	[
 		"a reply names it",
 		[sent(prompt), reply("call mcp__scrubjay__get_pending", { id: "m" })],
@@ -466,6 +483,9 @@ test("long routine-shaped text cannot stall the search", () => {
 		sent(`${" ".repeat(500_000)}x\n${"\n ".repeat(200_000)}`),
 		exec("tools.a__get_pending ".repeat(40_000)),
 		exec(`tools.${"a__".repeat(100_000)}`),
+		...['"', "'", "`", "/*", "//", '"\\'].map((open) =>
+			exec(open.repeat(100_000)),
+		),
 	);
 	expect(performance.now() - start).toBeLessThan(2000);
 });
