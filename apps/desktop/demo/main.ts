@@ -22,28 +22,12 @@ import {
 	registerAppScheme,
 	spendInput,
 } from "../src/main/windows.ts";
+import { around } from "./dates.ts";
 
 // Its own folder, so a real Scrubjay can be running and is never touched.
 const profile = mkdtempSync(join(tmpdir(), "scrubjay-demo-"));
 app.setPath("userData", profile);
 app.on("quit", () => rmSync(profile, { recursive: true, force: true }));
-
-// The sample data was written around this day; show it as around today.
-const DAY = 86_400_000;
-const moved =
-	(Math.floor(Date.now() / DAY) - Date.parse("2026-03-06") / DAY) * DAY;
-const redate = <T>(value: T): T =>
-	JSON.parse(JSON.stringify(value), (_, text) => {
-		// The daily note is titled with its day.
-		if (text === "6 March")
-			return new Date(Date.parse("2026-03-06") + moved).toLocaleDateString(
-				"en-GB",
-				{ day: "numeric", month: "long" },
-			);
-		if (!/^2026-\d\d-\d\d(T[\d:.]+Z)?$/.test(text)) return text;
-		const iso = new Date(Date.parse(text) + moved).toISOString();
-		return text.length === 10 ? iso.slice(0, 10) : iso;
-	});
 
 // Beside the traffic lights in the window; above the search box in the narrow panel.
 const LABEL = `body::after { content: "Sample data"; position: fixed; left: 92px;
@@ -74,15 +58,15 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
-	const sample = sampleClient("ready");
+	const sample = sampleClient("ready", 0, around(new Date()));
 	for (const name of Object.keys(
 		desktopEvents,
 	) as (keyof typeof desktopEvents)[])
-		sample.on(name, (event) => windows.emit(name, redate(event)));
+		sample.on(name, (event) => windows.emit(name, event));
 	const handlers: Handlers = Object.fromEntries(
 		(Object.keys(desktopContract) as DesktopCall[]).map((name) => [
 			name,
-			async (input: never) => redate(await sample.call(name, input)),
+			(input: never) => sample.call(name, input),
 		]),
 	);
 	handlers["app.openWindow"] = async () => {

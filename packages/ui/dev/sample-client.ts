@@ -12,8 +12,8 @@ type Handlers = {
 const PAGE = 100;
 
 /** The sample records, followed by as many older invented ones as `rows` asks for. */
-function timeline(rows: number) {
-	const base = [...sample.records].sort(
+function timeline(data: typeof sample, rows: number) {
+	const base = [...data.records].sort(
 		(a, b) => Date.parse(b.started_at) - Date.parse(a.started_at),
 	);
 	const oldest = Date.parse("2026-03-01T12:00:00Z");
@@ -32,10 +32,19 @@ function timeline(rows: number) {
 
 type Emit = (name: string, event: object) => void;
 
-function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
-	const records = empty ? [] : timeline(rows);
-	const memories = empty ? [] : structuredClone(sample.memories);
-	const notes = empty ? [] : structuredClone(sample.notes);
+/** Changes the invented data before anything sees it; `bun run demo` moves its dates. */
+type Prepare = <T>(value: T) => T;
+
+function handlers(
+	empty: boolean,
+	rows: number,
+	emit: Emit,
+	prepare: Prepare,
+): Handlers {
+	const data = prepare(sample);
+	const records = empty ? [] : timeline(data, rows);
+	const memories = empty ? [] : structuredClone(data.memories);
+	const notes = empty ? [] : structuredClone(data.notes);
 	const find = (id: string) => {
 		const memory = memories.find((m) => m.id === id);
 		if (!memory) throw new Error("No such memory");
@@ -50,7 +59,7 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 		emit("data.changed", {});
 		return { memory: { ...fields, updated_at } };
 	};
-	let sources = empty ? [] : structuredClone(sample.sources);
+	let sources = empty ? [] : structuredClone(data.sources);
 	let requests = empty
 		? []
 		: [
@@ -66,8 +75,10 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 				{
 					clientId: "client_1",
 					name: "Notebook Helper",
-					firstCallAt: "2026-03-05T10:00:00Z",
-					lastCallAt: "2026-03-06T09:20:00Z",
+					...prepare({
+						firstCallAt: "2026-03-05T10:00:00Z",
+						lastCallAt: "2026-03-06T09:20:00Z",
+					}),
 				},
 			];
 	let settings = { openAtLogin: true, searchShortcut: null };
@@ -87,7 +98,11 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 			saved(() => {
 				sources = sources.map((s) =>
 					s.kind === kind
-						? { ...s, lastError: null, lastSyncedAt: "2026-03-06T09:32:00Z" }
+						? {
+								...s,
+								lastError: null,
+								...prepare({ lastSyncedAt: "2026-03-06T09:32:00Z" }),
+							}
 						: s,
 				);
 			}),
@@ -193,7 +208,7 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 			if (!old) throw new Error("No such version");
 			return change(id, { statement: old.statement, status: old.status });
 		},
-		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
+		"projects.list": () => ({ projects: empty ? [] : data.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
 				.filter((note) => !kind || note.kind === kind)
@@ -226,12 +241,16 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 const ANSWER =
 	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
 
-export function sampleClient(state: SampleState, rows = 0): Client {
+export function sampleClient(
+	state: SampleState,
+	rows = 0,
+	prepare: Prepare = (value) => value,
+): Client {
 	const listeners = new Map<string, Set<(event: never) => void>>();
 	const emit = (name: string, event: object) => {
 		for (const listener of listeners.get(name) ?? []) listener(event as never);
 	};
-	const table = handlers(state === "empty", rows, emit);
+	const table = handlers(state === "empty", rows, emit, prepare);
 	/** A pretend answer, a word at a time. */
 	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
 	table["ask.start"] = () => {
