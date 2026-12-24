@@ -19,6 +19,14 @@ const client = sampleClient(
 // ?broken=empty|error: a record comes back with nothing, or reading it, Ask and saving fail.
 const broken = params.get("broken");
 const call = client.call;
+// ?slow=ms holds back forgetting, to see what can happen meanwhile.
+const slow = Number(params.get("slow"));
+if (slow)
+	client.call = async (name, input) => {
+		if (name === "memories.forget")
+			await new Promise((done) => setTimeout(done, slow));
+		return call(name, input);
+	};
 if (broken)
 	client.call = async (name, input) => {
 		const fails = ["record.get", "ask.start", "memories.save", "notes.save"];
