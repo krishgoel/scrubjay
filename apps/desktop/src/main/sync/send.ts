@@ -128,7 +128,14 @@ export async function send(
 	kind: SourceKind,
 	file: { records: ImportedRecord[]; notes: ImportedNote[] },
 	before: Memory = { records: {} },
-): Promise<{ memory: Memory; refused: number; saved: boolean }> {
+): Promise<{
+	memory: Memory;
+	/** Records and notes the database would not take. */
+	refused: number;
+	/** Records saved with a message after ones it belongs before. */
+	misplaced: number;
+	saved: boolean;
+}> {
 	const held = await stored(
 		call,
 		kind,
@@ -138,6 +145,7 @@ export async function send(
 	const sending = new Map<string, Sent>();
 	const units: ImportedRecord[] = [];
 	let refused = 0;
+	const unordered = new Set<string>();
 
 	for (const record of file.records) {
 		const id = record.externalId;
@@ -170,6 +178,15 @@ export async function send(
 		});
 		if (whole) units.push(record);
 		else {
+			// New parts are appended: nothing puts one before those stored.
+			const stored = record.parts.map(
+				(p) => there?.[p.externalId] !== undefined,
+			);
+			if (
+				stored.indexOf(false) >= 0 &&
+				stored.indexOf(false) < stored.lastIndexOf(true)
+			)
+				unordered.add(id);
 			const changed = record.parts.filter(
 				(part) => !same(part) || sent?.parts?.[part.externalId] !== look(part),
 			);
@@ -209,6 +226,7 @@ export async function send(
 	return {
 		memory,
 		refused: refused + unsaved,
+		misplaced: [...unordered].filter((id) => !failed.has(id)).length,
 		saved: units.length > 0 || (!!notes && notes !== before.notes),
 	};
 }

@@ -89,6 +89,7 @@ export function fakeDatabase() {
 		refuse(Buffer.byteLength(JSON.stringify([batch, pages])) > 8_000_000);
 		// One transaction: nothing of a refused batch stays.
 		const before = structuredClone(records);
+		const beforeNotes = new Map(notes);
 		try {
 			for (const record of batch) save(kind, record);
 			for (const note of pages) {
@@ -98,6 +99,8 @@ export function fakeDatabase() {
 		} catch (error) {
 			records.clear();
 			for (const [key, record] of before) records.set(key, record);
+			notes.clear();
+			for (const [key, note] of beforeNotes) notes.set(key, note);
 			throw error;
 		}
 		calls.push({ records: batch.length, parts, notes: pages.length });

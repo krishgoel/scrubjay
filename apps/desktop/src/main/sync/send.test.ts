@@ -109,6 +109,39 @@ test("a long conversation sends a changed speaker and a changed text", async () 
 	expect(db.read("codex", "a")[2400]?.text).toBe("changed");
 });
 
+// The database can only append to a conversation too long to send whole.
+test("a message that belongs earlier is saved, and reported as misplaced", async () => {
+	const db = fakeDatabase();
+	const parts = many(2500, 1);
+	const first = await send(db.call, "codex", file(record("a", parts)));
+	const earlier = file(record("a", [part(0), ...parts]));
+	for (const memory of [first.memory, undefined]) {
+		const sent = await send(db.call, "codex", earlier, memory);
+		expect(texts(db, "a").at(-1)).toBe("p0");
+		expect(sent.misplaced).toBe(memory ? 1 : 0);
+	}
+});
+
+test("messages added at the end are not misplaced", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(record("a", many(2500))));
+	const more = file(record("a", many(2503)));
+	expect((await send(db.call, "codex", more, first.memory)).misplaced).toBe(0);
+	// Another file of the same conversation is appended, as it should be.
+	const other = file(record("a", many(2100, 9000)));
+	expect((await send(db.call, "codex", other)).misplaced).toBe(0);
+});
+
+test("a refused call leaves no note behind in the fake either", async () => {
+	const db = fakeDatabase();
+	db.state.poison.add("o");
+	const notes = [note("n", "x"), note("o", "y")];
+	await expect(
+		db.call("import_records", { source_kind: "codex", records: [], notes }),
+	).rejects.toThrow();
+	expect(db.notes.size).toBe(0);
+});
+
 test("a meeting goes whole in one call, or not at all", async () => {
 	const db = fakeDatabase();
 	await send(db.call, "codex", file(record("a"), meeting(many(5000))));
