@@ -73,14 +73,6 @@ export function createAccount(options: {
 		}
 	}
 
-	/** Forgets the sign-in here. */
-	function end() {
-		current = null;
-		unsaved = false;
-		store.retire();
-		changed();
-	}
-
 	/** Revokes both halves. False if either went unconfirmed. */
 	async function revoke(grant: Parked) {
 		const done = await Promise.all([
@@ -112,6 +104,38 @@ export function createAccount(options: {
 			openai: { accessToken: "", refreshToken, expiresAt: 0 },
 			server: null,
 		});
+	}
+
+	/**
+	 * Signs out: forget, move the secrets aside, tell the windows, and only then
+	 * go to the network. What was given up stays on disk until both confirm.
+	 */
+	function end() {
+		const session = current;
+		// The file may be behind memory.
+		if (session && unsaved) keep(session);
+		const behind = unsaved;
+		current = null;
+		unsaved = false;
+		const { removed, discard } = store.retire();
+		let parked = () => {};
+		if (session && (behind || !discard))
+			try {
+				parked = store.park(session);
+			} catch {
+				// Nothing can be saved, so this try is the only one.
+			}
+		changed();
+		const revoked = (async () => {
+			// A file that couldn't be opened stays, to be revoked at a later start.
+			const confirmed = session ? await revoke(session) : !discard;
+			if (confirmed) {
+				discard?.();
+				parked();
+			}
+			return confirmed;
+		})();
+		return { removed, revoked };
 	}
 
 	// What a quit or a lost connection left to be revoked.
@@ -292,6 +316,15 @@ export function createAccount(options: {
 			attempt?.abort();
 		},
 		send,
+		/**
+		 * `revoked` is false if OpenAI or the server never confirmed it.
+		 * `removed` is false if the sign-in is still saved on this Mac.
+		 */
+		async signOut() {
+			attempt?.abort();
+			const { removed, revoked } = end();
+			return { removed, revoked: await revoked };
+		},
 		/**
 		 * A current OpenAI access token, for main's own requests. Pass the one
 		 * OpenAI just answered 401 to, to have it renewed.
