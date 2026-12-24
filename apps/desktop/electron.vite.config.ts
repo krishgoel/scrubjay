@@ -4,7 +4,18 @@ import { defineConfig } from "electron-vite";
 
 // Everything is bundled, so the built app carries no node_modules.
 export default defineConfig({
-	main: { build: { externalizeDeps: false } },
+	main: {
+		build: {
+			externalizeDeps: false,
+			rollupOptions: {
+				// The second entry is the utility process that reads files.
+				input: {
+					index: "src/main/index.ts",
+					reader: "src/main/sync/worker.ts",
+				},
+			},
+		},
+	},
 	preload: {
 		build: {
 			externalizeDeps: false,

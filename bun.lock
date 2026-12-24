@@ -15,6 +15,7 @@
       "version": "0.1.0",
       "devDependencies": {
         "@scrubjay/core": "workspace:*",
+        "@scrubjay/sources": "workspace:*",
         "@tailwindcss/vite": "4.3.5",
         "@types/bun": "1.5.0",
         "@types/react": "19.3.4",
