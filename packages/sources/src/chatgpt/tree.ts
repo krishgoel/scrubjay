@@ -22,10 +22,6 @@ export function nodes(mapping: object) {
 const parentOf = (node: Node | undefined) =>
 	typeof node?.parent === "string" ? node.parent : undefined;
 
-/** True when a node names a parent that is not there to follow. */
-const dangles = (tree: Map<string, Node>, node: Node) =>
-	node.parent != null && !tree.has(parentOf(node) ?? "");
-
 /** The chain of parents ending at `leaf`, oldest first; null if too long. */
 function chain(tree: Map<string, Node>, leaf: string): string[] | null {
 	const seen = new Set<string>();
@@ -38,23 +34,43 @@ function chain(tree: Map<string, Node>, leaf: string): string[] | null {
 	return [...seen].reverse();
 }
 
-/** The spoken messages that no other follows, and whether a link is broken. */
+/** The spoken messages that no other follows. */
 function leaves(tree: Map<string, Node>, spoken: (id: string) => boolean) {
 	const followed = new Set<string>();
-	let broken = false;
 	for (const [start, node] of tree) {
 		if (!spoken(start)) continue;
-		broken ||= dangles(tree, node);
 		let id = parentOf(node);
 		while (id && !followed.has(id)) {
 			followed.add(id);
-			const above = tree.get(id);
-			if (above) broken ||= dangles(tree, above);
-			id = parentOf(above);
+			id = parentOf(tree.get(id));
 		}
 	}
-	const ids = [...tree.keys()].filter((id) => spoken(id) && !followed.has(id));
-	return { ids, broken };
+	return [...tree.keys()].filter((id) => spoken(id) && !followed.has(id));
+}
+
+/**
+ * Where a node's chain of parents ends: at a parent that is missing, or else at
+ * a node. Messages that end at the same place hang together.
+ */
+function anchors(tree: Map<string, Node>) {
+	const known = new Map<string, string>();
+	return (start: string) => {
+		const walked = new Set<string>();
+		let id = start;
+		let end = known.get(id);
+		while (!end) {
+			walked.add(id);
+			const parent = parentOf(tree.get(id));
+			if (parent && !tree.has(parent)) end = `missing:${parent}`;
+			else if (!parent || walked.has(parent)) end = `node:${id}`;
+			else {
+				id = parent;
+				end = known.get(id);
+			}
+		}
+		for (const step of walked) known.set(step, end);
+		return end;
+	};
 }
 
 /** The newest; the last listed when any of them has no time. */
@@ -65,23 +81,41 @@ function newest(ids: string[], time: (id: string) => number) {
 	return best;
 }
 
-/** Every message by time; one without stays after the one listed before it. */
+/**
+ * Every message by time, but never before what it answers. One without a time
+ * stays after the one listed before it.
+ */
 function everything(tree: Map<string, Node>, time: (id: string) => number) {
 	let last = 0;
-	return [...tree]
+	const byTime = [...tree]
 		.filter(([, node]) => node.message)
 		.map(([id]) => {
 			last = time(id) || last;
 			return { id, at: last };
 		})
-		.sort((a, b) => a.at - b.at)
-		.map(({ id }) => id);
+		.sort((a, b) => a.at - b.at);
+	const done = new Set<string>();
+	const ordered: string[] = [];
+	for (const { id: start } of byTime) {
+		const above: string[] = [];
+		let id: string | undefined = start;
+		while (id && tree.has(id) && !done.has(id)) {
+			done.add(id);
+			above.push(id);
+			id = parentOf(tree.get(id));
+		}
+		for (const each of above.reverse())
+			if (tree.get(each)?.message) ordered.push(each);
+	}
+	return ordered;
 }
 
 /**
  * The branch the user last saw. Without a usable `current_node`, the one ending
- * in the newest message. Where a link is broken the branch cannot be told, so
- * every message is taken and `broken` is set. null when a chain is too long.
+ * in the newest message. Where some messages do not hang from the top of that
+ * branch, a link is broken and the branch cannot be told, so every message is
+ * taken and `broken` is set. A chat that only lost its root keeps its branch.
+ * null when a chain is too long.
  */
 export function branch(
 	tree: Map<string, Node>,
@@ -90,20 +124,17 @@ export function branch(
 	spoken: (id: string) => boolean,
 ): { path: string[]; broken: boolean } | null {
 	let path = current && tree.has(current) ? chain(tree, current) : [];
-	let broken = false;
 	if (path && !path.some(spoken)) {
-		const found = leaves(tree, spoken);
-		const leaf = newest(found.ids, time);
-		if (leaf) {
-			path = chain(tree, leaf);
-			broken = found.broken;
-		}
+		const leaf = newest(leaves(tree, spoken), time);
+		if (leaf) path = chain(tree, leaf);
 	}
 	if (!path) return null;
+	const said = [...tree.keys()].filter(spoken);
 	// With nothing said by either side, take each message so it is accounted for.
-	if (!path.length && ![...tree.keys()].some(spoken))
+	if (!path.length && !said.length)
 		return { path: everything(tree, time), broken: false };
-	const [first] = path;
-	broken ||= !!first && tree.get(first)?.parent != null;
+	const [top] = path;
+	const anchor = anchors(tree);
+	const broken = !!top && said.some((id) => anchor(id) !== anchor(top));
 	return { path: broken ? everything(tree, time) : path, broken };
 }
