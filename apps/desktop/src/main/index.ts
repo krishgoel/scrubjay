@@ -54,7 +54,10 @@ async function start() {
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
 		bridge(
-			{ ...senderOf(event), spendInput: () => spendInput(event.sender) },
+			{
+				...senderOf(event),
+				spendInput: (space: boolean) => spendInput(event.sender, space),
+			},
 			name,
 			input,
 		),

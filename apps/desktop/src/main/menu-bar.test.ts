@@ -1,7 +1,14 @@
-import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type DesktopCall, sourceKind } from "@scrubjay/core";
 import { createBridge, type Handlers } from "./bridge.ts";
 import { setPaused } from "./pause.ts";
@@ -9,6 +16,11 @@ import { createSettings } from "./settings.ts";
 
 const SHORTCUT = "Command+Shift+J";
 const off = { openAtLogin: false, searchShortcut: null };
+const folders: string[] = [];
+afterEach(async () => {
+	for (const folder of folders.splice(0))
+		await rm(folder, { recursive: true, force: true });
+});
 
 /** The settings over a real file, with a stand-in for what macOS holds. */
 async function settingsOver(saved?: string, busy = false) {
@@ -16,7 +28,8 @@ async function settingsOver(saved?: string, busy = false) {
 		await mkdtemp(join(tmpdir(), "scrubjay-settings-")),
 		"settings.json",
 	);
-	if (saved) await writeFile(file, saved);
+	folders.push(dirname(file));
+	if (saved !== undefined) await writeFile(file, saved);
 	const os = {
 		busy,
 		held: new Set<string>(),
@@ -52,6 +65,10 @@ test("a shortcut needs Command or Control and one more modifier", async () => {
 		"Command+Shift",
 		"Command+Shift+",
 		"",
+		// Words every JavaScript object answers to aren't modifiers.
+		"Command+constructor+V",
+		"Command+toString+F19",
+		"Command+__proto__+V",
 	])
 		await expect(
 			settings.save({ openAtLogin: false, searchShortcut }),
@@ -60,6 +77,75 @@ test("a shortcut needs Command or Control and one more modifier", async () => {
 	for (const searchShortcut of [SHORTCUT, "Ctrl+Alt+Space", "Cmd+Ctrl+K"])
 		await settings.save({ openAtLogin: false, searchShortcut });
 	expect([...os.held]).toEqual(["Cmd+Ctrl+K"]);
+});
+
+test("a shortcut macOS uses for editing or screenshots is refused", async () => {
+	const { os, settings } = await settingsOver();
+	for (const searchShortcut of [
+		"Command+Shift+Z",
+		"Cmd+Shift+3",
+		"CommandOrControl+Shift+4",
+		"Shift+Command+5",
+		"Command+Shift+#",
+		"Command+Control+Shift+4",
+		"Command+Option+Shift+V",
+	])
+		await expect(
+			settings.save({ openAtLogin: false, searchShortcut }),
+		).rejects.toThrow("macOS already uses");
+	expect(os.log).toEqual([]);
+});
+
+test("launch applies what was saved, and nothing unsafe", async () => {
+	const saved = { openAtLogin: true, searchShortcut: SHORTCUT };
+	const good = await settingsOver(JSON.stringify(saved));
+	expect([...good.os.held]).toEqual([SHORTCUT]);
+	expect(good.os.openAtLogin).toBe(true);
+	for (const searchShortcut of [
+		"Command+V",
+		"Command+constructor+V",
+		"Command+Shift+Z",
+	]) {
+		const bad = await settingsOver(
+			JSON.stringify({ openAtLogin: false, searchShortcut }),
+		);
+		expect(bad.os.log).toEqual([]);
+		expect(bad.settings.get()).toEqual(off);
+	}
+});
+
+test("only the owner can read the settings file", async () => {
+	const { file, settings } = await settingsOver();
+	await settings.save(off);
+	expect((await stat(file)).mode & 0o777).toBe(0o600);
+});
+
+test("a damaged settings file is kept, and its content isn't logged", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	for (const damaged of ['{"searchShortcut": "Comm', "", "null", "7", "[]"]) {
+		log.mockClear();
+		const { file, settings } = await settingsOver(damaged);
+		expect(settings.get()).toEqual(off);
+		await settings.save(off);
+		expect(await readFile(`${file}.damaged`, "utf8")).toBe(damaged);
+		expect(log.mock.calls).toHaveLength(1);
+		expect(String(log.mock.calls[0])).not.toContain("Comm");
+	}
+	log.mockClear();
+	await settingsOver();
+	expect(log.mock.calls).toHaveLength(0);
+	log.mockRestore();
+});
+
+test("a busy shortcut doesn't stop the login setting changing", async () => {
+	const { os, settings, stored } = await settingsOver(
+		JSON.stringify({ openAtLogin: false, searchShortcut: SHORTCUT }),
+		true,
+	);
+	const next = { openAtLogin: true, searchShortcut: SHORTCUT };
+	await settings.save(next);
+	expect(await stored()).toEqual(next);
+	expect(os.openAtLogin).toBe(true);
 });
 
 test("a shortcut macOS refused is tried again on save, and reported", async () => {

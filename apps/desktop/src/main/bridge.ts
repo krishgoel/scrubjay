@@ -32,8 +32,13 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.applyInstructions",
 ]);
 
-// These take the user's focus, so each needs a real click or key in the window.
-const GESTURE: ReadonlySet<DesktopCall> = new Set(["app.openWindow"]);
+// These take focus, change what the Mac does or ask a question, so each needs a
+// real click or key in the window.
+const GESTURE: ReadonlySet<DesktopCall> = new Set([
+	"app.openWindow",
+	"settings.save",
+	...CONFIRMED,
+]);
 
 // Only for calls whose input says everything. The others need a handler's
 // describer that loads what is at stake, and are refused without one.
@@ -67,7 +72,7 @@ export function createBridge(options: {
 	async function run(
 		name: DesktopCall,
 		raw: unknown,
-		spendInput?: (() => boolean) | undefined,
+		spendInput?: ((space: boolean) => boolean) | undefined,
 	): Promise<unknown> {
 		const contract = desktopContract[name];
 		const input = contract.input.safeParse(raw);
@@ -77,7 +82,8 @@ export function createBridge(options: {
 			| ((input: unknown) => Promise<unknown>)
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
-		if (GESTURE.has(name) && !spendInput?.())
+		// A switch is flipped with Space, which counts for nothing else.
+		if (GESTURE.has(name) && !spendInput?.(name === "settings.save"))
 			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = describe[name] as
@@ -101,7 +107,7 @@ export function createBridge(options: {
 		sender: {
 			url: string;
 			isMainFrame: boolean;
-			spendInput?: (() => boolean) | undefined;
+			spendInput?: ((space: boolean) => boolean) | undefined;
 		},
 		name: unknown,
 		input: unknown,
