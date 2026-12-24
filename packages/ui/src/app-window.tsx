@@ -7,7 +7,6 @@ import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
 import { Timeline } from "./timeline.tsx";
 
-/** Views that open over the list the user was reading. */
 /** The places with a list of their own. Anything else opens over one. */
 const SECTIONS = ["today", "meetings", "conversations", "project"];
 const isPage = (route: Route) => !SECTIONS.includes(route.view);
