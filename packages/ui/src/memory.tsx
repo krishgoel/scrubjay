@@ -11,7 +11,7 @@ import { EditForm, useDraft } from "./editor.tsx";
 import { memoryEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
-import { Notice, Page, Row } from "./parts.tsx";
+import { Menu, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -213,15 +213,23 @@ export function MemoryPage({
 				</EditForm>
 			) : (
 				<>
-					<h1 className="selectable font-bold text-[26px] leading-tight tracking-tight">
-						{memory.statement}
-					</h1>
+					<h1 className="statement selectable">{memory.statement}</h1>
 					<p className="text-secondary capitalize">
 						{[STATUS[memory.status], memory.kind].filter(Boolean).join(" · ")}
 					</p>
 					<div className="flex gap-2 pt-3">
-						{memory.status === "proposed" &&
-							act("Keep", () => client.call("memories.approve", ref))}
+						{memory.status === "proposed" && (
+							<button
+								type="button"
+								className="button button-primary"
+								disabled={action.busy}
+								onClick={() =>
+									action.run(() => client.call("memories.approve", ref))
+								}
+							>
+								Keep
+							</button>
+						)}
 						{current && (
 							<button
 								type="button"
@@ -235,11 +243,36 @@ export function MemoryPage({
 								Edit
 							</button>
 						)}
-						{current &&
-							act("Withdraw", () => client.call("memories.withdraw", ref))}
-						{memory.version > 1 &&
-							act("Undo last change", restore(memory.version - 1))}
-						{act("Forget…", forget)}
+						<Menu
+							label="More actions"
+							disabled={action.busy}
+							items={[
+								...(current
+									? [
+											{
+												label: "Withdraw",
+												onSelect: () =>
+													action.run(() =>
+														client.call("memories.withdraw", ref),
+													),
+											},
+										]
+									: []),
+								...(memory.version > 1
+									? [
+											{
+												label: "Undo last change",
+												onSelect: () => action.run(restore(memory.version - 1)),
+											},
+										]
+									: []),
+								{
+									label: "Forget…",
+									danger: true,
+									onSelect: () => action.run(forget),
+								},
+							]}
+						/>
 					</div>
 					{action.failed && (
 						<p role="alert" className="pt-2 text-danger-text">
