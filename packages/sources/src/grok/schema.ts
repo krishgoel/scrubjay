@@ -24,8 +24,13 @@ export const entry = z.object({
 		// Not dropped when odd: words in a shape we do not read must be reported.
 		message: z.string().nullish(),
 		create_time: any,
-		/** Only counted. */
+		/** These are only counted. */
 		thinking_trace: any,
+		agent_thinking_traces: any,
+		steps: any,
+		web_search_results: any,
+		/** Images Grok made. Kept as it is, like the attachments. */
+		generated_image_urls: z.unknown().optional(),
 		// Kept as it is, so that an odd shape is counted.
 		file_attachments: z.unknown().optional(),
 	}),

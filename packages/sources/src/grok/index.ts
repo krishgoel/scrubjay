@@ -22,12 +22,50 @@ import * as schema from "./schema.ts";
 
 const EXPORT = /^prod-grok-backend\.json$/;
 const skipped = (what: string) => unknown(`skipped:${what}`);
-/** The export's other lists, none imported, and how each item is counted. */
-const NOT_IMPORTED = [
+/** The export's other keys that have a name of their own when counted. */
+const NAMED = new Map([
 	["projects", "project"],
 	["tasks", "task"],
 	["media_posts", "media-post"],
-] as const;
+]);
+
+/** How many things a value holds: a list's or object's entries, else one. */
+function size(value: unknown): number {
+	if (value == null || value === "") return 0;
+	if (typeof value !== "object") return 1;
+	return Object.keys(value).length;
+}
+
+interface Timed {
+	/** Its own time, or the one of the message listed before it. */
+	at: number;
+	part: ImportedPart;
+}
+
+/**
+ * By time. At a shared time an answer listed before its question is put after
+ * it, unless a question of that time already came before.
+ */
+function inOrder(messages: Timed[]): ImportedPart[] {
+	messages.sort((a, b) => a.at - b.at);
+	const ordered: Timed[] = [];
+	for (let i = 0; i < messages.length; i++) {
+		const [a, b] = [messages[i] as Timed, messages[i + 1]];
+		const before = ordered.at(-1);
+		if (
+			b &&
+			a.part.role === "assistant" &&
+			b.part.role === "user" &&
+			a.part.saidAt &&
+			a.part.saidAt === b.part.saidAt &&
+			!(before?.part.role === "user" && before.at === a.at)
+		) {
+			ordered.push(b, a);
+			i++;
+		} else ordered.push(a);
+	}
+	return ordered.map((message) => message.part);
+}
 
 /**
  * Drops citation and card markup. One pass, so an unclosed tag costs nothing; a
@@ -55,7 +93,14 @@ function* said(
 	const { _id, create_time, file_attachments } = response;
 	const human = response.sender.toLowerCase() === "human";
 	let text = response.message ?? "";
-	if (response.thinking_trace) yield skipped("reasoning");
+	const unread = [
+		["reasoning", response.thinking_trace ? 1 : 0],
+		["reasoning", size(response.agent_thinking_traces)],
+		["tool-step", size(response.steps)],
+		["search-result", size(response.web_search_results)],
+	] as const;
+	for (const [what, count] of unread)
+		for (let n = 0; n < count; n++) yield skipped(what);
 	if (!human) {
 		const cleaned = clean(text);
 		text = cleaned.text;
@@ -65,7 +110,10 @@ function* said(
 	if (file_attachments != null && !Array.isArray(file_attachments))
 		yield skipped("unreadable-attachment");
 	const marker = `[${files === 1 ? "attachment" : `${files} attachments`}]`;
-	text = [text, files ? marker : ""].filter(Boolean).join("\n");
+	const made = response.generated_image_urls;
+	const images = Array.isArray(made) ? made.map(() => "[image]") : [];
+	if (made != null && !Array.isArray(made)) yield skipped("unreadable-image");
+	text = [text, files ? marker : "", ...images].filter(Boolean).join("\n");
 	const saidAt = isoTime(create_time);
 	return {
 		externalId: stableId(
@@ -78,7 +126,14 @@ function* said(
 	};
 }
 
-function* conversation(raw: unknown): Generator<SourceEvent> {
+/** How many messages a file held, and how many had what we look for. */
+interface Seen {
+	messages: number;
+	worded: number;
+	timed: number;
+}
+
+function* conversation(raw: unknown, seen: Seen): Generator<SourceEvent> {
 	const read = schema.conversation.safeParse(raw);
 	if (!read.success) {
 		const loose = raw as { conversation?: { id?: unknown } } | null;
@@ -87,7 +142,7 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	}
 	const chat = read.data.conversation;
 	const given = cleanId(chat.id);
-	const found: { at: number; part: ImportedPart }[] = [];
+	const found: Timed[] = [];
 	let last = 0;
 	for (const value of read.data.responses) {
 		const entry = schema.entry.safeParse(value);
@@ -101,6 +156,9 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 			continue;
 		}
 		const part = yield* said(entry.data.response);
+		seen.messages++;
+		if (part.text) seen.worded++;
+		if (part.saidAt) seen.timed++;
 		if (!part.text) {
 			yield skipped("message-without-text");
 			continue;
@@ -109,9 +167,7 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		last = part.saidAt ? Date.parse(part.saidAt) : last;
 		found.push({ at: last, part });
 	}
-	// Retries are all listed, so every message is kept, in the order it happened.
-	found.sort((a, b) => a.at - b.at);
-	const { parts, repeats } = uniqueParts(found.map((message) => message.part));
+	const { parts, repeats } = uniqueParts(inOrder(found));
 	for (let n = 0; n < repeats; n++) yield failed("repeated message id", given);
 	const [first] = parts;
 	if (!first) {
@@ -126,7 +182,14 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		yield failed("conversation has no time", id);
 		return;
 	}
-	const endedAt = isoTime(chat.modify_time);
+	// `modify_time` can lag behind the newest message.
+	const endedAt = [
+		isoTime(chat.modify_time),
+		...parts.map((part) => part.saidAt),
+	]
+		.filter((time) => time !== undefined)
+		.sort()
+		.at(-1);
 	yield recordEvent({
 		externalId: id,
 		kind: "conversation",
@@ -152,13 +215,24 @@ export const grok: FileSource<ZipEntry[]> = {
 				continue;
 			}
 			const data = (file.json ?? {}) as Record<string, unknown>;
-			for (const [key, what] of NOT_IMPORTED) {
-				const items = data[key];
-				if (Array.isArray(items)) for (const _ of items) yield skipped(what);
+			for (const [key, value] of Object.entries(data)) {
+				if (key === "conversations") continue;
+				const what = NAMED.get(key) ?? "other-data";
+				for (let n = size(value); n > 0; n--) yield skipped(what);
 			}
 			const list = data.conversations;
 			if (!Array.isArray(list)) yield failed("not a list of conversations");
-			else for (const raw of list) yield* conversation(raw);
+			else {
+				const seen = { messages: 0, worded: 0, timed: 0 };
+				for (const raw of list) yield* conversation(raw, seen);
+				// A renamed field would otherwise import as quietly empty chats.
+				if (seen.worded * 2 < seen.messages)
+					yield failed(
+						"most messages have no text: the export's format may differ",
+					);
+				if (seen.messages && !seen.timed)
+					yield failed("no message has a time: the export's format may differ");
+			}
 		}
 	},
 };

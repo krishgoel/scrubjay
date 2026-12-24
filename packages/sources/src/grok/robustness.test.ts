@@ -188,3 +188,130 @@ test("the export's other lists are counted", () => {
 	]);
 	expect(JSON.stringify(events)).not.toContain("private");
 });
+
+test("what Grok made or did is shown or counted", () => {
+	const events = parse(
+		chat([
+			bot("a", "", { generated_image_urls: ["u1", "u2"] }),
+			bot("b", "B", {
+				agent_thinking_traces: [{}, {}],
+				steps: [{ text: "private" }],
+				web_search_results: [{}, {}],
+			}),
+			bot("c", "C", { generated_image_urls: "u" }),
+		]),
+	);
+	expect(texts(events)).toEqual(["[image]\n[image]", "B", "C"]);
+	expect(counted(events)).toEqual([
+		"skipped:reasoning",
+		"skipped:reasoning",
+		"skipped:tool-step",
+		"skipped:search-result",
+		"skipped:search-result",
+		"skipped:unreadable-image",
+	]);
+	expect(JSON.stringify(events)).not.toContain("private");
+});
+
+test("every other key of the export is counted", () => {
+	const events = [
+		...(grok.parse([
+			entry("prod-grok-backend.json", {
+				conversations: [],
+				projects: { p1: {}, p2: {} },
+				tasks: [],
+				"private key": [{}],
+				version: 2,
+			}),
+		]) as Iterable<SourceEvent>),
+	];
+	expect(counted(events)).toEqual([
+		"skipped:project",
+		"skipped:project",
+		"skipped:other-data",
+		"skipped:other-data",
+	]);
+	expect(JSON.stringify(events)).not.toContain("private");
+});
+
+test.each([
+	["answer listed first", [bot("a", "A"), say("q", "Q")], ["Q", "A"]],
+	[
+		"two pairs at one time",
+		[say("q1", "Q1"), bot("a1", "A1"), say("q2", "Q2"), bot("a2", "A2")],
+		["Q1", "A1", "Q2", "A2"],
+	],
+	[
+		"an earlier question, then an answer listed first",
+		[say("a", "Q1", { create_time: T - 60 }), bot("b", "A2"), say("c", "Q2")],
+		["Q1", "Q2", "A2"],
+	],
+	[
+		"an answer whose question has no time",
+		[bot("a", "A"), say("q", "Q", { create_time: null })],
+		["A", "Q"],
+	],
+])("at a shared time a question comes first: %s", (_, responses, kept) => {
+	expect(texts(parse(chat(responses)))).toEqual(kept);
+});
+
+test("a chat ends at the later of its date and its newest message", () => {
+	const late = chat([say("a", "Q", { create_time: T + 600 })], {
+		modify_time: "2026-03-08T09:01:00Z",
+	});
+	const early = chat([say("a", "Q")], {
+		id: "d",
+		modify_time: "2026-03-09T09:00:00Z",
+	});
+	expect(records(parse(late, early)).map((r) => r.endedAt)).toEqual([
+		"2026-03-08T09:10:00.000Z",
+		"2026-03-09T09:00:00.000Z",
+	]);
+});
+
+test("a made id depends on the words, the sender and the time only", () => {
+	const bare = (message: string, extra: Extra = {}) =>
+		say(undefined, message, extra);
+	const all = [
+		bare("x"),
+		bare("y"),
+		bare("x", { sender: "assistant" }),
+		bare("x", { create_time: T + 1 }),
+	];
+	expect(new Set(ids(parse(chat(all)))).size).toBe(4);
+	const alone = ids(parse(chat([bare("y")])))[0] as string;
+	expect(ids(parse(chat(all)))[1]).toBe(alone);
+	const reply = bare("x", { sender: "assistant" });
+	const lone = ids(parse(chat([reply])))[0] as string;
+	expect(ids(parse(chat([bare("x"), reply])))[1]).toBe(lone);
+});
+
+test("several attachments are counted in the marker", () => {
+	const events = parse(chat([say("a", "Q", { file_attachments: [1, 2] })]));
+	expect(texts(events)).toEqual(["Q\n[2 attachments]"]);
+});
+
+test("a chat with no time at all fails by name", () => {
+	const events = parse(
+		chat([say("a", "Q", { create_time: null })], { create_time: null }),
+	);
+	expect(reasons(events)).toContain("conversation has no time");
+});
+
+const NO_TEXT = "most messages have no text: the export's format may differ";
+const NO_TIME = "no message has a time: the export's format may differ";
+test.each([
+	["text is renamed", [say("a", "", { body: "Q" }), say("b", "")], [NO_TEXT]],
+	["times are renamed", [say("a", "Q", { create_time: null })], [NO_TIME]],
+	["half have text", [say("a", "Q"), say("b", "")], []],
+	["one has a time", [say("a", "Q"), say("b", "R", { create_time: null })], []],
+])("a file whose %s says so", (_, responses, expected) => {
+	expect(reasons(parse(chat(responses)))).toEqual(expected);
+});
+
+test("empty fields are not counted", () => {
+	const events = parse(
+		chat([bot("a", "A", { steps: "", agent_thinking_traces: [] })]),
+	);
+	expect(counted(events)).toEqual([]);
+});

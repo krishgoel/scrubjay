@@ -2,7 +2,7 @@
 
 A ZIP from grok.com data export, holding `prod-grok-backend.json` several folders deep.
 
-**Community knowledge only, and unconfirmed: not yet tried on a real export.** xAI does not document it. Learned from third-party parsers ([Muti-AI-Web-Export-reader](https://github.com/Kisara-Lab/Muti-AI-Web-Export-reader/pull/11), [grok_export_toolkit](https://github.com/hugoamorales/grok_export_toolkit), [grok-export-viewer](https://github.com/beejaksharam/grok-export-viewer)). Last checked 2026-12-24.
+**Community knowledge only, and unconfirmed: not yet tried on a real export.** xAI does not document it. Learned from third-party parsers ([Muti-AI-Web-Export-reader](https://github.com/Kisara-Lab/Muti-AI-Web-Export-reader/pull/11), [grok_export_toolkit](https://github.com/hugoamorales/grok_export_toolkit), [grok-export-viewer](https://github.com/beejaksharam/grok-export-viewer)). Also the [Nexus AI Chat Importer format notes](https://github.com/Superkikim/nexus-ai-chat-importer/blob/main/docs/architecture/providers/grok-export-format.md), observations from one real export; read as evidence, no code taken. Last checked 2026-12-24.
 
 ## What is read
 
@@ -21,11 +21,14 @@ A ZIP from grok.com data export, holding `prod-grok-backend.json` several folder
 ## Quirks
 
 - `<grok:render>` citation and file card markup is removed from replies and counted, so cited links are not kept. What the user typed is left alone.
-- Reasoning (`thinking_trace`) is counted, never imported.
-- Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it.
+- Retries are all listed and all imported, in time order. A message without a time stays after the one listed before it. At a shared time a question goes before its answer.
+- `modify_time` can lag, so a chat ends at the later of it and its newest message.
+- Images Grok made (`generated_image_urls`) are `[image]`; the pictures are not imported.
+- Reasoning (`thinking_trace`, `agent_thinking_traces`), tool `steps` and `web_search_results` are counted, never imported.
 - A missing or overlong id is replaced by a hash, and such a chat has no link. A repeated id with different words is kept under a hash; an exact copy is reported.
-- Every other JSON file is counted by kind; projects, tasks and media posts are not imported; each is counted.
+- Every other key of the file and every other JSON file is counted; nothing from them is imported.
 - Empty messages and chats are counted as `skipped:…`. A message over 1,000,000 characters is split.
+- Where most messages have no text, or none has a time, the result says the format may differ.
 
 ## Unconfirmed
 
