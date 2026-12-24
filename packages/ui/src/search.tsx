@@ -16,6 +16,16 @@ const routeTo = (result: SearchResult): Route =>
 		id: result.id,
 	}) as Route;
 
+/** `value`, once it has stopped changing. Absent until it first does. */
+function useSettled(value: string, ms: number) {
+	const [settled, setSettled] = useState<string>();
+	useEffect(() => {
+		const timer = setTimeout(() => setSettled(value), ms);
+		return () => clearTimeout(timer);
+	}, [value, ms]);
+	return settled;
+}
+
 /** Matches for `query`, with the choice to have it answered instead. */
 export function SearchResults({
 	client,
@@ -26,14 +36,18 @@ export function SearchResults({
 	query: string;
 	onOpen: (route: Route) => void;
 }) {
+	// One search once typing pauses, not one per key.
+	const settled = useSettled(query, 150);
 	const load = useCallback(
 		(client: Client) =>
-			client.call("search.query", {
-				query,
-				in: ["memory", "notes", "meetings", "conversations"],
-				limit: 8,
-			}),
-		[query],
+			settled === undefined
+				? new Promise<never>(() => {})
+				: client.call("search.query", {
+						query: settled,
+						in: ["memory", "notes", "meetings", "conversations"],
+						limit: 8,
+					}),
+		[settled],
 	);
 	const { data, failed, retry } = useLoad(client, load);
 	const [asked, setAsked] = useState<string>();
