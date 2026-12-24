@@ -765,3 +765,9 @@ test("a message known by its node's key is counted", () => {
 		{ type: "unknown", what: "made-id:from-node" },
 	]);
 });
+
+// The dry run counts a hashed id by its look, so it is not also reported.
+test("a hashed id is not also counted as the node's key", () => {
+	const events = parse(chat({ "": user(null, "odd") }, { current_node: "" }));
+	expect(events.filter((event) => event.type === "unknown")).toEqual([]);
+});
