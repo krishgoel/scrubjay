@@ -19,17 +19,16 @@ export async function standInOpenAI() {
 		scope:
 			"openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
 		/** What a refresh answers instead of new tokens. */
-		refreshError: null as string | null,
+		refreshError: null as string | object | null,
 		refreshDelay: 0,
-		/** Seconds the next access tokens last. */
-		expiresIn: 3600,
 		/** How long a code exchange takes. */
 		exchangeDelay: 0,
-		/** How long serving the signing keys takes. */
-		jwksDelay: 0,
 		issued: 0,
 		tokenRequests: [] as URLSearchParams[],
 		revoked: [] as string[],
+		revokeStatus: 200,
+		/** A field the next token replies lack. */
+		omit: null as string | null,
 	};
 
 	const server: ReturnType<typeof Bun.serve> = Bun.serve({
@@ -37,19 +36,18 @@ export async function standInOpenAI() {
 		port: 0,
 		async fetch(request): Promise<Response> {
 			const path = new URL(request.url).pathname;
-			if (path === "/jwks") {
-				await Bun.sleep(state.jwksDelay);
-				return Response.json({ keys: [jwk] });
-			}
+			if (path === "/jwks") return Response.json({ keys: [jwk] });
 			const body = new URLSearchParams(await request.text());
 			if (path === "/revoke") {
 				state.revoked.push(body.get("token") ?? "");
-				return new Response();
+				return new Response(null, { status: state.revokeStatus });
 			}
 			if (path !== "/token") return new Response(null, { status: 404 });
 			state.tokenRequests.push(body);
-			const refused = (error: string) =>
-				Response.json({ error }, { status: 400 });
+			const refused = (error: string | object) =>
+				Response.json(typeof error === "string" ? { error } : error, {
+					status: 400,
+				});
 			let nonce: string | undefined;
 			if (body.get("grant_type") === "authorization_code") {
 				const code = body.get("code") ?? "";
@@ -71,14 +69,16 @@ export async function standInOpenAI() {
 				if (state.refreshError) return refused(state.refreshError);
 			}
 			const n = ++state.issued;
-			return Response.json({
+			const reply: Record<string, unknown> = {
 				access_token: `access-${n}`,
 				refresh_token: `refresh-${n}`,
 				id_token: await idToken(nonce),
 				token_type: "Bearer",
-				expires_in: state.expiresIn,
+				expires_in: 3600,
 				scope: state.scope,
-			});
+			};
+			if (state.omit) delete reply[state.omit];
+			return Response.json(reply);
 		},
 	});
 	const base = `http://127.0.0.1:${server.port}`;
