@@ -9,6 +9,8 @@ export type Route =
 				| "conversations"
 				| "notes"
 				| "memory"
+				| "sources"
+				| "connected"
 				| "settings";
 	  }
 	| { view: "project"; id: ProjectId }
