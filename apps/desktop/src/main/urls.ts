@@ -22,9 +22,11 @@ export function resolveAsset(root: string, url: string): string | null {
  * Opening a link sends its address out, so a script must not do it alone: each
  * real click or Enter, seen by main, is good for one link within a second. A
  * click counts when released, so a slow one works; a held key counts once.
+ * Space, also on release, counts only for a caller that asks for it.
  */
 export function inputGate(now = Date.now) {
 	let at = Number.NEGATIVE_INFINITY;
+	let spaceAt = Number.NEGATIVE_INFINITY;
 	return {
 		saw(input: { type: string; key?: string; modifiers?: string[] }) {
 			const key = input.type === "keyDown" || input.type === "rawKeyDown";
@@ -33,10 +35,13 @@ export function inputGate(now = Date.now) {
 			);
 			if (input.type === "mouseUp" || (key && input.key === "Enter" && !repeat))
 				at = now();
+			if (input.type === "keyUp" && input.key === " ") spaceAt = now();
 		},
-		spend() {
-			const fresh = now() - at <= 1000;
+		spend(space = false) {
+			const fresh = now() - (space ? Math.max(at, spaceAt) : at) <= 1000;
 			at = Number.NEGATIVE_INFINITY;
+			// Asking for a link must not use up the Space a switch needs.
+			if (space) spaceAt = Number.NEGATIVE_INFINITY;
 			return fresh;
 		},
 	};

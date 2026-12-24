@@ -33,7 +33,12 @@ afterEach(() => rm(root, { recursive: true, force: true }));
 const START = "<!-- scrubjay:start -->";
 const END = "<!-- scrubjay:end -->";
 const claude = () => join(home, ".claude/CLAUDE.md");
-const window = { url: "app://scrubjay/index.html#window", isMainFrame: true };
+// Just clicked, as the input rule needs.
+const window = {
+	url: "app://scrubjay/index.html#window",
+	isMainFrame: true,
+	spendInput: () => true,
+};
 
 /** The window's side of things, through the same bridge the app uses. */
 function app(answer: () => Promise<boolean> | boolean = () => true) {
