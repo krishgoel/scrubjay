@@ -28,10 +28,16 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 - Everything left out is counted as `skipped:…`: reasoning, tool calls and results, widgets, injected context, edits to documents, nameless files, attachments without text, empty chats, and every other JSON file (projects and their documents, memory, account), by category.
 - Documents Claude wrote (`artifacts`, `create_file`, `Write`) are kept, including a rewrite. Edits to them are not applied.
 - A tool's input is only read for those writing tools.
-- A missing or overlong id is replaced by a hash. A repeated id keeps the first message and reports the rest.
+- A missing or overlong id is replaced by a hash. A repeated id with different words is kept under a hash; an exact copy is reported.
+- Two replies to one message are counted as `branches:all-imported`.
+- `content` may also be a plain string. Any other odd shape is counted as unreadable.
 - Conversations do not say which project they belong to.
 - A message or attachment over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
-- A lone `conversations.json` is told from ChatGPT's by its content (`detect.ts`).
+- Numbered files (`conversations-000.json`) are read too. What the files hold tells the export from ChatGPT's; names are the fallback (`detect.ts`).
+
+## Not imported
+
+Claude's memory. An export holding only memory is recognised and says that it is not imported; beside conversations it is counted as unread.
 
 ## Unconfirmed
 

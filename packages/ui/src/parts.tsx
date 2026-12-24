@@ -1,3 +1,5 @@
+import { BackIcon } from "./icons.tsx";
+
 /** A screen's loading, empty or error state, in plain words. */
 export function Notice({
 	children,
@@ -58,4 +60,31 @@ export function arrowKeys(event: React.KeyboardEvent<HTMLElement>) {
 		event.preventDefault();
 		next.focus();
 	}
+}
+
+/** A scrolling page with a way back. */
+export function Page({
+	onBack,
+	children,
+}: {
+	onBack: () => void;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className="h-full overflow-y-auto px-6 py-3">
+			<div className="mx-auto max-w-[712px] px-3 pb-6">
+				<button
+					type="button"
+					className="button button-ghost -ml-2.5 mb-2"
+					// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
+					autoFocus
+					onClick={onBack}
+				>
+					<BackIcon />
+					Back
+				</button>
+				{children}
+			</div>
+		</div>
+	);
 }

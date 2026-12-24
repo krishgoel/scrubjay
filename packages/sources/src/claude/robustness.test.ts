@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SourceEvent } from "@scrubjay/core";
+import { exportKind } from "../detect.ts";
 import { entry } from "../testing/entries.ts";
 import { claude } from "./index.ts";
 
@@ -210,9 +211,15 @@ const cases: [string, unknown[], string[], string[]][] = [
 			}),
 		],
 		["Q"],
-		["block:unreadable", "block:unreadable", "skipped:unreadable-attachment"],
+		[
+			"block:unreadable",
+			"block:unreadable",
+			"block:unreadable",
+			"skipped:unreadable-attachment",
+			"skipped:unreadable-file",
+		],
 	],
-	["a repeated id", [q, msg("q", "human", { text: "again" })], ["Q"], []],
+	["a repeated id", [q, q], ["Q"], []],
 	[
 		"times that differ below a millisecond",
 		[
@@ -376,6 +383,7 @@ describe("one odd field never costs the chat", () => {
 				entry("users.json", []),
 			]) as Iterable<SourceEvent>),
 		];
+		expect(reasons(events)).toEqual([]);
 		expect(counted(events)).toEqual([
 			"skipped:unread-file:project",
 			"skipped:unread-file:memory",
@@ -390,4 +398,231 @@ describe("one odd field never costs the chat", () => {
 		expect(claude.detect(["conversations-000.json"])).toBe(false);
 		expect(claude.detect(["projects.json"])).toBe(false);
 	});
+});
+
+// Names, messages, texts kept, types counted: the second review's cases.
+const more: [string, unknown[], string[], string[]][] = [
+	[
+		"`content` that is a plain string",
+		[msg("q", "human", { content: "plain words" })],
+		["plain words"],
+		[],
+	],
+	[
+		"a text block whose text is not text",
+		[q, reply([{ type: "text", text: { value: "x" } }, block("A")])],
+		["Q", "A"],
+		["block:unreadable"],
+	],
+	[
+		"`content` of the wrong shape",
+		[msg("q", "human", { text: "Q", content: { value: "x" } })],
+		["Q"],
+		["block:unreadable"],
+	],
+	[
+		"reasoning that is not at the start of `text`",
+		[
+			msg("q", "assistant", {
+				text: "I am here",
+				content: [{ type: "thinking", thinking: "a" }],
+			}),
+		],
+		["I am here"],
+		["skipped:reasoning"],
+	],
+	[
+		"two replies to one message",
+		[
+			q,
+			msg("a", "assistant", { text: "A", parent_message_uuid: "q" }),
+			msg("b", "assistant", { text: "B", parent_message_uuid: "q" }),
+		],
+		["Q", "A", "B"],
+		["branches:all-imported"],
+	],
+	[
+		"an empty message",
+		[q, msg("e", "assistant")],
+		["Q"],
+		["skipped:message-without-text"],
+	],
+	[
+		"an answer listed before its question at the same time",
+		[
+			msg("a1", "assistant", { text: "A1" }),
+			msg("q1", "human", { text: "Q1" }),
+		],
+		["Q1", "A1"],
+		[],
+	],
+	[
+		"pairs already in order at the same time",
+		[
+			msg("q1", "human", { text: "Q1" }),
+			msg("a1", "assistant", { text: "A1" }),
+			msg("q2", "human", { text: "Q2" }),
+			msg("a2", "assistant", { text: "A2" }),
+		],
+		["Q1", "A1", "Q2", "A2"],
+		[],
+	],
+	[
+		"an answer with a parent link is left where it is",
+		[
+			msg("a1", "assistant", { text: "A1", parent_message_uuid: "gone" }),
+			msg("q1", "human", { text: "Q1" }),
+		],
+		["A1", "Q1"],
+		[],
+	],
+	[
+		"the `Write` tool",
+		[q, reply([tool("Write", { content: "doc" })])],
+		["Q", "doc"],
+		[],
+	],
+	[
+		"a document when `text` says more than the blocks",
+		[
+			msg("a", "assistant", {
+				text: "one two",
+				content: [block("one"), tool("Write", { content: "doc" })],
+			}),
+		],
+		["one two\ndoc"],
+		["text-differs-from-content"],
+	],
+	[
+		"an attachment with neither name nor text",
+		[msg("q", "human", { text: "Q", attachments: [{}] })],
+		["Q"],
+		["skipped:nameless-file"],
+	],
+];
+
+test.each(more)("%s", (_, messages, kept, types) => {
+	const events = parse(chat(messages));
+	expect(reasons(events)).toEqual([]);
+	expect(texts(events)).toEqual(kept);
+	expect(counted(events)).toEqual(types);
+});
+
+test.each([
+	["objects", (inner: string) => `{"0":${inner}}`],
+	["arrays", (inner: string) => `[${inner}]`],
+])("a message time of nested %s does not stop the import", (_, wrap) => {
+	let time = "1";
+	for (let depth = 0; depth < 100_000; depth++) time = wrap(time);
+	const chats = JSON.stringify([chat([msg("q", "human", { text: "Q" })])]);
+	const data = Buffer.from(
+		chats.replace(`"created_at":"${at(1)}"`, `"created_at":${time}`),
+	);
+	const events = [
+		...(claude.parse([
+			{ ...entry("conversations.json", 0), read: () => data },
+		]) as Iterable<SourceEvent>),
+	];
+	expect(texts(events)).toEqual(["Q"]);
+});
+
+test("one id with different words keeps them all; exact copies collapse", () => {
+	const same = (text: string) => msg("q", "human", { text });
+	const events = parse(
+		chat([same("one"), same("two"), same("two"), same("3")]),
+	);
+	expect(texts(events)).toEqual(["one", "two", "3"]);
+	expect(reasons(events)).toEqual(["repeated message id"]);
+});
+
+test("messages without ids are told apart by time and sender", () => {
+	const bare = (sender: string, second: number) =>
+		msg(undefined, sender, { text: "same", created_at: at(second) });
+	const events = parse(
+		chat([bare("human", 1), bare("human", 2), bare("assistant", 2)]),
+	);
+	expect(texts(events)).toHaveLength(3);
+});
+
+test("a long name, the end time and a file that is not a list", () => {
+	const [record] = records(
+		parse(chat([q], { name: "n".repeat(600), updated_at: at(9) })),
+	);
+	expect(record?.title).toHaveLength(500);
+	expect(record?.endedAt).toBe("2026-03-07T09:00:09.000Z");
+	const events = claude.parse([
+		entry("conversations.json", {}),
+	]) as Iterable<SourceEvent>;
+	expect(reasons([...events])).toEqual(["not a list of conversations"]);
+});
+
+test("very many file names are added at once", () => {
+	const files = Array.from({ length: 100_000 }, (_, n) => ({
+		file_name: `${n}`,
+	}));
+	const start = performance.now();
+	parse(chat([msg("q", "human", { files })]));
+	expect(performance.now() - start).toBeLessThan(2000);
+}, 60_000);
+
+test("numbered files are read", () => {
+	const events = claude.parse([
+		entry("conversations-000.json", [chat([q])]),
+	]) as Iterable<SourceEvent>;
+	expect(texts([...events])).toEqual(["Q"]);
+});
+
+const claudeChats = [{ chat_messages: [] }];
+test.each([
+	[
+		"an empty first file",
+		[
+			["conversations.json", []],
+			["conversations.json", claudeChats],
+		],
+	],
+	[
+		"a `user.json` among its files",
+		[
+			["conversations.json", claudeChats],
+			["user.json", {}],
+		],
+	],
+	["a numbered file", [["conversations-000.json", claudeChats]]],
+] as [string, [string, unknown][]][])(
+	"a Claude export with %s is recognised",
+	(_, files) => {
+		const entries = files.map(([name, value]) => entry(name, value));
+		expect(exportKind(entries)).toBe("claude");
+	},
+);
+
+test("a memory-only export is told what it is", () => {
+	const entries = [entry("memories.json", []), entry("users.json", [])];
+	expect(exportKind(entries)).toBe("claude");
+	const events = [...(claude.parse(entries) as Iterable<SourceEvent>)];
+	expect(reasons(events)).toEqual([
+		"this export holds only memory, which is not imported",
+	]);
+});
+
+test("an id made for a message does not depend on the others", () => {
+	const bare = (sender: string) => msg(undefined, sender, { text: "same" });
+	const ids = (messages: unknown[]) =>
+		records(parse(chat(messages))).flatMap((r) =>
+			r.parts.map((p) => p.externalId),
+		);
+	expect(ids([bare("human"), bare("assistant")])[1]).toBe(
+		ids([bare("assistant")])[0] as string,
+	);
+});
+
+test("a gap in numbered files is reported", () => {
+	const events = claude.parse([
+		entry("conversations-000.json", []),
+		entry("conversations-002.json", []),
+	]) as Iterable<SourceEvent>;
+	expect(reasons([...events])).toEqual([
+		"a numbered conversations file is missing",
+	]);
 });

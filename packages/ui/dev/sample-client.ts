@@ -30,10 +30,26 @@ function timeline(rows: number) {
 	return [...base, ...extra];
 }
 
-function handlers(empty: boolean, rows: number): Handlers {
+type Emit = (name: string, event: object) => void;
+
+function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 	const records = empty ? [] : timeline(rows);
-	const memories = empty ? [] : sample.memories;
+	const memories = empty ? [] : structuredClone(sample.memories);
 	const notes = empty ? [] : sample.notes;
+	const find = (id: string) => {
+		const memory = memories.find((m) => m.id === id);
+		if (!memory) throw new Error("No such memory");
+		return memory;
+	};
+	/** Saves a new version, as the database would. */
+	const change = (id: string, to: Partial<(typeof memories)[number]>) => {
+		const memory = Object.assign(find(id), to);
+		memory.version += 1;
+		const { evidence: _, history, updated_at, ...fields } = memory;
+		history.push({ ...fields, reason: null, run_id: null });
+		emit("data.changed", {});
+		return { memory: { ...fields, updated_at } };
+	};
 	return {
 		"timeline.list": ({ cursor, kind, project }) => {
 			const matching = records.filter(
@@ -47,6 +63,32 @@ function handlers(empty: boolean, rows: number): Handlers {
 					.map(({ parts: _, ...record }) => record),
 				nextCursor: from + PAGE < matching.length ? String(from + PAGE) : null,
 			};
+		},
+		"record.get": ({ id }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			return {
+				record: found,
+				notes: notes
+					.filter((note) => note.record_id === id)
+					.map(({ history: _, ...note }) => note),
+				memories: memories
+					.filter((m) => m.evidence.some((e) => e.record_id === id))
+					.map(({ evidence: _, history: __, ...memory }) => memory),
+			};
+		},
+		"notes.get": ({ id }) => {
+			const note = notes.find((note) => note.id === id);
+			if (!note) throw new Error("No such note");
+			return { note };
+		},
+		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
+		"memories.approve": ({ id }) => change(id, { status: "active" }),
+		"memories.withdraw": ({ id }) => change(id, { status: "withdrawn" }),
+		"memories.restore": ({ id, toVersion }) => {
+			const old = find(id).history.find((v) => v.version === toVersion);
+			if (!old) throw new Error("No such version");
+			return change(id, { statement: old.statement, status: old.status });
 		},
 		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
 		"notes.list": ({ kind }) => ({
@@ -78,8 +120,34 @@ function handlers(empty: boolean, rows: number): Handlers {
 	};
 }
 
+const ANSWER =
+	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
+
 export function sampleClient(state: SampleState, rows = 0): Client {
-	const table = handlers(state === "empty", rows);
+	const listeners = new Map<string, Set<(event: never) => void>>();
+	const emit = (name: string, event: object) => {
+		for (const listener of listeners.get(name) ?? []) listener(event as never);
+	};
+	const table = handlers(state === "empty", rows, emit);
+	/** A pretend answer, a word at a time. */
+	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
+	table["ask.start"] = () => {
+		const askId = `ask_${answers.size + 1}`;
+		const words = ANSWER.split(/(?<= )/);
+		const later = (step: number, run: () => void) => setTimeout(run, 60 * step);
+		answers.set(askId, [
+			...words.map((text, i) =>
+				later(i + 1, () => emit("ask.delta", { askId, text })),
+			),
+			later(words.length + 1, () => emit("ask.done", { askId, error: null })),
+		]);
+		return { askId };
+	};
+	table["ask.cancel"] = (input) => {
+		const { askId } = input as { askId: string };
+		for (const timer of answers.get(askId) ?? []) clearTimeout(timer);
+		return {};
+	};
 	return {
 		async call(name, input) {
 			if (state === "loading") await new Promise(() => {});
@@ -87,6 +155,10 @@ export function sampleClient(state: SampleState, rows = 0): Client {
 			if (state === "error" || !handler) throw new Error(`${name} failed`);
 			return handler(input as never) as never;
 		},
-		on: () => () => {},
+		on(name, listener) {
+			const set = listeners.get(name) ?? new Set();
+			listeners.set(name, set.add(listener));
+			return () => set.delete(listener);
+		},
 	};
 }

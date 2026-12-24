@@ -35,19 +35,37 @@ function document(block: z.infer<typeof schema.block>) {
 	return { skipped: /widget/i.test(name) ? "widget" : "tool-call" };
 }
 
+/** A field that should be a list. `what` is counted when it is something else. */
+function entries(value: unknown, what: string, counted: string[]): unknown[] {
+	if (Array.isArray(value)) return value;
+	if (value != null) counted.push(what);
+	return [];
+}
+
 /** The message's words and written documents, and what to count. */
 export function said(message: schema.Message) {
 	const pieces: string[] = [];
 	const documents: string[] = [];
 	const spoken: string[] = [];
 	const counted: string[] = [];
-	let words = (message.text ?? "").replace(PLACEHOLDER, "");
+	let words = "";
+	if (typeof message.text === "string")
+		words = message.text.replace(PLACEHOLDER, "");
+	else if (message.text != null) counted.push("block:unreadable");
+	const content =
+		typeof message.content === "string"
+			? [{ type: "text", text: message.content }]
+			: entries(message.content, "block:unreadable", counted);
 
-	for (const value of message.content ?? []) {
+	for (const value of content) {
 		const block = schema.block.safeParse(value).data;
 		if (!block) counted.push("block:unreadable");
 		else if (block.type === "text" || block.type === "voice_note") {
-			if (!block.text?.trim()) continue;
+			if (typeof block.text !== "string") {
+				if (block.text != null) counted.push("block:unreadable");
+				continue;
+			}
+			if (!block.text.trim()) continue;
 			spoken.push(block.text);
 			pieces.push(block.text);
 		} else if (block.type === "tool_use") {
@@ -59,7 +77,10 @@ export function said(message: schema.Message) {
 		} else {
 			const skipped = NOT_CHAT.get(block.type);
 			counted.push(skipped ? `skipped:${skipped}` : `block:${block.type}`);
-			if (block.thinking) words = words.replace(block.thinking, "");
+			// Only a copy at the start: the same letters later are the reply's.
+			const start = words.trimStart();
+			if (block.thinking && start.startsWith(block.thinking))
+				words = start.slice(block.thinking.length);
 		}
 	}
 
@@ -76,7 +97,12 @@ export function said(message: schema.Message) {
 	const names = new Set<string>();
 	const attachments: { index: number; text: string }[] = [];
 	const inline = new Set<string>();
-	for (const [index, value] of (message.attachments ?? []).entries()) {
+	const given = entries(
+		message.attachments,
+		"skipped:unreadable-attachment",
+		counted,
+	);
+	for (const [index, value] of given.entries()) {
 		const item = schema.attachment.safeParse(value).data;
 		if (!item) counted.push("skipped:unreadable-attachment");
 		else if (item.extracted_content) {
@@ -92,12 +118,16 @@ export function said(message: schema.Message) {
 	}
 	// A pasted document appears in both lists. Its name is only left out here
 	// if its text is kept as an attachment.
-	for (const value of message.files ?? []) {
+	for (const value of entries(
+		message.files,
+		"skipped:unreadable-file",
+		counted,
+	)) {
 		const name = schema.file.safeParse(value).data?.file_name;
 		if (!name) counted.push("skipped:nameless-file");
 		else if (!inline.has(name)) names.add(name);
 	}
-	for (const name of names) all = [...all, `[file: ${name}]`];
+	all = all.concat(Array.from(names, (name) => `[file: ${name}]`));
 
 	return {
 		text: all.filter(Boolean).join("\n").trim(),
