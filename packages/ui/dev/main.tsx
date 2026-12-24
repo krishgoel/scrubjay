@@ -1,5 +1,5 @@
 // A page to look at the screens:
-// index.html?view=window|dropdown&state=empty|loading|error&rows=13000&backdrop=light|dark
+// index.html?view=window|dropdown&state=empty|loading|error&rows=50000&backdrop=light|dark
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AppWindow, Dropdown, type Route } from "../src/index.ts";
