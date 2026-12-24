@@ -1,5 +1,6 @@
 import { StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { Account } from "./account.tsx";
 import "./styles.css";
 
 function onHashChange(changed: () => void) {
@@ -26,6 +27,7 @@ function App() {
 					Open Scrubjay
 				</button>
 			)}
+			<Account />
 		</main>
 	);
 }

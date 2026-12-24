@@ -1,6 +1,17 @@
 import { join } from "node:path";
-import { app, globalShortcut, ipcMain, Menu } from "electron";
+import {
+	app,
+	dialog,
+	globalShortcut,
+	ipcMain,
+	Menu,
+	safeStorage,
+	shell,
+} from "electron";
 import { CALL } from "../channels.ts";
+import { createAccount, readConfig } from "./auth/account.ts";
+import { OPENAI } from "./auth/openai.ts";
+import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
@@ -38,7 +49,34 @@ async function start() {
 			},
 		},
 	);
+	// Set at build time (see .env.example); the window can't change them.
+	const account = createAccount({
+		provider: OPENAI,
+		store: createStore(join(app.getPath("userData"), "account"), safeStorage),
+		config: readConfig(
+			import.meta.env.MAIN_VITE_SUPABASE_URL,
+			import.meta.env.MAIN_VITE_SUPABASE_KEY,
+		),
+		openBrowser: (url) => shell.openExternal(url),
+		onChange: (state) => windows.emit("auth.changed", state),
+	});
 	const handlers: Handlers = {
+		"auth.state": async () => account.state(),
+		"auth.signIn": () => account.signIn(),
+		"auth.cancel": async () => {
+			account.cancel();
+			return {};
+		},
+		"auth.signOut": async () => {
+			const { revoked } = await account.signOut();
+			if (!revoked)
+				void dialog.showMessageBox({
+					message: "Signed out on this Mac",
+					detail:
+						"OpenAI didn't confirm it. You can disconnect Scrubjay in ChatGPT's settings.",
+				});
+			return {};
+		},
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
