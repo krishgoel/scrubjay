@@ -82,7 +82,7 @@ export function ApprovalContent({
 				) : (
 					<>
 						Approving sends you to{" "}
-						<strong className="selectable break-all">{name}</strong>
+						<strong className="selectable break-all font-medium">{name}</strong>
 					</>
 				)}
 			</p>
