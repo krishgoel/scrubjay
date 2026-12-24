@@ -49,6 +49,9 @@ export function confirmed(library: Library, changed: () => void) {
 		throw new UserError("That isn't in your library.");
 	}
 
+	// The version of the other memory each Keep question showed.
+	const shown = new Map<string, number>();
+
 	const describe: Describers = {
 		"memories.forget": async ({ id, version }) => {
 			const memory = await still(id);
@@ -69,10 +72,15 @@ export function confirmed(library: Library, changed: () => void) {
 			if (memory.version !== version) stale();
 			// Keeping it can also end the memory it was proposed against.
 			let effect = "";
+			shown.delete(id);
 			if (memory.replaces) {
 				const other = await still(memory.replaces as string);
-				const verb = memory.withdraws ? "withdraws" : "replaces";
-				effect = `\n\nKeeping it ${verb} “${plain(other.statement)}”.`;
+				shown.set(id, other.version as number);
+				// One already out of force is left as it is.
+				if (other.status === "active" || other.status === "proposed") {
+					const verb = memory.withdraws ? "withdraws" : "replaces";
+					effect = `\n\nKeeping it ${verb} “${plain(other.statement)}”.`;
+				}
 			}
 			return {
 				message: "Keep this memory?",
@@ -89,7 +97,12 @@ export function confirmed(library: Library, changed: () => void) {
 			return {};
 		},
 		"memories.approve": async ({ id, version }) => {
-			await change("approve_memory", { memory_id: id, version });
+			const replaces_version = shown.get(id);
+			await change("approve_memory", {
+				memory_id: id,
+				version,
+				...(replaces_version ? { replaces_version } : {}),
+			});
 			const [memory] = await library.select("memories", {
 				select: MEMORY,
 				id: `eq.${id}`,

@@ -67,12 +67,14 @@ function app() {
 			return answer;
 		},
 	});
+	// The last real input was Space, which only counts where a button is meant.
+	let pressed = false;
 	const ask = (name: DesktopCall, input: unknown, input_ = true) =>
 		bridge(
 			{
 				url: "app://scrubjay/",
 				isMainFrame: true,
-				spendInput: () => input_,
+				spendInput: (space) => input_ && (space || !pressed),
 			},
 			name,
 			input,
@@ -91,6 +93,9 @@ function app() {
 		},
 		lose: () => {
 			losing = true;
+		},
+		space: () => {
+			pressed = true;
 		},
 	};
 }
@@ -202,4 +207,35 @@ test("keeping a proposal that changes another memory says so", async () => {
 	(second as Row).withdraws = true;
 	await ask("memories.approve", { id: id("mem", 2), version: 5 });
 	expect(questions.at(-1)?.detail).toContain("withdraws “Invented 1”");
+});
+
+test("what would be replaced is approved as the owner was shown it", async () => {
+	const { ask, tables, sent } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(second as Row, { replaces: first?.id, withdraws: false });
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(sent).toEqual([
+		[
+			"approve_memory",
+			{ memory_id: second?.id, version: 5, replaces_version: 2 },
+		],
+	]);
+});
+
+test("an original no longer in force isn't said to be replaced", async () => {
+	const { ask, tables, questions, say } = app();
+	const [first, second] = tables.memories as Row[];
+	Object.assign(first as Row, { status: "withdrawn" });
+	Object.assign(second as Row, { replaces: first?.id });
+	say(false);
+	await ask("memories.approve", { id: id("mem", 2), version: 5 });
+	expect(questions[0]?.detail).not.toContain("replaces");
+});
+
+test("Space presses Keep, and still asks", async () => {
+	const { ask, questions, space } = app();
+	space();
+	expect((await ask("memories.forget", ref)).ok).toBe(false);
+	expect((await ask("memories.approve", ref)).ok).toBe(true);
+	expect(questions).toHaveLength(1);
 });
