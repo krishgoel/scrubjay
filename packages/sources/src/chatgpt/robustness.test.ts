@@ -505,6 +505,18 @@ describe("ids and times", () => {
 		expect(records(unnamed)[0]?.externalId).toBe("chat:n");
 	});
 
+	test("a split piece never takes another message's id", () => {
+		const events = parse(
+			chat({
+				u: user(null, "x".repeat(1_000_001), { id: "m" }),
+				n: bot("u", "A", { id: "m:1" }),
+			}),
+		);
+		expect(new Set(ids(events)).size).toBe(3);
+		expect(ids(events)[0]).toBe("m");
+		expect(ids(events)[2]).toBe("m:1");
+	});
+
 	test.each([
 		["seconds", T, "09:00"],
 		["milliseconds", (T - 60) * 1000, "08:59"],

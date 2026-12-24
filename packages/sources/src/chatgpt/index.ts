@@ -12,7 +12,7 @@ import {
 	isoTime,
 	reasonOf,
 	recordEvent,
-	splitPart,
+	splitParts,
 	stableId,
 	uniqueParts,
 	unknown,
@@ -125,7 +125,7 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		...(chat.gizmo_id?.startsWith("g-p-") && {
 			projectHint: { externalId: cut(chat.gizmo_id, LIMITS.externalId) },
 		}),
-		parts: parts.flatMap(splitPart),
+		parts: splitParts(parts),
 	});
 }
 

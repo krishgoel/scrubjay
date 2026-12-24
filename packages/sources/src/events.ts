@@ -120,6 +120,21 @@ export function splitPart(part: ImportedPart): ImportedPart[] {
 	return pieces;
 }
 
+/** Splits each long part, renaming a piece whose id another part has. */
+export function splitParts(parts: ImportedPart[]): ImportedPart[] {
+	const taken = new Set(parts.map((part) => part.externalId));
+	return parts.flatMap((part) =>
+		splitPart(part).map((piece, index) => {
+			if (!index) return piece;
+			let id = piece.externalId;
+			for (let n = 0; taken.has(id); n++)
+				id = stableId([], `${piece.externalId}:${n}`);
+			taken.add(id);
+			return { ...piece, externalId: id };
+		}),
+	);
+}
+
 export function recordEvent(
 	input: z.input<typeof importedRecord>,
 ): SourceEvent {
