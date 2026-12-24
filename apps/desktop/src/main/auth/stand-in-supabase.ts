@@ -2,7 +2,10 @@
 export function standInSupabase() {
 	const fresh = () => ({
 		/** What the next ID token sign-in is refused with. */
-		refusal: null as { status: number; msg: string } | null,
+		refusal: null as
+			| { status: number; msg: string }
+			| { status: number; error_description: string }
+			| null,
 		/** What renewing answers instead of new tokens. */
 		refreshStatus: 200,
 		/** How long the next ID token sign-in takes. */
@@ -90,7 +93,7 @@ export function standInSupabase() {
 			state.delay = 0;
 			await Bun.sleep(delay);
 			return refusal
-				? Response.json({ msg: refusal.msg }, { status: refusal.status })
+				? Response.json(refusal, { status: refusal.status })
 				: tokens();
 		},
 	});

@@ -163,15 +163,18 @@ test("a restart keeps the sign-in, and a damaged file asks for a new one", async
 
 test("a refusing server says what to register and keeps nothing", async () => {
 	const { account, browser, saved } = await setUp();
-	supabase.state.refusal = {
-		status: 400,
-		msg: "Unacceptable audience in id_token: [x]",
-	};
-	await expect(account.signIn()).rejects.toThrow(
-		`client id ${CLIENT_ID} and subject subject-owner`,
-	);
-	expect(await saved()).toBe("");
-	expect(openai.state.revoked).toEqual([latest()]);
+	// The auth server's own answers: no provider yet, then another client id.
+	for (const said of [
+		{ msg: 'Custom provider "custom:openai" not found' },
+		{ error_description: "Unacceptable audience in id_token: [x]" },
+	]) {
+		supabase.state.refusal = { status: 400, ...said };
+		await expect(account.signIn()).rejects.toThrow(
+			`client id ${CLIENT_ID} and subject subject-owner`,
+		);
+		expect(await saved()).toBe("");
+		expect(openai.state.revoked.at(-1)).toBe(latest());
+	}
 	// The id must survive, or every attempt registers a new one.
 	supabase.state.refusal = null;
 	await account.signIn();
