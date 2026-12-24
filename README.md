@@ -9,4 +9,5 @@ bun install
 bun run check
 bun run test
 bun run build
+bun run demo    # opens the app on invented data; quit from its menu bar icon (right click)
 ```
