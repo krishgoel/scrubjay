@@ -94,7 +94,8 @@ export function createAccount(options: {
 		const aside = store.leftover();
 		changed();
 		const revoked = (async () => {
-			const confirmed = !session || (await revoke(session));
+			// A file that couldn't be opened stays, to be revoked at a later start.
+			const confirmed = session ? await revoke(session) : !aside;
 			if (confirmed) aside?.discard();
 			return confirmed;
 		})();

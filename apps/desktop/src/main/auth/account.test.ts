@@ -262,7 +262,7 @@ test("an unusable refresh token ends the sign-in", async () => {
 	expect(account.state()).toEqual(out);
 	expect(await saved()).toBe("");
 	// The server session goes with it.
-	await Bun.sleep(100);
+	await until(() => requests("logout").length);
 	expect(requests("logout")).toHaveLength(1);
 });
 
@@ -343,7 +343,7 @@ test("a sign-out that couldn't revoke is finished at the next start", async () =
 	supabase.reset();
 	const next = await setUp({ folder });
 	expect(next.account.state()).toEqual(out);
-	await Bun.sleep(100);
+	await until(() => !left(folder));
 	expect(openai.state.revoked).toEqual([latest()]);
 	expect(requests("logout")).toHaveLength(1);
 	expect(left(folder)).toBe(false);
@@ -367,6 +367,7 @@ test("signing out works when the Mac can no longer encrypt", async () => {
 test("signing out says when the sign-in couldn't be removed", async () => {
 	const { account, folder } = await setUp();
 	await account.signIn();
+	await chmod(join(folder, "account"), 0o400);
 	await chmod(folder, 0o500);
 	try {
 		expect(await account.signOut()).toEqual({ revoked: true, removed: false });
@@ -391,7 +392,7 @@ test("signing out beats a sign-in, a renewal and an answer under way", async () 
 	supabase.state.delay = 100;
 	const signingIn = account.signIn();
 	signingIn.catch(() => {});
-	await Bun.sleep(50);
+	await until(() => requests("grant_type=id_token").length);
 	await account.signOut();
 	await expect(signingIn).rejects.toThrow("cancelled");
 	expect(account.state()).toEqual(out);
@@ -404,12 +405,48 @@ test("signing out beats a sign-in, a renewal and an answer under way", async () 
 	const asking = ask(account);
 	renewing.catch(() => {});
 	asking.catch(() => {});
-	await Bun.sleep(30);
+	await until(
+		() =>
+			requests("/rest/v1/").length &&
+			openai.state.tokenRequests.some(
+				(sent) => sent.get("grant_type") === "refresh_token",
+			),
+	);
 	await account.signOut();
 	await expect(renewing).rejects.toThrow(SignedOut);
 	await expect(asking).rejects.toThrow(SignedOut);
 	expect(openai.state.revoked).toContain(latest());
 	expect(await saved()).toBe("");
+});
+
+test("signing out with a locked keychain keeps the file to revoke later", async () => {
+	const first = await setUp();
+	await first.account.signIn();
+	const { folder } = first;
+	const locked = await setUp({
+		folder,
+		cipher: {
+			...cipher,
+			decryptString: () => {
+				throw new Error("locked");
+			},
+		},
+	});
+	expect(await locked.account.signOut()).toEqual({
+		revoked: false,
+		removed: true,
+	});
+	expect(left(folder)).toBe(true);
+	expect(openai.state.revoked).toEqual([]);
+	// The keychain opens again, and the next start finishes the sign-out.
+	await setUp({ folder });
+	await until(() => !left(folder));
+	expect(openai.state.revoked).toEqual([latest()]);
+});
+
+test("signing out when already signed out reports nothing left", async () => {
+	const { account } = await setUp();
+	expect(await account.signOut()).toEqual({ revoked: true, removed: true });
 });
 
 test("send adds the key and token itself, and a caller can't", async () => {
