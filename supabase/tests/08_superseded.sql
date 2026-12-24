@@ -73,7 +73,7 @@ select is(pg_temp.import(array[pg_temp.rec('m', 'alpha delta charlie')]) #> '{re
   '{"added":0,"updated":1,"unchanged":2,"superseded":0}'::jsonb, 'a part that comes back is restored');
 select is(pg_temp.shown('m'), 'alpha delta charlie', 'and shown');
 select pg_temp.import(array[pg_temp.rec('twice', 'one two')]);
-select is(pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice', 'one two')]) #>> '{records,1,result}',
+select is(pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice', 'one two')]) #>> '{records,0,result}',
   'unchanged', 'a meeting listed twice in a batch is judged as a whole');
 
 select pg_temp.import(array[pg_temp.rec('split', 'a b'),

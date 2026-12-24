@@ -39,3 +39,7 @@ delete from auth.identities where provider_id = '<sub>';
 ```
 
 Access tokens already issued work until they expire, one hour by default. Don't delete the user: that erases their whole library.
+
+## Imports
+
+A note or meeting title is whatever the last import said.
