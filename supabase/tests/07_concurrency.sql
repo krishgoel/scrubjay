@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(3);
+select plan(6);
 
 select dblink_connect(name, format('host=%s port=%s dbname=%s user=%s password=postgres',
   host(inet_server_addr()), inet_server_port(), current_database(), current_user))
@@ -62,6 +62,23 @@ select is(pg_temp.race(
   #>> '{notes,0,result}', 'kept', 'an edit committing during an import is kept');
 select is((select body from dblink('first', $$select body from public.notes
   where owner_id = 'cccccccc-0000-0000-0000-00000000000c'$$) as t(body text)), 'mine', 'and not overwritten');
+
+create temp table memory as select id from dblink('first',
+  $$select public.remember('{"statement":"Tea","kind":"fact","basis":"stated"}') ->> 'id'$$) as t(id text);
+create function pg_temp.revise(statement text) returns text language sql as $$
+  select format('select public.revise_memory(%L)::text', jsonb_build_object('id', id, 'version', 1,
+    'action', 'replace', 'basis', 'stated', 'statement', statement)) from memory
+$$;
+select is(pg_temp.race(pg_temp.revise('Coffee'), pg_temp.revise('Water'))::jsonb ->> 'result', 'conflict',
+  'of two edits at once, the second is told');
+select is((select s from dblink('first', $$select statement from public.memories
+  where owner_id = 'cccccccc-0000-0000-0000-00000000000c'$$) as t(s text)), 'Coffee', 'and the first is not lost');
+
+select pg_temp.race($$select public.remember('{"statement":"Milk","kind":"fact","basis":"stated"}')::text$$,
+  $$select public.remember('{"statement":"Milk","kind":"fact","basis":"stated"}')::text$$);
+select is((select n from dblink('first', $$select count(*) from public.memories
+  where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and statement = 'Milk'$$) as t(n int)), 1,
+  'the same memory saved twice at once is saved once');
 
 select dblink_exec('first', $$delete from auth.users where id = 'cccccccc-0000-0000-0000-00000000000c'$$);
 select dblink_disconnect(name) from unnest(array['first', 'second']) name;
