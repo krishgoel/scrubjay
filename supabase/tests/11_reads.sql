@@ -177,6 +177,7 @@ insert into public.memory_versions (owner_id, memory_id, version, kind, statemen
 set local role authenticated;
 select pg_temp.as_user('a', 'client-1');
 select ok(pg_temp.fetch('mem_00000000000a') is not null and pg_temp.context() !~ 'ferns', 'withdrawn is not in force');
+select pg_temp.as_user('b', 'client-2');
 select throws_ok($$select pg_temp.context('{"project":"proj_000000000001"}')$$, 'PT400', null, 'nor their project');
 select set_config('request.jwt.claims', '{"role":"authenticated"}', true);
 select throws_ok($$select pg_temp.fetch('rec_000000000001')$$, 'PT403', null, 'a token with no user reads nothing');
