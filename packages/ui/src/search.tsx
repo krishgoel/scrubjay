@@ -52,6 +52,8 @@ export function SearchResults({
 	const { data, failed, retry } = useLoad(client, load);
 	const [asked, setAsked] = useState<string>();
 	const [attempt, setAttempt] = useState(0);
+	// An edited question is a new one: typing the old one again must not ask it.
+	if (asked !== undefined && asked !== query) setAsked(undefined);
 	return (
 		<>
 			<Row
