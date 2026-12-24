@@ -192,8 +192,9 @@ export function createWindows() {
 			});
 			void app.dock?.show();
 		} else main.show();
-		void load(main, view);
+		const loaded = load(main, view);
 		app.focus({ steal: true });
+		return loaded;
 	}
 
 	return {
