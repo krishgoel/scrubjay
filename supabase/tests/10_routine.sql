@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(60);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -405,6 +405,19 @@ select pg_temp.op(r, jsonb_build_object('op', 'revise_memory', 'id', id, 'versio
   'evidence', pg_temp.quote('k1'))) from w_word, w_mem;
 select is((select count(*) from public.memory_evidence e join w_mem on w_mem.id = e.memory_id where e.version = 3),
   1::bigint, 'it is saved behind the new wording');
+
+-- One text for two projects is two notes, each once.
+reset role;
+insert into public.projects (owner_id, name) values ('eeeeeeee-0000-0000-0000-00000000000e', 'Kiln'),
+  ('eeeeeeee-0000-0000-0000-00000000000e', 'Loom');
+set local role authenticated;
+create temp table w_two as select pg_temp.pending() as r, jsonb_build_object('done', false, 'notes', '[
+  {"kind": "note", "title": "Rota", "body": "Same."}, {"kind": "note", "title": "Rota", "body": "Same.", "project": "Kiln"},
+  {"kind": "note", "title": "Rota", "body": "Same.", "project": "Loom"}]'::jsonb) as body;
+select pg_temp.submit(r, body) from w_two;
+select pg_temp.submit(r, body) from w_two;
+select results_eq($$select p.name from public.notes n left join public.projects p on p.id = n.project_id
+  where n.title = 'Rota' order by 1$$, $$values ('Kiln'), ('Loom'), (null)$$, 'a note for each project');
 
 select * from finish();
 rollback;

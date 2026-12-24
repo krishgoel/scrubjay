@@ -173,6 +173,9 @@ begin
         where v.owner_id = owner and v.run_id = run and n.kind = item ->> 'kind'
           and v.title = item ->> 'title' and v.body = item ->> 'body'
           and v.record_id is not distinct from item ->> 'record_id' and n.day is not distinct from (item ->> 'day')::date
+          -- An edited summary keeps its project when none is given.
+          and v.project_id is not distinct from coalesce(private.project_id(owner, item ->> 'project'),
+            case when n.kind = 'summary' then v.project_id end)
         limit 1;
       if answer is not null then
         return answer;
