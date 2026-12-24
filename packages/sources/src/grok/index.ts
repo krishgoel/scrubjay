@@ -43,28 +43,37 @@ interface Timed {
 }
 
 /**
- * By time. At a shared time an answer listed before its question is put after
- * it, unless a question of that time already came before.
+ * By time. At a shared time, answers listed before their question are put after
+ * it, unless a question of that time already came before them.
  */
 function inOrder(messages: Timed[]): ImportedPart[] {
 	messages.sort((a, b) => a.at - b.at);
-	const ordered: Timed[] = [];
+	const ordered: ImportedPart[] = [];
+	let askedAt: string | undefined;
 	for (let i = 0; i < messages.length; i++) {
-		const [a, b] = [messages[i] as Timed, messages[i + 1]];
-		const before = ordered.at(-1);
-		if (
-			b &&
-			a.part.role === "assistant" &&
-			b.part.role === "user" &&
-			a.part.saidAt &&
-			a.part.saidAt === b.part.saidAt &&
-			!(before?.part.role === "user" && before.at === a.at)
-		) {
-			ordered.push(b, a);
-			i++;
-		} else ordered.push(a);
+		const { part } = messages[i] as Timed;
+		const tied = (role: string, index: number) => {
+			const other = messages[index]?.part;
+			return other?.role === role && other.saidAt === part.saidAt;
+		};
+		if (part.role === "assistant" && part.saidAt && part.saidAt !== askedAt) {
+			// Taken as one run, so it is only walked once.
+			let end = i + 1;
+			while (tied("assistant", end)) end++;
+			const question = tied("user", end) ? messages[end]?.part : undefined;
+			if (question) {
+				ordered.push(question);
+				askedAt = question.saidAt;
+			}
+			for (; i < end; i++) ordered.push((messages[i] as Timed).part);
+			// The loop steps past the question, or back to what follows the run.
+			if (!question) i--;
+		} else {
+			ordered.push(part);
+			if (part.role === "user") askedAt = part.saidAt;
+		}
 	}
-	return ordered.map((message) => message.part);
+	return ordered;
 }
 
 /**

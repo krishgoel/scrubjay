@@ -242,6 +242,16 @@ test.each([
 		["Q1", "A1", "Q2", "A2"],
 	],
 	[
+		"two answers listed before their question",
+		[bot("a", "A1"), bot("b", "A2"), say("q", "Q")],
+		["Q", "A1", "A2"],
+	],
+	[
+		"a second answer listed before the next question",
+		[say("q1", "Q1"), bot("a", "A1"), bot("b", "A2"), say("q2", "Q2")],
+		["Q1", "A1", "A2", "Q2"],
+	],
+	[
 		"an earlier question, then an answer listed first",
 		[say("a", "Q1", { create_time: T - 60 }), bot("b", "A2"), say("c", "Q2")],
 		["Q1", "Q2", "A2"],
@@ -315,3 +325,10 @@ test("empty fields are not counted", () => {
 	);
 	expect(counted(events)).toEqual([]);
 });
+
+test("very many tied answers are ordered quickly", () => {
+	const answers = Array.from({ length: 50_000 }, (_, n) => bot(`a${n}`, "A"));
+	const start = performance.now();
+	parse(chat(answers));
+	expect(performance.now() - start).toBeLessThan(3000);
+}, 60_000);
