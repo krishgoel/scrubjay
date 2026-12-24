@@ -10,6 +10,7 @@ bun run check     # Biome + TypeScript across all workspaces
 bun run test
 bun run build
 bun run format
+bun run --filter @scrubjay/desktop start   # build and open the app
 bunx supabase start   # local database, needs Docker
 bunx supabase test db
 ```
