@@ -368,3 +368,20 @@ test("an answer stored as blocks is read", () => {
 		{ text: "Question: Which pot?\nAnswer: Blue" },
 	]);
 });
+
+test("an answer block whose text is no string is counted and stops nothing", () => {
+	const output = [{ type: "input_text", text: { toString: null } }];
+	const lines = [
+		message("typed before"),
+		asked("request_user_input"),
+		given(output),
+		reply("said after", { id: "m" }),
+	];
+	expect(partsOf(...lines)).toMatchObject([
+		{ text: "typed before" },
+		{ text: "said after" },
+	]);
+	expect(parse(`${[meta({}), ...lines].join("\n")}\n`)).toContainEqual(
+		expect.objectContaining({ type: "failed" }),
+	);
+});

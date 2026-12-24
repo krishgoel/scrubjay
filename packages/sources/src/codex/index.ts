@@ -65,10 +65,12 @@ function replies(
 	asked: Map<string, string>,
 	output: z.infer<typeof content>,
 ): { said: string; broken: boolean } {
-	const text =
-		typeof output === "string"
-			? output
-			: output.map((part) => part.text).join("");
+	const blocks = typeof output === "string" ? [{ text: output }] : output;
+	// A block's text comes from the file and need not be a string.
+	const texts = blocks.flatMap(({ text }) =>
+		typeof text === "string" ? text : [],
+	);
+	const text = texts.join("");
 	const given = Object.entries(json(answers, text)?.answers ?? {});
 	const read = given.flatMap(([id, value]) => {
 		const one = reply.safeParse(value);
@@ -76,7 +78,8 @@ function replies(
 			? `Question: ${asked.get(id) ?? id}\nAnswer: ${one.data.answers.join(", ")}`
 			: [];
 	});
-	return { said: read.join("\n\n"), broken: read.length < given.length };
+	const broken = texts.length < blocks.length || read.length < given.length;
+	return { said: read.join("\n\n"), broken };
 }
 
 type Item = z.infer<typeof messageItem>["payload"];
