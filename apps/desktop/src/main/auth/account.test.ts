@@ -290,6 +290,19 @@ test("rotated tokens that can't be saved are not thrown away", async () => {
 	expect(await saved()).toContain(`"refreshToken":"${latest()}"`);
 });
 
+test("signing out when the disk can't be written leaves no saved access", async () => {
+	let refused: RegExp | null = null;
+	const { account, file } = await setUp({ cipher: failing(() => refused) });
+	await account.signIn();
+	refused = /./;
+	expect(await account.signOut()).toEqual({ revoked: true });
+	// What can't be rewritten is removed, so a restart finds nothing to use.
+	const next = await setUp({ file });
+	expect(next.account.state().signedIn).toBe(false);
+	expect(await session(next.account)).toBeNull();
+	await expect(readFile(file)).rejects.toThrow("ENOENT");
+});
+
 test("signing out during the server sign-in wins", async () => {
 	const { account, saved } = await setUp();
 	supabase.state.delay = 150;
