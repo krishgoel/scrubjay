@@ -142,7 +142,8 @@ exception when data_exception or integrity_constraint_violation or program_limit
 end;
 $$;
 
--- Whether this run has already put every one of these quotes behind the memory, so sending them again adds none.
+-- Whether this run has already put every one of these quotes behind the memory's current wording, so sending
+-- them again adds none.
 create function private.supported(owner uuid, run text, memory text, evidence jsonb) returns boolean
 language sql stable set search_path = ''
 as $$
@@ -150,6 +151,8 @@ as $$
     select 1 from jsonb_array_elements(evidence) e where not exists (
       select 1 from public.memory_versions v
       join public.memory_evidence x on x.memory_id = v.memory_id and x.version = v.version
+      join public.memories m on m.id = v.memory_id
+      join public.memory_versions c on c.memory_id = m.id and c.version = m.version and c.wording = v.wording
       where v.owner_id = owner and v.memory_id = memory and v.run_id = run and x.record_id = e ->> 'record_id'
         and 'part_' || x.part_id = e ->> 'part_id' and x.quote = e ->> 'quote'))
 $$;

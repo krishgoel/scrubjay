@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(59);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -388,6 +388,23 @@ insert into public.memories (owner_id, kind, statement, basis, status, written_b
   values ('aaaaaaaa-0000-0000-0000-00000000000a', 'fact', 'one two', 'entered', 'active', 'owner');
 set local role authenticated;
 select is(public.get_pending('{}') -> 'related_memories', '[]'::jsonb, 'another owner''s memory is not related');
+
+-- A quote given to older wording does not count as given to the new one.
+create temp table w_word as select pg_temp.pending() as r;
+grant select on w_word to authenticated;
+create function pg_temp.op(r jsonb, o jsonb) returns text language sql as $$
+  select pg_temp.submit(r, jsonb_build_object('done', false, 'operations', jsonb_build_array(o))) #>> '{operations,0,id}'
+$$;
+grant execute on function pg_temp.op(jsonb, jsonb) to authenticated;
+create temp table w_mem as select pg_temp.op(r, jsonb_build_object('op', 'remember', 'statement', 'Kit paints', 'kind', 'fact',
+  'basis', 'observed', 'evidence', pg_temp.quote('k1'))) as id from w_word;
+grant select on w_mem to authenticated;
+select pg_temp.op(r, jsonb_build_object('op', 'revise_memory', 'id', id, 'version', 1, 'action', 'replace',
+  'statement', 'Kit sketches', 'basis', 'observed', 'evidence', pg_temp.quote('k2'))) from w_word, w_mem;
+select pg_temp.op(r, jsonb_build_object('op', 'revise_memory', 'id', id, 'version', 2, 'action', 'support',
+  'evidence', pg_temp.quote('k1'))) from w_word, w_mem;
+select is((select count(*) from public.memory_evidence e join w_mem on w_mem.id = e.memory_id where e.version = 3),
+  1::bigint, 'it is saved behind the new wording');
 
 select * from finish();
 rollback;
