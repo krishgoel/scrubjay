@@ -94,7 +94,7 @@ select is(pg_temp.import(array[pg_temp.rec('x1', array[pg_temp.part('p1', 'one')
   #>> '{records,0,result}', 'updated', 'a new title is an update');
 select is((select content_changed_at from public.records), '2000-01-01'::timestamptz, 'but not a content change');
 select is(pg_temp.import(array[pg_temp.rec('x1', array[pg_temp.part('p1', 'one!'), pg_temp.part('p2', 'two'), pg_temp.part('p3', 'three')])])
-  #> '{records,0,parts}', '{"added":1,"updated":1,"unchanged":1}'::jsonb, 'changed and new messages are counted');
+  #> '{records,0,parts}', '{"added":1,"updated":1,"unchanged":1,"superseded":0}'::jsonb, 'changed and new messages are counted');
 select ok((select content_changed_at > '2000-01-01' from public.records), 'which is a content change');
 select is_empty($$select 1 from ids i left join public.parts p using (id, external_id) where p.id is null$$,
   'no part was deleted or reinserted');

@@ -129,6 +129,15 @@ body {
 	-webkit-app-region: no-drag;
 }
 
+/*
+ * The side room of every column in the window. A scrollbar's place is kept on
+ * both sides, so titles and rows line up whether or not a column scrolls.
+ */
+@utility page-gutter {
+	padding-inline: --spacing(6);
+	scrollbar-gutter: stable both-edges;
+}
+
 @layer components {
 	.panel {
 		background: var(--panel);
