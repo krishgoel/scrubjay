@@ -21,8 +21,9 @@ export function resolveAsset(root: string, url: string): string | null {
 /** A link the system browser may open, or null. */
 export function externalUrl(url: string): string | null {
 	try {
-		const parsed = new URL(url);
-		return parsed.protocol === "https:" ? parsed.href : null;
+		const { protocol, username, password, href } = new URL(url);
+		const web = protocol === "https:" || protocol === "http:";
+		return web && !username && !password ? href : null;
 	} catch {
 		return null;
 	}
