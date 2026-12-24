@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importedRecord, type SourceEvent } from "@scrubjay/core";
+import { SignedOut } from "../auth/signed-out.ts";
 import { UserError } from "../bridge.ts";
 import { TooSlow } from "../library/database.ts";
 import { createEngine, type EngineOptions } from "./engine.ts";
@@ -495,6 +496,7 @@ test("a long chat cut off by a lost connection resumes where it was", async () =
 	});
 	await held.on();
 	await held.engine.sync("codex");
+	held.clock.at += 30_000;
 	await createEngine(held.options()).sync("codex");
 	expect(db.calls.map((c) => c.parts)).toEqual([2000, 2000, 1000]);
 });
@@ -644,4 +646,69 @@ test("one account's wait does not delay another", async () => {
 	await held.on();
 	await held.engine.sync("codex");
 	expect(held.reads).toEqual(["a", "a"]);
+});
+
+test.each([0, 1])(
+	"a file that always fails, at %i, blocks no other",
+	async (at) => {
+		const names = ["a", "b", "c"];
+		// Conversations go oldest first, which with equal times is the listing's order.
+		const bad = names[at] as string;
+		const db = fakeDatabase();
+		let down = true;
+		const held = setup(names, {
+			call: async (name, args) => {
+				if (down && JSON.stringify(args).includes(`"${bad}"`))
+					throw new Error("internal error");
+				return db.call(name, args);
+			},
+		});
+		await held.on();
+		await held.engine.sync("codex");
+		expect(db.records.size).toBe(2);
+		expect(held.lastError()).toBe("Files not saved yet: 1.");
+		down = false;
+		held.clock.at += 30_000;
+		await held.engine.sync("codex");
+		expect(db.records.size).toBe(3);
+	},
+);
+
+test("three failures in a row end the pass", async () => {
+	const held = setup(["a", "b", "c", "d"], {
+		call: async () => {
+			throw new Error("offline");
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a", "b", "c"]);
+	expect(held.lastError()).toBe("Can't reach your library. Trying again.");
+});
+
+test("a lost sign-in ends the pass at once", async () => {
+	const held = setup(["a", "b"], {
+		call: async () => {
+			throw new SignedOut();
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	expect(held.reads).toEqual(["a"]);
+});
+
+test("quitting during a read says nothing about the file", async () => {
+	let quit = true;
+	const held = setup(["a"], {
+		read: async () => {
+			if (!quit) return { events: [event("a")] };
+			held.engine.stop();
+			return { error: "Reading was stopped." };
+		},
+	});
+	await held.on();
+	await held.engine.sync("codex");
+	quit = false;
+	await createEngine(held.options()).sync("codex");
+	expect(held.saved()).toEqual(["codex/a"]);
 });

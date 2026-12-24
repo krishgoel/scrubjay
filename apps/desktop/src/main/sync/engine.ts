@@ -5,6 +5,7 @@ import type {
 	ImportedNote,
 	ImportedRecord,
 } from "@scrubjay/core";
+import { SignedOut } from "../auth/signed-out.ts";
 import { UserError } from "../bridge.ts";
 import type { Library } from "../library/database.ts";
 import { type Listing, WATCHED, type Watched } from "./files.ts";
@@ -26,6 +27,8 @@ const SAVE_EVERY = 2000;
 const MAY_PASS = [TIMED_OUT, STOPPED_ON_FILE, NOT_STARTED];
 const WILL_NOT_PASS = [OUTSIDE, NOT_A_FILE];
 const LIST_TIMEOUT = 60_000;
+/** This many files failing one after another is not the files' doing. */
+const IN_A_ROW = 3;
 
 export interface EngineOptions {
 	state: ReturnType<typeof openState>;
@@ -112,6 +115,9 @@ export function createEngine({
 		};
 		const { items, unreadable } = await listed(kind);
 		let count = 0;
+		let failures = 0;
+		let reached = false;
+		let trouble: unknown;
 		let saved = Date.now();
 
 		// A thread can run over two files, and what is sent second goes after:
@@ -160,24 +166,53 @@ export function createEngine({
 					if (event.type === "note") notes.push(event.note);
 				}
 				const partial = result.events.some((event) => event.type === "failed");
-				const sent = await send(ask, kind, { records, notes }, before, {
-					account: () => account() ?? "",
-					partial,
-					meetings: { from: path, at: modified, held: source.meetings },
-					// Without its stamp, so that a pass cut short reads the file again.
-					keep(memory) {
-						source.files[path] = {
-							stamp: "",
-							memory,
-							failed: false,
-							waiting: true,
-							misplaced: 0,
-						};
-						if (Date.now() - saved <= SAVE_EVERY) return;
-						saved = Date.now();
-						void state.save().catch(() => {});
-					},
-				});
+				let kept = false;
+				let sent: Awaited<ReturnType<typeof send>>;
+				try {
+					sent = await send(ask, kind, { records, notes }, before, {
+						account: () => account() ?? "",
+						partial,
+						meetings: { from: path, at: modified, held: source.meetings },
+						// Without its stamp, so that a pass cut short reads the file again.
+						keep(memory) {
+							kept = true;
+							source.files[path] = {
+								stamp: "",
+								memory,
+								failed: false,
+								waiting: true,
+								misplaced: 0,
+							};
+							if (Date.now() - saved <= SAVE_EVERY) return;
+							saved = Date.now();
+							void state.save().catch(() => {});
+						},
+					});
+					failures = 0;
+					reached = true;
+				} catch (error) {
+					if (
+						error instanceof Halted ||
+						error instanceof AccountChanged ||
+						error instanceof SignedOut ||
+						account() !== who
+					)
+						throw error;
+					// One file the database chokes on must not hold back the rest.
+					source.files[path] = {
+						stamp,
+						memory: source.files[path]?.memory ?? before,
+						failed: false,
+						waiting: true,
+						misplaced: 0,
+						retry,
+					};
+					if (kept) changed();
+					if (++failures >= IN_A_ROW) throw error;
+					trouble = error;
+					progress({ kind, read: ++count, done: false });
+					continue;
+				}
 				// A meeting read in part was held back, or has to be sent again.
 				const waiting =
 					sent.later > 0 ||
@@ -198,6 +233,9 @@ export function createEngine({
 				saved = Date.now();
 			}
 		}
+
+		// Nothing got through, so this is the library's trouble: say what it said.
+		if (trouble && !reached) throw trouble;
 
 		// Forget files that are gone, unless a folder hid some.
 		if (!unreadable) {
