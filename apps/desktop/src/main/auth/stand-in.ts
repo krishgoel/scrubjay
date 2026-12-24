@@ -21,12 +21,16 @@ export async function standInOpenAI() {
 		/** What a refresh answers instead of new tokens. */
 		refreshError: null as string | object | null,
 		refreshDelay: 0,
+		/** Seconds the next access tokens last. */
+		expiresIn: 3600,
 		/** How long a code exchange takes. */
 		exchangeDelay: 0,
 		issued: 0,
 		tokenRequests: [] as URLSearchParams[],
 		revoked: [] as string[],
 		revokeStatus: 200,
+		/** Answer the token address with a redirect to one that would work. */
+		redirect: false,
 		/** A field the next token replies lack. */
 		omit: null as string | null,
 	};
@@ -42,7 +46,13 @@ export async function standInOpenAI() {
 				state.revoked.push(body.get("token") ?? "");
 				return new Response(null, { status: state.revokeStatus });
 			}
-			if (path !== "/token") return new Response(null, { status: 404 });
+			if (path === "/token" && state.redirect)
+				return new Response(null, {
+					status: 307,
+					headers: { location: "/moved" },
+				});
+			if (path !== "/token" && path !== "/moved")
+				return new Response(null, { status: 404 });
 			state.tokenRequests.push(body);
 			const refused = (error: string | object) =>
 				Response.json(typeof error === "string" ? { error } : error, {
@@ -74,7 +84,7 @@ export async function standInOpenAI() {
 				refresh_token: `refresh-${n}`,
 				id_token: await idToken(nonce),
 				token_type: "Bearer",
-				expires_in: 3600,
+				expires_in: state.expiresIn,
 				scope: state.scope,
 			};
 			if (state.omit) delete reply[state.omit];

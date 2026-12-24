@@ -1,12 +1,25 @@
 import { join } from "node:path";
-import { app, globalShortcut, ipcMain, Menu } from "electron";
+import {
+	app,
+	dialog,
+	globalShortcut,
+	ipcMain,
+	Menu,
+	safeStorage,
+	shell,
+} from "electron";
 import { CALL } from "../channels.ts";
-import { SignedOut } from "./auth/signed-out.ts";
+import { createAccount, readConfig } from "./auth/account.ts";
+import { OPENAI } from "./auth/openai.ts";
+import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { createSettings } from "./settings.ts";
+import { createSync } from "./sync/app.ts";
+import { spawnReader } from "./sync/electron.ts";
+import { createReader } from "./sync/reader.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -44,13 +57,57 @@ async function start() {
 			},
 		},
 	);
-	// Sign-in hands over the real `send`. Until then nobody is signed in.
-	const library = database(async () => {
-		throw new SignedOut();
+	// Set at build time (see .env.example); the window can't change them.
+	const account = createAccount({
+		provider: OPENAI,
+		store: createStore(app.getPath("userData"), safeStorage),
+		config: readConfig(
+			import.meta.env.MAIN_VITE_SUPABASE_URL,
+			import.meta.env.MAIN_VITE_SUPABASE_KEY,
+		),
+		openBrowser: (url) => shell.openExternal(url),
+		onChange: (state) => {
+			windows.emit("auth.changed", state);
+			if (state.signedIn) sync.start();
+		},
 	});
+	app.on("will-quit", account.cancel);
+	const sync = createSync({
+		home: app.getPath("home"),
+		data: app.getPath("userData"),
+		email: () => account.state().email,
+		call: database(account.send).call,
+		emit: (name, value) => windows.emit(name, value),
+		reader: createReader({ spawn: spawnReader }),
+	});
+	app.on("will-quit", sync.stop);
 	const handlers: Handlers = {
 		...connect.handlers,
-		...reads(library),
+		...reads(database(account.send)),
+		...sync.handlers,
+		"auth.state": async () => account.state(),
+		"auth.signIn": () => account.signIn(),
+		"auth.cancel": async () => {
+			account.cancel();
+			return {};
+		},
+		"auth.signOut": async () => {
+			const { revoked, removed } = await account.signOut();
+			const left = [
+				!removed &&
+					"The saved sign-in couldn't be removed from this Mac, so it may return after a restart. Check the disk and keychain access. If you are signed in again after a restart, sign out then.",
+				!revoked &&
+					"OpenAI or your server didn't confirm the sign-out. Scrubjay tries again when it next starts; you can also disconnect it in ChatGPT's settings.",
+			].filter(Boolean);
+			if (left.length)
+				void dialog.showMessageBox({
+					message: removed
+						? "Signed out on this Mac"
+						: "Sign-out isn't complete",
+					detail: left.join("\n\n"),
+				});
+			return {};
+		},
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
 		"app.openWindow": async () => {
@@ -73,9 +130,15 @@ async function start() {
 			input,
 		),
 	);
+	// A choice in the menu is a person's own.
 	const tray = createTray(windows, (name, input) =>
-		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
+		bridge(
+			{ url: `${APP_ORIGIN}/`, isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		),
 	);
+	sync.start();
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());
