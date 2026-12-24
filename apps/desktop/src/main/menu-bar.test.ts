@@ -1,7 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
+	chmod,
 	mkdir,
 	mkdtemp,
+	readdir,
 	readFile,
 	rm,
 	stat,
@@ -17,6 +19,11 @@ import { createSettings } from "./settings.ts";
 const SHORTCUT = "Command+Shift+J";
 const off = { openAtLogin: false, searchShortcut: null };
 const folders: string[] = [];
+const nothing = {
+	register: () => true,
+	unregister: () => {},
+	openAtLogin: () => {},
+};
 afterEach(async () => {
 	for (const folder of folders.splice(0))
 		await rm(folder, { recursive: true, force: true });
@@ -89,6 +96,14 @@ test("a shortcut macOS uses for editing or screenshots is refused", async () => 
 		"Command+Shift+#",
 		"Command+Control+Shift+4",
 		"Command+Option+Shift+V",
+		// Electron ignores spaces, so they can't hide a blocked key.
+		"Command+Shift+ 3",
+		"Command + Shift + Z",
+		// Log out, lock the screen and force quit.
+		"Command+Shift+Q",
+		"Command+Control+Q",
+		"Command+Option+Escape",
+		"Cmd+Alt+Esc",
 	])
 		await expect(
 			settings.save({ openAtLogin: false, searchShortcut }),
@@ -135,6 +150,34 @@ test("a damaged settings file is kept, and its content isn't logged", async () =
 	await settingsOver();
 	expect(log.mock.calls).toHaveLength(0);
 	log.mockRestore();
+});
+
+test("an earlier kept copy is never overwritten", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const { file } = await settingsOver();
+	await writeFile(`${file}.damaged`, "first");
+	await writeFile(file, "second");
+	createSettings(file, nothing);
+	expect(await readFile(`${file}.damaged`, "utf8")).toBe("first");
+	const kept = await readdir(dirname(file));
+	const contents = await Promise.all(
+		kept.map((name) => readFile(join(dirname(file), name), "utf8")),
+	);
+	expect(contents.sort()).toEqual(["first", "second"]);
+	log.mockRestore();
+});
+
+test("a damaged file that can't be moved still lets the app start", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const { file } = await settingsOver("{");
+	await writeFile(file, "{");
+	await chmod(dirname(file), 0o500);
+	try {
+		expect(createSettings(file, nothing).get()).toEqual(off);
+	} finally {
+		await chmod(dirname(file), 0o700);
+		log.mockRestore();
+	}
 });
 
 test("a busy shortcut doesn't stop the login setting changing", async () => {

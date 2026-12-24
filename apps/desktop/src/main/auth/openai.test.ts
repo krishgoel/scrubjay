@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
+import { networkInterfaces } from "node:os";
 import { authorize, createOpenAI } from "./openai.ts";
 import { CLIENT_ID, standInOpenAI } from "./stand-in.ts";
 
@@ -16,19 +17,22 @@ beforeEach(() => {
 		exchangeDelay: 0,
 		tokenRequests: [],
 		revoked: [],
+		revokeStatus: 200,
+		refreshError: null,
+		omit: null,
 	});
 });
 
 /** Runs one sign-in, with `browser` standing in for the user's. */
 function signIn(
 	browser: (url: string) => unknown,
-	options: { clientId?: string; signal?: AbortSignal } = {},
+	options: { clientId?: string; signal?: AbortSignal; limit?: number } = {},
 ) {
 	return authorize(openai.provider, {
 		hostId: "urn:uuid:00000000-0000-4000-8000-000000000000",
 		clientId: options.clientId ?? null,
-		idTokenHint: null,
 		signal: options.signal ?? new AbortController().signal,
+		...(options.limit ? { limit: options.limit } : {}),
 		openBrowser: async (url) => {
 			void browser(url);
 		},
@@ -116,6 +120,7 @@ test("an ID token that isn't ours is refused", async () => {
 	const past = Math.floor(Date.now() / 1000) - 60;
 	for (const claims of [
 		{ nonce: "0".repeat(64) },
+		{ nonce: undefined },
 		{ aud: "oaiapp_someoneelse" },
 		{ aud: [CLIENT_ID, "oaiapp_someoneelse"] },
 		{ iss: "https://evil.example" },
@@ -239,4 +244,76 @@ test("a refresh rotates tokens and says when they are unusable", async () => {
 	openai.state.refreshError = "server_error";
 	await expect(client.refresh(CLIENT_ID, "refresh-old")).rejects.toThrow();
 	openai.state.refreshError = null;
+});
+
+test("a refresh error is recognised in either shape", async () => {
+	const client = createOpenAI(openai.provider);
+	for (const shape of [
+		{ error: { code: "refresh_token_reused" } },
+		{ code: "refresh_token_reused" },
+	]) {
+		openai.state.refreshError = shape;
+		expect(await client.refresh(CLIENT_ID, "refresh-old")).toBeNull();
+	}
+});
+
+test("tokens that arrive in a reply nobody can use are revoked", async () => {
+	openai.state.omit = "expires_in";
+	await expect(signIn(approve)).rejects.toThrow("wasn't understood");
+	expect(openai.state.revoked).toEqual([`refresh-${openai.state.issued}`]);
+});
+
+test("a clock a few seconds off doesn't block sign-in", async () => {
+	openai.state.claims = { nbf: Math.floor(Date.now() / 1000) + 5 };
+	expect((await signIn(approve)).subject).toBe("subject-owner");
+});
+
+test("an outage isn't reported as a refusal by the person", async () => {
+	await expect(
+		signIn((url) => fetch(openai.approve(url, { error: "server_error" }))),
+	).rejects.toThrow("couldn't sign you in");
+});
+
+test("revoking says when OpenAI never confirmed it", async () => {
+	openai.state.revokeStatus = 400;
+	const client = createOpenAI(openai.provider);
+	expect(await client.revoke(CLIENT_ID, "refresh-old")).toBe(false);
+});
+
+test("an abandoned or cancelled sign-in stops listening", async () => {
+	for (const options of [
+		// The second signal only ends the wait if the limit stops working.
+		{ limit: 50, signal: AbortSignal.timeout(2000) },
+		{ signal: AbortSignal.timeout(50) },
+	]) {
+		let back = "";
+		const started = Date.now();
+		await expect(
+			signIn((url) => {
+				back = openai.approve(url).href;
+			}, options),
+		).rejects.toThrow("cancelled");
+		expect(Date.now() - started).toBeLessThan(1000);
+		await expect(fetch(back)).rejects.toThrow();
+	}
+});
+
+test("the listener is reachable from this Mac only", async () => {
+	const outside = Object.values(networkInterfaces())
+		.flat()
+		.filter((each) => each?.family === "IPv4" && !each.internal)
+		.map((each) => each?.address ?? "");
+	const reached: string[] = [];
+	await signIn(async (url) => {
+		const back = openai.approve(url);
+		for (const address of ["[::1]", ...outside])
+			await fetch(`http://${address}:${back.port}/`, {
+				signal: AbortSignal.timeout(500),
+			}).then(
+				() => reached.push(address),
+				() => {},
+			);
+		await fetch(back);
+	});
+	expect(reached).toEqual([]);
 });

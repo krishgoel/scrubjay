@@ -55,7 +55,7 @@ async function start() {
 	// Set at build time (see .env.example); the window can't change them.
 	const account = createAccount({
 		provider: OPENAI,
-		store: createStore(join(app.getPath("userData"), "account"), safeStorage),
+		store: createStore(app.getPath("userData"), safeStorage),
 		config: readConfig(
 			import.meta.env.MAIN_VITE_SUPABASE_URL,
 			import.meta.env.MAIN_VITE_SUPABASE_KEY,
@@ -63,6 +63,7 @@ async function start() {
 		openBrowser: (url) => shell.openExternal(url),
 		onChange: (state) => windows.emit("auth.changed", state),
 	});
+	app.on("will-quit", account.dispose);
 	const handlers: Handlers = {
 		...connect.handlers,
 		"auth.state": async () => account.state(),
@@ -77,7 +78,7 @@ async function start() {
 				!removed &&
 					"The saved sign-in couldn't be removed from this Mac, so it may return after a restart. Check the disk and keychain access. If you are signed in again after a restart, sign out then.",
 				!revoked &&
-					"OpenAI didn't confirm the sign-out. You can disconnect Scrubjay in ChatGPT's settings.",
+					"OpenAI or your server didn't confirm the sign-out. Scrubjay tries again when it next starts; you can also disconnect it in ChatGPT's settings.",
 			].filter(Boolean);
 			if (left.length)
 				void dialog.showMessageBox({

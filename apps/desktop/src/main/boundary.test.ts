@@ -146,8 +146,18 @@ test("starting, stopping or ending a sign-in needs a real input", async () => {
 			expect((await call({ ...window, spendInput }, name, {})).ok).toBe(false);
 	}
 	expect(ran).toBe(0);
+	// A button pressed with Space fires on release, so Space counts for these.
+	const spaces: unknown[] = [];
+	const keyboard = {
+		...window,
+		spendInput: (space?: boolean) => {
+			spaces.push(space);
+			return true;
+		},
+	};
 	for (const name of calls)
-		expect((await call(clicked, name, {})).ok).toBe(true);
+		expect((await call(keyboard, name, {})).ok).toBe(true);
+	expect(spaces).toEqual([true, true, true]);
 });
 
 test("saving settings and every question need a real input", async () => {

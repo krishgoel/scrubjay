@@ -1,25 +1,26 @@
 import { randomUUID } from "node:crypto";
 import type { DesktopOutput } from "@scrubjay/core";
-import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
+import { databaseUrl } from "./database-url.ts";
 import {
 	authorize,
 	createOpenAI,
 	type Provider,
 	stillWanted,
 } from "./openai.ts";
-import type { createStore } from "./store.ts";
+import { SignedOut } from "./signed-out.ts";
+import type { Secrets, Store, Tokens } from "./store.ts";
+import { type Config, createServerAuth } from "./supabase.ts";
 
 /**
  * The server this build talks to, or null. It comes from MAIN_VITE_SUPABASE_URL
  * and MAIN_VITE_SUPABASE_KEY, and both must pass: an https URL (http only for
  * 127.0.0.1 or localhost) and a `sb_publishable_` key, never a secret one.
  */
-export function readConfig(url: unknown, key: unknown) {
+export function readConfig(url: unknown, key: unknown): Config | null {
 	const config = z
 		.object({
-			// Plain http only for a local server.
 			url: z.union([
 				z.url({ protocol: /^https$/ }),
 				z.url({ protocol: /^http$/, hostname: /^(127\.0\.0\.1|localhost)$/ }),
@@ -31,246 +32,241 @@ export function readConfig(url: unknown, key: unknown) {
 }
 
 type State = DesktopOutput<"auth.state">;
-type Grant = Awaited<ReturnType<typeof authorize>>;
+type Half = "openai" | "server";
 
 /**
- * The one owner of who is signed in. Signed in means both halves: OpenAI tokens
- * and a Supabase session, and whatever ends one ends both. Anything that changes
- * them takes a turn, and after waiting on the network first checks, inside that
- * turn, that what it waited for is still wanted.
+ * The one owner of the session. `current` is the sign-in in use, or null. After
+ * every wait, a result is kept only if `current` is still the sign-in that asked
+ * for it. Tokens are renewed only here, and only when someone needs one.
  */
 export function createAccount(options: {
 	provider: Provider;
-	store: ReturnType<typeof createStore>;
-	config: ReturnType<typeof readConfig>;
+	store: Store;
+	config: Config | null;
 	openBrowser: (url: string) => Promise<void>;
 	onChange: (state: State) => void;
 }) {
 	const { provider, store, config } = options;
 	const openai = createOpenAI(provider);
+	const server = config && createServerAuth(config);
+	let current: Secrets | null = store.load();
+	/** The sign-in under way in the browser, if any. */
 	let attempt: AbortController | null = null;
-	let refreshing: Promise<string | null> | null = null;
-	let queue: Promise<unknown> = Promise.resolve();
-	function turn<T>(work: () => Promise<T>): Promise<T> {
-		const done = queue.then(work);
-		queue = done.catch(() => {});
-		return done;
-	}
+	/** `current` is ahead of the disk, because a save failed. */
+	let unsaved = false;
+	/** One renewal for each set of tokens, however many ask. */
+	const renewals = new WeakMap<Tokens, Promise<string>>();
 
-	const supabase =
-		config &&
-		createClient(config.url, config.key, {
-			global: {
-				// A turn waits on sign-in calls, so none may hang.
-				fetch: ((input, init) =>
-					fetch(
-						input,
-						String(input).includes("/auth/v1/")
-							? { ...init, signal: AbortSignal.timeout(30_000) }
-							: init,
-					)) as typeof fetch,
-			},
-			auth: {
-				detectSessionInUrl: false,
-				storage: {
-					getItem: (key: string) => store.read().supabase[key] ?? null,
-					setItem: (key: string, value: string) =>
-						store.update((s) => ({
-							...s,
-							supabase: { ...s.supabase, [key]: value },
-						})),
-					removeItem: (key: string) =>
-						store.update((s) => {
-							const { [key]: _, ...rest } = s.supabase;
-							return { ...s, supabase: rest };
-						}, true),
-				},
-			},
-		});
-
-	const hasSession = () => Object.keys(store.read().supabase).length > 0;
-	function state(): State {
-		const { tokens, registration } = store.read();
-		const signedIn = !!tokens && hasSession();
-		return {
-			signedIn,
-			email: signedIn ? (registration?.email ?? null) : null,
-		};
-	}
+	const state = (): State => ({
+		signedIn: !!current,
+		email: current?.email ?? null,
+	});
 	const changed = () => options.onChange(state());
 
-	/**
-	 * Forgets both halves. Returns the OpenAI grant left to revoke, and whether
-	 * the disk forgot too. Only from inside a turn. Signing out also drops the
-	 * hint for the next sign-in.
-	 */
-	async function end(dropHint = false) {
-		const { tokens, registration } = store.read();
-		// Offline, this still drops the local session.
-		if (hasSession())
-			await supabase?.auth.signOut({ scope: "local" }).catch(() => {});
-		const removed = await store
-			.update(({ tokens: _, ...saved }) => {
-				const { idToken, ...kept } = saved.registration ?? { clientId: "" };
-				return {
-					...saved,
-					...(dropHint && saved.registration ? { registration: kept } : {}),
-					supabase: {},
-				};
-			}, true)
-			// Memory has forgotten. The disk mustn't remember for the next start.
-			.catch(() => store.erase())
-			.then(
-				() => true,
-				() => false,
-			);
-		const grant =
-			tokens && registration
-				? { clientId: registration.clientId, refreshToken: tokens.refreshToken }
-				: null;
-		return { grant, removed };
+	function keep(session: Secrets) {
+		try {
+			store.save(session);
+			unsaved = false;
+		} catch {
+			unsaved = true;
+		}
 	}
-	/** False if OpenAI never confirmed it. */
-	const revoke = async (
-		grant: Awaited<ReturnType<typeof end>>["grant"] | undefined,
-	) => !grant || openai.revoke(grant.clientId, grant.refreshToken);
 
-	// Supabase ends a session it can no longer renew. It holds its own lock while
-	// saying so, hence the timeout; it also says so when `end` signs it out.
-	supabase?.auth.onAuthStateChange((event) => {
-		if (event !== "SIGNED_OUT") return;
-		setTimeout(async () => {
-			const ended = await turn(async () =>
-				hasSession() || !store.read().tokens ? null : end(),
-			);
-			await revoke(ended?.grant);
-			changed();
-		}, 0);
-	});
+	/** Revokes both halves. False if either went unconfirmed. */
+	async function revoke(session: Secrets) {
+		const done = await Promise.all([
+			openai.revoke(session.clientId, session.openai.refreshToken),
+			server?.end(session.server) ?? false,
+		]);
+		return done.every(Boolean);
+	}
+
+	/**
+	 * Signs out: forget, move the secrets aside, tell the windows, and only then
+	 * go to the network. The file stays until both have confirmed.
+	 */
+	function end() {
+		const session = current;
+		current = null;
+		unsaved = false;
+		const removed = store.retire();
+		const aside = store.leftover();
+		changed();
+		const revoked = (async () => {
+			const confirmed = !session || (await revoke(session));
+			if (confirmed) aside?.discard();
+			return confirmed;
+		})();
+		return { removed, revoked };
+	}
+
+	// A sign-out that a quit or a lost connection cut short.
+	const aside = store.leftover();
+	if (aside?.secrets)
+		void revoke(aside.secrets).then((confirmed) => {
+			if (confirmed) aside.discard();
+		});
+
+	/** Gives up whatever an attempt or a late renewal was issued. */
+	async function drop(
+		clientId: string,
+		half: Half,
+		tokens: Tokens,
+	): Promise<void> {
+		if (half === "openai") await openai.revoke(clientId, tokens.refreshToken);
+		else await server?.logout(tokens.accessToken).catch(() => {});
+	}
+
+	async function renew(session: Secrets, half: Half) {
+		const held = session[half];
+		const next =
+			half === "openai"
+				? await openai.refresh(session.clientId, held.refreshToken)
+				: await server?.refresh(held.refreshToken);
+		if (current !== session) {
+			if (next) await drop(session.clientId, half, next);
+			throw new SignedOut();
+		}
+		if (!next) {
+			end();
+			throw new SignedOut();
+		}
+		// A renewed ID token is dropped here: it has no nonce, so on its own it
+		// would sign anyone in.
+		const { accessToken, refreshToken, expiresAt } = next;
+		session[half] = { accessToken, refreshToken, expiresAt };
+		keep(session);
+		return accessToken;
+	}
+
+	/** A token to use now. `rejected` is one that just got a 401. */
+	async function token(session: Secrets, half: Half, rejected?: string) {
+		// Never write an ended sign-in back to disk.
+		if (current !== session) throw new SignedOut();
+		if (unsaved) keep(session);
+		const held = session[half];
+		if (held.accessToken !== rejected && held.expiresAt - Date.now() > 60_000)
+			return held.accessToken;
+		let renewal = renewals.get(held);
+		if (!renewal) {
+			renewal = renew(session, half);
+			renewals.set(held, renewal);
+			renewal.catch(() => renewals.delete(held));
+		}
+		return renewal;
+	}
 
 	async function signIn(): Promise<State> {
-		if (!supabase) throw new UserError("This build has no server configured.");
+		if (!server) throw new UserError("This build has no server configured.");
+		if (current) throw new UserError("You're already signed in.");
 		store.check();
 		attempt?.abort();
 		attempt = new AbortController();
 		const { signal } = attempt;
-		if (!store.read().hostId)
-			await store.update((s) => ({ ...s, hostId: `urn:uuid:${randomUUID()}` }));
-		const { hostId = "", registration: known } = store.read();
+		const known = store.registration();
+		const hostId = known.hostId ?? `urn:uuid:${randomUUID()}`;
+		store.register({ ...known, hostId });
 
 		const grant = await authorize(provider, {
 			hostId,
-			clientId: known?.clientId ?? null,
-			idTokenHint: known?.idToken ?? null,
+			clientId: known.clientId ?? null,
 			onRegistered: (clientId) =>
-				store.update((s) => ({
-					...s,
-					registration: { ...s.registration, clientId },
-				})),
+				store.register({ ...store.registration(), clientId }),
 			openBrowser: options.openBrowser,
 			signal,
 		});
-		return turn(async () => {
-			let serverSignedIn = false;
-			try {
-				stillWanted(signal);
-				if (known?.subject && known.subject !== grant.subject)
-					throw new UserError(
-						"That's a different ChatGPT account than the one Scrubjay is linked to.",
-					);
-				// Only the ID token goes to Supabase, never an OpenAI token.
-				const { error } = await supabase.auth.signInWithIdToken({
-					provider: "custom:openai",
-					token: grant.idToken,
-					nonce: grant.rawNonce,
-				});
-				if (error) throw await refusal(error, grant, !!known?.subject);
-				serverSignedIn = true;
-				stillWanted(signal);
-				await save(grant);
-			} catch (failure) {
-				// Nothing was kept, so nothing may stay usable.
-				if (serverSignedIn) await end();
-				await openai.revoke(grant.clientId, grant.refreshToken);
-				throw failure;
-			}
-			changed();
-			return state();
-		});
+		let issued: Tokens | undefined;
+		try {
+			stillWanted(signal);
+			if (known.subject && known.subject !== grant.subject)
+				throw new UserError(
+					"That's a different ChatGPT account than the one Scrubjay is linked to.",
+				);
+			// Only the ID token goes to Supabase, never an OpenAI token.
+			const reply = await server.signIn(grant.idToken, grant.rawNonce);
+			issued = reply.tokens;
+			stillWanted(signal);
+			if (!reply.tokens)
+				throw refusal(reply, grant.clientId, grant.subject, !!known.subject);
+			const { clientId, subject, email } = grant;
+			const session = {
+				clientId,
+				email,
+				openai: {
+					accessToken: grant.accessToken,
+					refreshToken: grant.refreshToken,
+					expiresAt: grant.expiresAt,
+				},
+				server: reply.tokens,
+			};
+			store.register({ hostId, clientId, subject });
+			store.save(session);
+			current = session;
+		} catch (failure) {
+			// Only what this attempt received: nothing else is touched.
+			if (issued) await drop(grant.clientId, "server", issued);
+			await openai.revoke(grant.clientId, grant.refreshToken);
+			throw failure;
+		}
+		changed();
+		return state();
 	}
 
-	async function refusal(
-		error: { message: string; status?: number | undefined },
-		{ clientId, subject }: Grant,
+	function refusal(
+		{ status, message }: { status: number; message: string },
+		clientId: string,
+		subject: string,
 		linked: boolean,
 	) {
-		if (/unacceptable audience/i.test(error.message))
+		if (/unacceptable audience/i.test(message))
 			return new UserError(
 				`Your server doesn't know this app yet. Register client id ${clientId} and subject ${subject}, then sign in again.`,
 			);
-		if (error.status !== 403)
+		if (status !== 403)
 			return new UserError("Your server refused the sign-in.");
 		// Let the next try choose another account.
-		if (!linked) await store.update(({ registration: _, ...s }) => s);
+		if (!linked) {
+			const { hostId } = store.registration();
+			store.register(hostId ? { hostId } : {});
+		}
 		return new UserError(
 			`This account isn't allowed on your server (subject ${subject}).`,
 		);
 	}
 
-	const save = (grant: Grant) =>
-		store.update((s) => ({
-			...s,
-			registration: {
-				clientId: grant.clientId,
-				subject: grant.subject,
-				email: grant.email,
-				idToken: grant.idToken,
-			},
-			tokens: {
-				accessToken: grant.accessToken,
-				refreshToken: grant.refreshToken,
-				expiresAt: grant.expiresAt,
-			},
-		}));
+	/** Asks the database, as the signed-in person. */
+	async function send(path: string, init: RequestInit = {}) {
+		const session = current;
+		if (!session || !config) throw new SignedOut();
+		const url = databaseUrl(config.url, path);
+		const stillCurrent = () => {
+			if (current !== session) throw new SignedOut();
+		};
+		async function ask(accessToken: string) {
+			stillCurrent();
+			const headers = new Headers(init.headers);
+			headers.set("apikey", config?.key ?? "");
+			headers.set("authorization", `Bearer ${accessToken}`);
+			const limit = AbortSignal.timeout(30_000);
+			const response = await fetch(url, {
+				...init,
+				headers,
+				redirect: "error",
+				signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
+			});
+			// Read it all now, so nothing arrives after the check.
+			const body = await response.arrayBuffer();
+			stillCurrent();
+			return new Response(body.byteLength ? body : null, response);
+		}
 
-	async function refresh(): Promise<string | null> {
-		const { tokens, registration } = store.read();
-		if (!tokens || !registration) return null;
-		const { clientId, subject } = registration;
-		const next = await openai.refresh(clientId, tokens.refreshToken);
-		// An ID token we can't verify doesn't replace the hint.
-		const identity = next?.idToken
-			? await openai.verify(next.idToken, clientId).catch(() => null)
-			: null;
-		const { token, dropped } = await turn(async () => {
-			// Signed out, or in again, while we waited: these belong to nobody.
-			const now = store.read().tokens;
-			if (now?.refreshToken !== tokens.refreshToken)
-				return {
-					token: now?.accessToken ?? null,
-					dropped: next && { clientId, refreshToken: next.refreshToken },
-				};
-			if (!next || (identity && identity.sub !== subject)) {
-				const { grant: ended } = await end();
-				changed();
-				return {
-					token: null,
-					dropped: next ? { clientId, refreshToken: next.refreshToken } : ended,
-				};
-			}
-			const { accessToken, refreshToken, expiresAt, idToken } = next;
-			await store.update(
-				(s) => ({
-					...s,
-					registration: identity ? { ...registration, idToken } : registration,
-					tokens: { accessToken, refreshToken, expiresAt },
-				}),
-				true,
-			);
-			return { token: accessToken, dropped: null };
-		});
-		await revoke(dropped);
-		return token;
+		let used = await token(session, "server");
+		const response = await ask(used);
+		if (response.status !== 401) return response;
+		used = await token(session, "server", used);
+		const again = await ask(used);
+		if (again.status === 401) throw new SignedOut();
+		return again;
 	}
 
 	return {
@@ -279,32 +275,27 @@ export function createAccount(options: {
 		cancel() {
 			attempt?.abort();
 		},
+		send,
 		/**
-		 * `revoked` is false if OpenAI never confirmed it, `removed` if the
-		 * sign-in may still be saved on this Mac.
+		 * `revoked` is false if OpenAI or the server never confirmed it, `removed`
+		 * if the sign-in is still saved on this Mac.
 		 */
 		async signOut() {
 			attempt?.abort();
-			const { grant, removed } = await turn(() => end(true));
-			changed();
-			return { revoked: await revoke(grant), removed };
+			const { removed, revoked } = end();
+			return { removed, revoked: await revoked };
 		},
-		/** A current OpenAI access token for main's own requests. */
-		async accessToken(): Promise<string | null> {
-			const { tokens } = store.read();
-			if (!tokens || !hasSession()) return null;
-			await store.flush();
-			if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
-			refreshing ??= refresh().finally(() => {
-				refreshing = null;
-			});
-			return refreshing;
+		/**
+		 * A current OpenAI access token, for main's own requests. Pass the one
+		 * OpenAI just answered 401 to, to have it renewed.
+		 */
+		async accessToken(rejected?: string) {
+			if (!current) throw new SignedOut();
+			return token(current, "openai", rejected);
 		},
-		/** The signed-in client other parts of main read and write with. */
-		supabase,
+		/** For when the app quits. */
 		dispose() {
 			attempt?.abort();
-			void supabase?.auth.stopAutoRefresh();
 		},
 	};
 }

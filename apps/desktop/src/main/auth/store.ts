@@ -1,8 +1,16 @@
-import { readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import {
+	closeSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
-import { writePrivate } from "../files.ts";
 
 /** Electron's safeStorage, which keeps its key in the macOS keychain. */
 export type Cipher = {
@@ -11,101 +19,129 @@ export type Cipher = {
 	decryptString: (data: Buffer) => string;
 };
 
-const saved = z.object({
+/** Which app registration this Mac is. No secrets, and it survives sign-out. */
+const registration = z.object({
 	hostId: z.string().optional(),
-	/** Kept after sign-out, so the next sign-in is the same registration. */
-	registration: z
-		.object({
-			clientId: z.string(),
-			subject: z.string().optional(),
-			email: z.string().optional(),
-			/** Sent as a hint on the next sign-in; dropped on sign-out. */
-			idToken: z.string().optional(),
-		})
-		.optional(),
-	tokens: z
-		.object({
-			accessToken: z.string(),
-			refreshToken: z.string(),
-			expiresAt: z.number(),
-		})
-		.optional(),
-	/** Supabase's session, as its client stores it. */
-	supabase: z.record(z.string(), z.string()).default({}),
+	clientId: z.string().optional(),
+	subject: z.string().optional(),
 });
-export type Saved = z.infer<typeof saved>;
+export type Registration = z.infer<typeof registration>;
 
-/** Everything about the account, in one encrypted file. */
-export function createStore(file: string, cipher: Cipher) {
-	let current: Saved = { supabase: {} };
-	let unreadable = false;
-	let loaded = false;
-	/** Memory is ahead of the file, because a write failed. */
-	let ahead = false;
-	let queue: Promise<unknown> = Promise.resolve();
+const tokens = z.object({
+	accessToken: z.string(),
+	refreshToken: z.string(),
+	expiresAt: z.number(),
+});
+export type Tokens = z.infer<typeof tokens>;
 
-	function read(): Saved {
-		if (loaded) return current;
-		loaded = true;
+/** One sign-in. It is never an ID token or a nonce. */
+const secrets = z.object({
+	clientId: z.string(),
+	email: z.string(),
+	openai: tokens,
+	server: tokens,
+});
+export type Secrets = z.infer<typeof secrets>;
+
+/**
+ * The account's files. Everything is synchronous, so no write is ever under way
+ * while a sign-out moves the secrets aside.
+ */
+export function createStore(folder: string, cipher: Cipher) {
+	const account = join(folder, "account");
+	const revoking = join(folder, "account.revoking");
+	const registered = join(folder, "registration.json");
+
+	const bytes = (path: string) => {
 		try {
-			const data = readFileSync(file);
-			current = saved.parse(JSON.parse(cipher.decryptString(data)));
-		} catch (error) {
-			// Never write over a file we couldn't read: it may only be locked.
-			unreadable = (error as NodeJS.ErrnoException).code !== "ENOENT";
+			return readFileSync(path);
+		} catch {
+			return null;
 		}
-		return current;
+	};
+	/** Null for a file that is damaged, or that the keychain won't open. */
+	const open = (data: Buffer) => {
+		try {
+			return secrets.parse(JSON.parse(cipher.decryptString(data)));
+		} catch {
+			return null;
+		}
+	};
+	/** Replaces `path` in one step, readable by the owner only. */
+	function write(path: string, data: string | Buffer) {
+		mkdirSync(folder, { recursive: true });
+		const temporary = `${path}.tmp`;
+		rmSync(temporary, { force: true });
+		const file = openSync(temporary, "wx", 0o600);
+		try {
+			writeFileSync(file, data);
+			fsyncSync(file);
+		} finally {
+			closeSync(file);
+		}
+		renameSync(temporary, path);
 	}
 
-	const store = {
-		read,
-		/** Throws if nothing can safely be saved. */
+	return {
+		/** Throws if nothing could be saved safely. */
 		check() {
-			read();
 			if (!cipher.isEncryptionAvailable())
 				throw new UserError(
 					"Scrubjay can't encrypt on this Mac, so it won't sign in.",
 				);
-			if (unreadable)
-				throw new UserError(
-					"Scrubjay can't read its saved sign-in. Allow keychain access and restart.",
+		},
+		registration(): Registration {
+			try {
+				return registration.parse(
+					JSON.parse(bytes(registered)?.toString() ?? "{}"),
 				);
+			} catch {
+				return {};
+			}
+		},
+		register(next: Registration) {
+			write(registered, JSON.stringify(next));
 		},
 		/**
-		 * One change at a time, each written whole. With `always` it holds in
-		 * memory even if the write fails: for forgetting, and for rotated tokens.
+		 * The saved sign-in, or null. One that can't be read stays where it is, as
+		 * the keychain may only be locked, until a new sign-in replaces it.
 		 */
-		update(change: (saved: Saved) => Saved, always = false) {
-			const done = queue.then(async () => {
-				store.check();
-				const next = change(current);
-				if (always) {
-					current = next;
-					ahead = true;
+		load(): Secrets | null {
+			const data = bytes(account);
+			return data && open(data);
+		},
+		save(next: Secrets) {
+			this.check();
+			write(account, cipher.encryptString(JSON.stringify(next)));
+		},
+		/**
+		 * Takes the sign-in out of use, keeping it for revoking. A rename needs no
+		 * encryption and almost no disk space. False if it is still there.
+		 */
+		retire() {
+			try {
+				renameSync(account, revoking);
+			} catch {
+				try {
+					rmSync(account, { force: true });
+				} catch {
+					return false;
 				}
-				await writePrivate(file, cipher.encryptString(JSON.stringify(next)));
-				current = next;
-				ahead = false;
-			});
-			queue = done.catch(() => {});
-			return done;
+			}
+			return true;
 		},
-		/**
-		 * Removes the file, for when what was forgotten can't be written over.
-		 * A file that couldn't be read stays: it may only be locked.
-		 */
-		erase() {
-			const done = queue.then(() => {
-				if (unreadable) throw new Error("unreadable");
-				return rm(file, { force: true });
-			});
-			queue = done.catch(() => {});
-			return done;
-		},
-		/** Tries again to write what only memory holds. */
-		async flush() {
-			if (ahead) await store.update((s) => s).catch(() => {});
+		/** A sign-out that still has to be finished. */
+		leftover() {
+			const data = bytes(revoking);
+			if (!data) return null;
+			return {
+				secrets: open(data),
+				/** Leaves a later sign-out's file alone. */
+				discard() {
+					if (bytes(revoking)?.equals(data)) rmSync(revoking, { force: true });
+				},
+			};
 		},
 	};
-	return store;
 }
+export type Store = ReturnType<typeof createStore>;

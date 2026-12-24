@@ -79,8 +79,10 @@ export function createBridge(options: {
 			| ((input: unknown) => Promise<unknown>)
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
-		// A switch is flipped with Space, which counts for nothing else.
-		if (GESTURE.has(name) && !spendInput?.(name === "settings.save"))
+		// Space flips a switch and presses a button. It counts for saving settings
+		// and for the sign-in buttons, and nothing else.
+		const space = name === "settings.save" || name.startsWith("auth.");
+		if (GESTURE.has(name) && !spendInput?.(space))
 			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = options.describe[name] as

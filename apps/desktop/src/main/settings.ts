@@ -1,4 +1,4 @@
-import { readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { type DesktopInput, desktopContract } from "@scrubjay/core";
 import { UserError } from "./bridge.ts";
 import { writePrivate } from "./files.ts";
@@ -24,15 +24,20 @@ const MODIFIERS: Record<string, string> = {
 	shift: "shift",
 };
 
-// What macOS does with these in every app: redo, paste as text and screenshots.
+// What macOS does with these everywhere: redo, paste as text, screenshots, lock,
+// log out and force quit.
 const RESERVED = new Set([
 	"command+shift+z",
 	"alt+command+shift+v",
+	"command+shift+q",
+	"command+control+q",
+	"alt+command+escape",
 	...["3", "4", "5", "6"].map((key) => `command+shift+${key}`),
 	...["3", "4", "6"].map((key) => `command+control+shift+${key}`),
 ]);
-// Electron takes the shifted character for the same physical key.
-const SHIFTED: Record<string, string> = {
+// Electron takes these for the same key: the shifted character, or a short name.
+const ALIASES: Record<string, string> = {
+	esc: "escape",
 	"#": "3",
 	$: "4",
 	"%": "5",
@@ -45,9 +50,10 @@ const SHIFTED: Record<string, string> = {
  * never Space or Command+V.
  */
 function refusal(shortcut: string): string | null {
-	const parts = shortcut.toLowerCase().split("+");
+	// Electron ignores spaces.
+	const parts = shortcut.toLowerCase().replace(/\s/g, "").split("+");
 	const last = parts.pop() ?? "";
-	const key = Object.hasOwn(SHIFTED, last) ? SHIFTED[last] : last;
+	const key = Object.hasOwn(ALIASES, last) ? ALIASES[last] : last;
 	const held = new Set(
 		parts.map((part) =>
 			Object.hasOwn(MODIFIERS, part) ? MODIFIERS[part] : undefined,
@@ -66,6 +72,18 @@ function refusal(shortcut: string): string | null {
 		: null;
 }
 
+/** Moves a file that can't be read aside, never over an earlier one. */
+function keep(file: string) {
+	const aside = `${file}.damaged`;
+	try {
+		renameSync(file, existsSync(aside) ? `${aside}-${Date.now()}` : aside);
+		console.error("settings.json was damaged; kept beside it");
+	} catch {
+		// The app still starts, with the defaults.
+		console.error("settings.json was damaged and couldn't be moved");
+	}
+}
+
 /** Keeps every field that is valid, so one bad field doesn't reset the rest. */
 function load(file: string): Settings {
 	const settings: Settings = { openAtLogin: false, searchShortcut: null };
@@ -81,10 +99,7 @@ function load(file: string): Settings {
 			settings.searchShortcut = shortcut.data;
 	} catch (error) {
 		// A first run has no file. Anything else is kept before it's replaced.
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-			renameSync(file, `${file}.damaged`);
-			console.error("settings.json was damaged; kept as settings.json.damaged");
-		}
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") keep(file);
 	}
 	return settings;
 }
