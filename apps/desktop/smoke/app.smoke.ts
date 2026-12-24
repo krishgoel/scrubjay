@@ -36,6 +36,17 @@ test("the built app keeps its page boxed in", async () => {
 		"body reduce light": "rgb(255, 255, 255)",
 		"body reduce dark": "rgb(30, 30, 30)",
 		"body no-preference dark": "rgba(0, 0, 0, 0)",
+		screens: {
+			sections: true,
+			unavailable: true,
+			dropdownSearch: true,
+			menu: "Settings",
+			menuAgain: "Settings",
+			dropdown: "Settings",
+			signedOut: true,
+			signedIn: false,
+			blocked: [],
+		},
 		secondLaunch: { code: 0, broughtForward: 1 },
 		process: {
 			sandboxed: true,
