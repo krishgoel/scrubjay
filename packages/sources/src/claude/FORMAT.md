@@ -12,17 +12,32 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 | --- | --- |
 | `uuid` | external id and link |
 | `name` | title; often empty, then the first prompt is used |
-| `created_at`, `updated_at` | record times |
+| `created_at`, `updated_at` | record times; a missing start falls back to the messages' |
+| `chat_messages[]`, or `messages[]` | the messages; browser export tools use the second |
 | `chat_messages[].uuid` | part external id; `<uuid>:attachment:<n>` for pasted text |
+| `parent_message_uuid` | keeps a reply after what it answers |
 | `sender` | `human` or `assistant` |
-| `content` | `text` and `voice_note` blocks; `text` on the message when there are none |
+| `content`, `text` | `text` and `voice_note` blocks, and their copy on the message |
 | `attachments` | text of pasted and uploaded documents, one part each |
 | `files` | `[file: name]`; the bytes are not in the export |
 
 ## Quirks
 
-- Edits and retries are all exported, linked by `parent_message_uuid`, with no marker for the branch in use. All are imported in time order.
-- Reasoning, tool calls and results, and injected context are skipped, except documents Claude wrote (`artifacts`, `create_file`), whose first text is kept. Later edits to them are not applied.
+- Edits and retries are all exported, with no marker for the branch in use. All are imported, by time to the microsecond, parents first.
+- Where `text` and `content` disagree, no words are dropped and `text-differs-from-content` is counted. The "not supported on your current device" placeholder in `text` is not words.
+- Everything left out is counted as `skipped:…`: reasoning, tool calls and results, widgets, injected context, edits to documents, nameless files, attachments without text, empty chats, and every other JSON file (projects and their documents, memory, account), by category.
+- Documents Claude wrote (`artifacts`, `create_file`, `Write`) are kept, including a rewrite. Edits to them are not applied.
+- A tool's input is only read for those writing tools.
+- A missing or overlong id is replaced by a hash. A repeated id keeps the first message and reports the rest.
 - Conversations do not say which project they belong to.
-- Projects, and the memory export, are not imported.
 - A message or attachment over 1,000,000 characters is split into `<id>`, `<id>:1` and so on.
+- A lone `conversations.json` is told from ChatGPT's by its content (`detect.ts`).
+
+## Unconfirmed
+
+Every fact on this page comes from public descriptions. Check these first against a real export:
+
+- the file names beside `conversations.json` and how a split export is divided;
+- the field names above, and that `text` copies the text blocks;
+- the block types, the placeholder wording and the writing tools' names and inputs;
+- whether `parent_message_uuid` is in the export at all.

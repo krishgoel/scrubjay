@@ -37,9 +37,15 @@ test("keeps what was said, pasted and written, in time order", () => {
 		["m2", "assistant", "Plant after the last frost.\nRow one: beans."],
 		["m3", "user", "And peas?"],
 	]);
-	expect(events.filter((e) => e.type === "unknown")).toEqual([
-		{ type: "unknown", what: "block:hologram" },
-	]);
+	expect(events.flatMap((e) => (e.type === "unknown" ? [e.what] : []))).toEqual(
+		[
+			"skipped:reasoning",
+			"skipped:injected-context",
+			"skipped:tool-call",
+			"skipped:tool-result",
+			"block:hologram",
+		],
+	);
 	expect(JSON.stringify(events)).not.toContain("private");
 	expect(records(events)[0]).toMatchObject({
 		externalId: "c-new",
