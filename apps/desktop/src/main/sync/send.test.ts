@@ -1086,3 +1086,41 @@ test("half a record confirmed does not finish it", async () => {
 		"assistant",
 	]);
 });
+
+// The old lines stay, hidden; `import_state` must not count them.
+test("after a new transcription there is nothing more to send", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(meeting()));
+	const again = meeting(many(3).map((p) => ({ ...p, text: `new ${p.text}` })));
+	const second = await send(db.call, "codex", file(again), first.memory);
+	expect(db.hidden("codex", "m")).toHaveLength(3);
+	db.calls.length = 0;
+	for (const memory of [second.memory, undefined]) {
+		const sent = await send(db.call, "codex", file(again), memory);
+		expect(sent).toMatchObject({ refused: 0, later: 0 });
+		if (memory) expect(db.calls).toEqual([]);
+	}
+	expect(db.hidden("codex", "m")).toHaveLength(3);
+});
+
+test("a restored meeting gets its notes back after a lost connection", async () => {
+	const db = fakeDatabase();
+	const both = { records: [meeting()], notes: [note("m:notes", "one")] };
+	const first = await send(db.call, "codex", both);
+	db.records.clear();
+	db.notes.clear();
+	let kept = first.memory;
+	const cut: Call = async (name, args) => {
+		if ((args as { notes?: unknown[] }).notes?.length) throw new Error("down");
+		return db.call(name, args);
+	};
+	await expect(
+		send(cut, "codex", both, first.memory, {
+			keep: (memory) => {
+				kept = memory;
+			},
+		}),
+	).rejects.toThrow("down");
+	await send(db.call, "codex", both, kept);
+	expect(db.notes.size).toBe(1);
+});
