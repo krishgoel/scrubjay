@@ -109,6 +109,16 @@ begin
     next.started_at := least(stored.started_at, (item ->> 'startedAt')::timestamptz);
     next.ended_at := greatest(stored.ended_at, (item ->> 'endedAt')::timestamptz);
 
+    -- Copies of one message in a batch are one only if each is the beginning of the longest, which is kept.
+    if exists (
+      select 1 from (
+        select p ->> 'text' as text, first_value(p ->> 'text') over (partition by p ->> 'externalId'
+          order by length(p ->> 'text') desc nulls last) as longest
+        from jsonb_array_elements(coalesce(held, item -> 'parts')) p) c
+      where not starts_with(c.longest, rtrim(c.text, E' \t\r\n'))) then
+      raise sqlstate 'PT400' using message = 'A record holds two different messages with one id.';
+    end if;
+
     with incoming as (
       select p.value ->> 'externalId' as external_id,
         row_number() over (order by max(p.ordinality)) - 1 as batch_position,
@@ -117,12 +127,14 @@ begin
           order by (p.value ->> 'speaker' <> '') desc nulls last, p.ordinality desc))[1] as speaker,
         (array_agg((p.value ->> 'saidAt')::timestamptz
           order by p.value ->> 'saidAt' is null, p.ordinality desc))[1] as said_at,
-        (array_agg(p.value ->> 'text' order by (p.value ->> 'text' <> '') desc nulls last, p.ordinality desc))[1] as text
+        (array_agg(p.value ->> 'text' order by length(p.value ->> 'text') desc nulls last, p.ordinality desc))[1] as text
       from jsonb_array_elements(coalesce(held, item -> 'parts')) with ordinality p
       group by 1
     ), matched as (
       select i.external_id, i.batch_position, i.role, coalesce(nullif(i.speaker, ''), p.speaker, i.speaker) as speaker,
-        coalesce(i.said_at, p.said_at) as said_at, coalesce(nullif(i.text, ''), p.text, i.text) as text,
+        coalesce(i.said_at, p.said_at) as said_at,
+        -- A cut-off copy, blank or empty included, never replaces the whole message: parts keep no history.
+        case when starts_with(p.text, rtrim(i.text, E' \t\r\n')) then p.text else i.text end as text,
         p.id is null as is_new, p.position as old_position, p.role as old_role, p.speaker as old_speaker,
         p.said_at as old_said_at, p.text as old_text, p.superseded_at as old_superseded_at
       from incoming i left join public.parts p on p.record_id = stored.id and p.external_id = i.external_id
@@ -259,7 +271,7 @@ $$;
 
 create or replace function public.search(input jsonb) returns jsonb
 language plpgsql stable security definer set search_path = ''
-set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off
+set plan_cache_mode = 'force_custom_plan' set enable_seqscan = off set enable_nestloop = off
 as $$
 declare
   owner uuid := private.caller(false);
@@ -311,7 +323,7 @@ begin
     -- The owner is checked by the joins to `eligible` below, and nothing else leaves this step.
     select p.id, p.record_id from public.parts p
     where to_tsvector('simple', left(p.text, 100000)) @@ loose and p.superseded_at is null
-  ), newest as (
+  ), newest as materialized (
     select p.id, p.record_id, p.text
     from (
       select m.id from matched m join eligible e on e.id = m.record_id

@@ -87,9 +87,8 @@ select pg_temp.import(array[jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0
 select is(pg_temp.shown('copies') || ' ' || (select p.speaker from public.parts p join public.records r on r.id = p.record_id
   where r.external_id = 'copies2'), 'hello Ada', 'a later empty copy of a part erases nothing');
 
-select pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')]);
-select is(pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')]) #>> '{records,0,result}'
-  || ' ' || pg_temp.shown('differs'), 'unchanged bravo', 'copies that disagree are settled before anything is written');
+select throws_ok($$select pg_temp.import(array[pg_temp.rec('differs', 'alpha'), pg_temp.rec('differs', 'bravo')])$$,
+  'PT400', 'A record holds two different messages with one id.', 'two copies of a meeting that disagree are refused');
 
 -- Note pages.
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:2', 'two'),
