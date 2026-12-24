@@ -8,6 +8,12 @@ const net = require("node:net");
 const { join } = require("node:path");
 const { spawn } = require("node:child_process");
 
+// A test run never takes the keyboard from whoever is at this Mac. The stubbed
+// show and focus below are what see to that: the app's dock.hide() undoes this
+// policy. The count catches an activation that gets past them.
+app.setActivationPolicy?.("prohibited");
+let activated = 0;
+app.on("did-become-active", () => activated++);
 // A second launch only has to show that it leaves.
 const second = process.env.SCRUBJAY_SECOND === "1";
 
@@ -73,6 +79,38 @@ BrowserWindow.prototype.isVisible = function () {
 };
 BrowserWindow.prototype.isFocused = () => focused;
 
+// Nothing answers questions yet, so starting one is made up here, as is a
+// meeting with a memory nobody has approved.
+const at = "2026-03-01T10:00:00Z";
+const meeting = {
+	id: "rec_000000000001",
+	source: "pocket",
+	started_at: at,
+	ended_at: null,
+	title: "Invented",
+	participants: [],
+	url: null,
+	parts: [],
+};
+const memory = {
+	id: "mem_000000000001",
+	statement: "Unsure",
+	status: "proposed",
+};
+const calls = [];
+const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+electron.ipcMain.handle = (channel, listener) =>
+	handle(channel, (event, name, input) => {
+		calls.push(name);
+		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
+		if (name === "record.get")
+			return {
+				ok: true,
+				value: { record: meeting, notes: [], memories: [memory] },
+			};
+		return listener(event, name, input);
+	});
+
 let tray;
 const listenOn = electron.Tray.prototype.on;
 electron.Tray.prototype.on = function (...args) {
@@ -82,9 +120,9 @@ electron.Tray.prototype.on = function (...args) {
 
 // The screens are behind sign-in, which a test can't do: an allowed auth.state
 // says signed in. A refused one stays refused.
-const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+const handleSignedIn = electron.ipcMain.handle.bind(electron.ipcMain);
 electron.ipcMain.handle = (channel, run) =>
-	handle(channel, async (event, name, input) => {
+	handleSignedIn(channel, async (event, name, input) => {
 		const reply = await run(event, name, input);
 		return name === "auth.state" && reply.ok
 			? { ...reply, value: { signedIn: true, email: null } }
@@ -365,7 +403,47 @@ async function probe() {
 			await text()
 		).includes("Continue with ChatGPT");
 	}
+	// A memory beside a meeting says when it isn't approved.
+	await below.webContents.executeJavaScript(
+		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "record", id: "${meeting.id}" }))`,
+	);
+	result.screens.unapproved = (await text()).includes("Unsure\nNew");
 	result.screens.blocked = await js("return window.blocked");
+
+	// Escape empties the search, cancels a running answer and puts the dropdown
+	// away. While an input method is composing it does none of that.
+	const inDropdown = (code) =>
+		dropdown().webContents.executeJavaScript(
+			`(() => { const box = document.querySelector('input[aria-label="Search or ask"]'); ${code} })()`,
+		);
+	below.show();
+	await sleep(500);
+	await inDropdown("box.focus()");
+	for (const keyCode of ["h", "i"])
+		below.webContents.sendInputEvent({ type: "char", keyCode });
+	await sleep(500);
+	await inDropdown(
+		`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Ask")).click()`,
+	);
+	await sleep(500);
+	await inDropdown(
+		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
+	);
+	await sleep(500);
+	result.composing = {
+		open: !below.isDestroyed() && below.isVisible(),
+		query: await inDropdown("return box.value"),
+		cancelled: calls.includes("ask.cancel"),
+	};
+	below.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+	await sleep(500);
+	result.escape = {
+		closed: below.isDestroyed(),
+		cancelled: calls.includes("ask.cancel"),
+	};
+	tray.emit("click");
+	await sleep(1500);
+	result.escape.reopenedQuery = await inDropdown("return box.value");
 
 	// A page that isn't the app's, holding the same bridge.
 	const other = new BrowserWindow({
@@ -433,6 +511,7 @@ async function probe() {
 	window.close();
 	await sleep(500);
 	result.closedDespitePage = window.isDestroyed();
+	result.activated = activated;
 	return result;
 }
 

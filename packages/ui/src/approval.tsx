@@ -157,7 +157,8 @@ export function ApprovalSheet({
 			ref={dialog}
 			tabIndex={-1}
 			aria-labelledby="approval"
-			className="sheet m-auto w-[28rem] rounded-xl p-5 text-foreground"
+			// It takes focus only to keep it off the buttons, so no ring.
+			className="sheet m-auto w-[28rem] rounded-xl p-5 text-foreground outline-none!"
 			onClose={onClose}
 			onCancel={(event) => {
 				if (action.busy) event.preventDefault();

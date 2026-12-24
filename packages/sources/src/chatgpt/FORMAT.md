@@ -20,7 +20,8 @@ Learned from [convoviz](https://github.com/mohamed-chs/convoviz/blob/main/docs/d
 ## Quirks
 
 - Only the current branch is imported. Without a usable `current_node`, the branch ending in the newest message is used, or the last listed one where a time is missing. Other messages are counted.
-- Where the branch runs into a missing or unreadable parent, every message is imported by time (one without a time stays after the one listed before it) and `broken-branch:all-imported` is counted.
+- Where some user or assistant messages do not hang from the top of that branch, a link is broken: every message is imported by time, never before its parent (one without a time stays after the one listed before it), and `broken-branch:all-imported` is counted. A chat missing only its root keeps its own branch.
+- `bun packages/sources/src/dry-run.ts <export>` prints counts for any export, and saves nothing.
 - **An import never deletes.** If a later export follows another branch, the answers from both stay, each with its own id and time.
 - Everything left out is counted as `skipped:…`: other branches, tool messages, images and calls, reasoning, custom instructions and memory, hidden messages, voice without a transcript, empty chats, nameless uploads and every other JSON file in the ZIP, by category.
 - A created canvas is kept as assistant text. An edit that replaces the whole canvas is kept too; other edits are only counted. `:::writing` blocks are ordinary text.

@@ -10,6 +10,7 @@ import {
 } from "./format.ts";
 import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
+import { STATUS } from "./memory.tsx";
 import { Notice, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -78,7 +79,7 @@ export function Reader({
 		<div className="flex h-full min-h-0">
 			<div className="flex min-w-0 flex-1 flex-col">
 				{/* The same box as the transcript, so their left edges line up. */}
-				<header className="shrink-0 overflow-hidden px-6 py-3 [scrollbar-gutter:stable_both-edges]">
+				<header className="shrink-0 page-gutter overflow-hidden py-3">
 					<div className="mx-auto flex max-w-[712px] flex-col gap-1">
 						{back}
 						<h1 className="pt-2 font-bold text-[26px] tracking-tight">
@@ -133,6 +134,7 @@ export function Reader({
 						<li key={memory.id}>
 							<Row
 								title={memory.statement}
+								detail={STATUS[memory.status]}
 								onClick={() => onOpen({ view: "memory", id: memory.id })}
 							/>
 						</li>

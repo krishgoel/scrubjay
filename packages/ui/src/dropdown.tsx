@@ -1,5 +1,6 @@
 import type { Note, StoredRecord } from "@scrubjay/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Client, useLoad } from "./client.ts";
 import { ago, dayKey, duration, SOURCE_NAMES } from "./format.ts";
 import { SettingsIcon } from "./icons.tsx";
@@ -17,23 +18,28 @@ interface Props {
 /** What the menu bar icon opens. */
 export function Dropdown({ client, onOpen, now = new Date() }: Props) {
 	const [query, setQuery] = useState("");
-	const search = useRef<HTMLInputElement>(null);
 	const text = query.trim();
+	// On the window, so it works after a click on empty space takes focus away.
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			// An input method uses Escape to drop what it is composing.
+			if (event.key !== "Escape" || event.isComposing) return;
+			// Emptied before closing, which cancels a running answer.
+			flushSync(() => setQuery(""));
+			window.close();
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between the buttons inside.
 		<div
 			// Its content sets the height, so the window holding it can follow.
 			className="flex max-h-[520px] w-[360px] flex-col"
-			onKeyDown={(event) => {
-				if (event.key !== "Escape") return arrowKeys(event);
-				// The focused result is about to disappear.
-				setQuery("");
-				search.current?.focus();
-			}}
+			onKeyDown={arrowKeys}
 		>
 			<div className="p-3 pb-1">
 				<input
-					ref={search}
 					type="search"
 					className="field w-full"
 					placeholder="Search or ask…"

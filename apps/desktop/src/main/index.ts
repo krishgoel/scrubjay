@@ -14,6 +14,8 @@ import { OPENAI } from "./auth/openai.ts";
 import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createConnect } from "./connect/index.ts";
+import { database } from "./library/database.ts";
+import { reads } from "./library/reads.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -66,6 +68,7 @@ async function start() {
 	app.on("will-quit", account.cancel);
 	const handlers: Handlers = {
 		...connect.handlers,
+		...reads(database(account.send)),
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
 		"auth.cancel": async () => {
