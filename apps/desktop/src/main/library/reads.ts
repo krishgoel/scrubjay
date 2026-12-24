@@ -1,10 +1,19 @@
 import {
+	evidence as evidenceShape,
 	formatPartId,
 	memoryId,
+	memory as memoryShape,
+	memoryVersion,
 	noteId,
+	note as noteShape,
+	noteVersion,
+	project as projectShape,
 	recordId,
+	recordPart,
+	record as recordShape,
+	run,
 	runId,
-	timestamp,
+	tools,
 } from "@scrubjay/core";
 import { z } from "zod";
 import { type Handlers, UserError } from "../bridge.ts";
@@ -35,6 +44,21 @@ const FIELDS =
 const MEMORY = `id,${FIELDS},created_at,updated_at`;
 const MEMORY_VERSION = `memory_id,${FIELDS},reason,run_id,created_at`;
 const EVIDENCE = "record_id,part_id,quote,version,reported_at,reported_by";
+
+// A time or a day as Postgres writes one, however far off: the row at the end of
+// a page may be one that can't be shown.
+const when = z.string().regex(/^(-?infinity|[0-9T:.+-]{10,40}( BC)?)$/);
+
+/**
+ * Rows that aren't as core expects are left out, so one of them can't empty a
+ * list. The log gets their kind and number, never what was in them.
+ */
+function usable<Item>(kind: string, shape: z.ZodType, rows: Item[]) {
+	const good = rows.filter((row) => shape.safeParse(row).success);
+	const left = rows.length - good.length;
+	if (left) console.error(`${kind}: ${left} left out`);
+	return good;
+}
 
 const is = (schema: z.ZodType) => (value: unknown) =>
 	schema.safeParse(value).success;
@@ -84,7 +108,8 @@ export function reads(library: Library): Handlers {
 			});
 			const last = page.at(-1);
 			if (!last) break;
-			rows.push(...page);
+			// Spreading a very large page into `push` overflows the stack.
+			for (const row of page) rows.push(row);
 			const values = key.map((column) => last[column] as string | number);
 			const moved = after(key, values, direction);
 			// Or a server that ignores the filter would be read forever.
@@ -162,11 +187,12 @@ export function reads(library: Library): Handlers {
 				{
 					tag: "timeline",
 					column: "started_at",
-					value: timestamp,
+					value: when,
 					id: recordId,
 				},
 			);
-			return { records: rows.map(source), nextCursor };
+			const records = usable("record", recordShape, rows.map(source));
+			return { records, nextCursor };
 		},
 		"record.get": async ({ id }) => {
 			const [record, parts, notes, proof] = await Promise.all([
@@ -190,39 +216,52 @@ export function reads(library: Library): Handlers {
 			const memories = new Map(
 				proof.flatMap(({ version, memory }) => {
 					const row = memory as Row | null;
-					return row && row.version === version ? [[row.id, row]] : [];
+					// A replaced memory has a newer one saying what's true now.
+					return row && row.version === version && row.status !== "replaced"
+						? [[row.id, row]]
+						: [];
 				}),
 			);
 			return {
 				record: {
 					...source(record),
-					parts: parts.sort(inOrder).map((part) => ({
-						part_id: formatPartId(part.id as number),
-						speaker: part.speaker ?? part.role,
-						at: part.said_at,
-						text: part.text,
-					})),
+					parts: usable(
+						"part",
+						recordPart,
+						parts.sort(inOrder).map((part) => ({
+							part_id: formatPartId(part.id as number),
+							speaker: part.speaker ?? part.role,
+							at: part.said_at,
+							text: part.text,
+						})),
+					),
 				},
-				notes: notes.sort(newestFirst),
-				memories: [...memories.values()],
+				notes: usable("note", noteShape, notes.sort(newestFirst)),
+				memories: usable("memory", memoryShape, [...memories.values()]),
 			};
 		},
-		"search.query": (input) => library.call("search", { input }),
+		"search.query": async (input) => {
+			const found = (await library.call("search", { input })) as {
+				results: unknown[];
+			};
+			const shape = tools.search.output.shape.results.element;
+			return { results: usable("result", shape, found.results) };
+		},
 		"notes.list": async ({ cursor, kind, project }) => {
 			const { rows, nextCursor } = await list(
 				"notes",
 				{ ...current, select: NOTE, ...only({ kind, project_id: project }) },
 				cursor,
 				kind === "daily"
-					? { tag: "daily", column: "day", value: z.iso.date(), id: noteId }
+					? { tag: "daily", column: "day", value: when, id: noteId }
 					: {
 							tag: "notes",
 							column: "updated_at",
-							value: timestamp,
+							value: when,
 							id: noteId,
 						},
 			);
-			return { notes: rows, nextCursor };
+			return { notes: usable("note", noteShape, rows), nextCursor };
 		},
 		"notes.get": async ({ id }) => {
 			const [note, history] = await Promise.all([
@@ -233,7 +272,9 @@ export function reads(library: Library): Handlers {
 					"version",
 				),
 			]);
-			return { note: { ...note, history } };
+			return {
+				note: { ...note, history: usable("version", noteVersion, history) },
+			};
 		},
 		"memories.list": async ({ cursor, kind, status, project }) => {
 			const { rows, nextCursor } = await list(
@@ -243,11 +284,11 @@ export function reads(library: Library): Handlers {
 				{
 					tag: "memories",
 					column: "updated_at",
-					value: timestamp,
+					value: when,
 					id: memoryId,
 				},
 			);
-			return { memories: rows, nextCursor };
+			return { memories: usable("memory", memoryShape, rows), nextCursor };
 		},
 		"memories.get": async ({ id }) => {
 			const [memory, evidence, versions] = await Promise.all([
@@ -265,15 +306,25 @@ export function reads(library: Library): Handlers {
 			return {
 				memory: {
 					...memory,
-					evidence: evidence.map(({ id: _, ...row }) => ({
-						...row,
-						part_id:
-							row.part_id === null ? null : formatPartId(row.part_id as number),
-					})),
-					history: versions.map(({ memory_id, ...row }) => ({
-						id: memory_id,
-						...row,
-					})),
+					evidence: usable(
+						"evidence",
+						evidenceShape,
+						evidence.map(({ id: _, ...row }) => ({
+							...row,
+							part_id:
+								row.part_id === null
+									? null
+									: formatPartId(row.part_id as number),
+						})),
+					),
+					history: usable(
+						"version",
+						memoryVersion,
+						versions.map(({ memory_id, ...row }) => ({
+							id: memory_id,
+							...row,
+						})),
+					),
 				},
 			};
 		},
@@ -282,20 +333,21 @@ export function reads(library: Library): Handlers {
 				"runs",
 				{ select: "id,actor,status,started_at,finished_at" },
 				cursor,
-				{ tag: "runs", column: "started_at", value: timestamp, id: runId },
+				{ tag: "runs", column: "started_at", value: when, id: runId },
 			);
 			const runs = rows.map(({ started_at, finished_at, ...row }) => ({
 				...row,
 				startedAt: started_at,
 				finishedAt: finished_at,
 			}));
-			return { runs, nextCursor };
+			return { runs: usable("run", run, runs), nextCursor };
 		},
-		"projects.list": async () => ({
-			projects: (await all("projects", { select: "id,name,folders" })).sort(
-				(a, b) => String(a.name).localeCompare(String(b.name)),
-			),
-		}),
+		"projects.list": async () => {
+			const rows = await all("projects", { select: "id,name,folders" });
+			const projects = usable("project", projectShape, rows);
+			projects.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+			return { projects };
+		},
 	} satisfies { [Name in keyof Handlers]: (input: Input<Name>) => unknown };
 	// The rows are unchecked here; the bridge checks every answer against core.
 	return handlers as unknown as Handlers;

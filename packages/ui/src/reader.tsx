@@ -1,4 +1,4 @@
-import type { RecordId, RecordPart } from "@scrubjay/core";
+import type { Memory, RecordId, RecordPart } from "@scrubjay/core";
 import { memo, useCallback } from "react";
 import { type Client, useLoad } from "./client.ts";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./format.ts";
 import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
+import { STATUS } from "./memory.tsx";
 import { Notice, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -29,6 +30,29 @@ const Part = memo(function Part({ part }: { part: RecordPart }) {
 		</div>
 	);
 });
+
+/** What was learned from it, saying which of them isn't approved. */
+export function LinkedMemories({
+	memories,
+	onOpen,
+}: {
+	memories: Memory[];
+	onOpen: (route: Route) => void;
+}) {
+	return (
+		<ul>
+			{memories.map((memory) => (
+				<li key={memory.id}>
+					<Row
+						title={memory.statement}
+						detail={STATUS[memory.status]}
+						onClick={() => onOpen({ view: "memory", id: memory.id })}
+					/>
+				</li>
+			))}
+		</ul>
+	);
+}
 
 /** One meeting or chat, with what was learned from it alongside. */
 export function Reader({
@@ -128,16 +152,7 @@ export function Reader({
 				{memories.length === 0 && (
 					<p className="px-3 text-tertiary">None yet.</p>
 				)}
-				<ul>
-					{memories.map((memory) => (
-						<li key={memory.id}>
-							<Row
-								title={memory.statement}
-								onClick={() => onOpen({ view: "memory", id: memory.id })}
-							/>
-						</li>
-					))}
-				</ul>
+				<LinkedMemories memories={memories} onOpen={onOpen} />
 			</aside>
 		</div>
 	);

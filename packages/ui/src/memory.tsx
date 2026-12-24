@@ -16,7 +16,7 @@ import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
-const STATUS: Record<MemoryStatus, string> = {
+export const STATUS: Record<MemoryStatus, string> = {
 	active: "",
 	proposed: "New",
 	replaced: "Replaced",
