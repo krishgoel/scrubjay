@@ -11,3 +11,7 @@ bun run test
 bun run build
 bun run demo    # opens the app on invented data; quit from its menu bar icon (right click)
 ```
+
+To install on your Mac: copy `apps/desktop/.env.example` to `apps/desktop/.env` and fill it in, then run `bun run --filter @scrubjay/desktop package`.
+Quit Scrubjay if it is running, drag `apps/desktop/dist/Scrubjay.app` into Applications and open it.
+It is signed only for this Mac, so after each rebuild macOS asks for your login password to open "Scrubjay Safe Storage": choose Always Allow.
