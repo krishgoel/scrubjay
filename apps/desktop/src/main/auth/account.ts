@@ -114,6 +114,13 @@ export function createAccount(options: {
 		});
 	}
 
+	// What a quit or a lost connection left to be revoked.
+	for (const { secrets, discard } of store.leftovers())
+		if (secrets)
+			void revoke(secrets).then((confirmed) => {
+				if (confirmed) discard();
+			});
+
 	async function renew(session: Secrets, half: Half) {
 		const held = session[half];
 		const next =
