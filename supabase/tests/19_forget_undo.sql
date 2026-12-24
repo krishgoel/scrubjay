@@ -1,10 +1,9 @@
 -- Forgetting a memory and undoing a routine run: who may, repeats, and what the owner did since.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(37);
 
-insert into auth.users (id, email) values
-  ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
+insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
   ('bbbbbbbb-0000-0000-0000-00000000000b', 'b@example.com');
 
 create function pg_temp.as_user(who text, client text default null) returns void language sql as $$
@@ -89,8 +88,7 @@ grant select on run to authenticated;
 insert into m select 'fence', public.remember('{"statement":"The fence is oak","kind":"fact","basis":"stated"}') ->> 'id';
 insert into m select 'roof', public.remember('{"statement":"The roof is slate","kind":"fact","basis":"stated"}') ->> 'id';
 insert into answers select 'run', public.submit_run(jsonb_build_object('run_id', (select id from run), 'done', true,
-  'skipped', '["rec_000000000002"]'::jsonb,
-  'operations', jsonb_build_array(
+  'skipped', '["rec_000000000002"]'::jsonb, 'operations', jsonb_build_array(
     jsonb_build_object('op', 'remember', 'statement', 'The shed gets painted green', 'kind', 'fact',
       'basis', 'observed', 'evidence', (select evidence from quoted)),
     jsonb_build_object('op', 'revise_memory', 'id', pg_temp.id('fence'), 'version', 1, 'action', 'replace',
@@ -199,6 +197,30 @@ reset role;
 select ok((select processed_at is not null from public.records where id = 'rec_000000000003'), 'and it stays done');
 select is((select count(*) from public.memory_evidence where memory_id = pg_temp.id('hose') and quote is not null),
   0::bigint, 'no quote of the rewording is left');
+
+-- A support logs who supported, not whose words they are. Undo must not hand the owner's words to that client.
+select pg_temp.as_user('a');
+select pg_temp.save('pump', 'The pump is in the shed');
+select pg_temp.as_user('a', 'client-1');
+select public.revise_memory(jsonb_build_object('id', pg_temp.id('pump'), 'version', 1, 'action', 'support'));
+reset role;
+insert into public.records (id, source_id, external_id, kind, started_at) values
+  ('rec_000000000004', 'src_000000000001', 'x4', 'meeting', now());
+insert into public.parts (record_id, external_id, position, role, text) values
+  ('rec_000000000004', 'p', 0, 'speaker', 'The pump needs oil.');
+set local role authenticated;
+select pg_temp.as_user('a', 'client-1');
+create temp table fifth as select public.get_pending('{}') ->> 'run_id' as id;
+grant select on fifth to authenticated;
+select public.submit_run(jsonb_build_object('run_id', id, 'operations', jsonb_build_array(
+  jsonb_build_object('op', 'revise_memory', 'id', pg_temp.id('pump'), 'version', 2, 'action', 'support',
+    'evidence', (select evidence from quoted))))) from fifth;
+select pg_temp.as_user('a');
+select public.undo_run(id) from fifth;
+select is(pg_temp.state('pump'), 'active 4 owner The pump is in the shed', 'the words are still the owner''s');
+select pg_temp.as_user('a', 'client-1');
+select public.revise_memory(jsonb_build_object('id', pg_temp.id('pump'), 'version', 4, 'action', 'withdraw'));
+select is(pg_temp.state('pump'), 'active 4 owner The pump is in the shed', 'so an AI can still only propose');
 
 select * from finish();
 rollback;

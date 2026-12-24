@@ -62,6 +62,7 @@ declare
   note public.notes;
   note_was public.note_versions;
   before int;
+  author text;
   used text[];
   undone int := 0;
   stayed int := 0;
@@ -108,13 +109,19 @@ begin
         update public.memories m set status = 'withdrawn', version = m.version + 1, updated_at = now()
         where m.id = item.id returning * into memory;
       else
+        -- A version logs who made it, and a support leaves the words whose they were.
+        select v.written_by into author from public.memory_versions v
+          where v.owner_id = owner and v.memory_id = item.id and v.version <= before
+            and not exists (select 1 from public.operations o where o.owner_id = owner and o.target_id = item.id
+              and o.to_version = v.version and o.action = 'support')
+          order by v.version desc limit 1;
         -- The quotes of the writes being undone go too, or writing the same words again would bring them back.
         delete from public.memory_evidence e
           where e.owner_id = owner and e.memory_id = item.id and e.version > before;
         update public.memories m set kind = was.kind, statement = was.statement, about = was.about,
           project_id = (select p.id from public.projects p where p.owner_id = owner and p.id = was.project_id),
           applies_when = was.applies_when, basis = was.basis, status = was.status, valid_from = was.valid_from,
-          written_by = was.written_by, version = m.version + 1, updated_at = now()
+          written_by = author, version = m.version + 1, updated_at = now()
         where m.id = item.id returning * into memory;
       end if;
       perform private.log_memory(memory, 'undo', item.last, null, null);
