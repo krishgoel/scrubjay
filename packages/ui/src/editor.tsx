@@ -22,7 +22,7 @@ export function useDraft<T>(key: string) {
 /** Fields with Save and Cancel. ⌘Return saves from any field. */
 export function EditForm({
 	busy,
-	failed,
+	error,
 	ready,
 	changed,
 	onSave,
@@ -30,7 +30,8 @@ export function EditForm({
 	children,
 }: {
 	busy: boolean;
-	failed: boolean;
+	/** Why the last save was refused, in the app's own words. */
+	error: string | undefined;
 	ready: boolean;
 	changed: boolean;
 	onSave: () => void;
@@ -71,10 +72,9 @@ export function EditForm({
 					</button>
 				</div>
 			</fieldset>
-			{failed && (
+			{error !== undefined && (
 				<p role="alert" className="pt-2 text-danger-text">
-					Couldn't save. It may have changed since you started editing. Your
-					text is still here.
+					{error} Your text is still here.
 				</p>
 			)}
 		</form>

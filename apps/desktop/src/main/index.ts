@@ -15,6 +15,8 @@ import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
+import { database } from "./library/database.ts";
+import { reads } from "./library/reads.ts";
 import { createSettings } from "./settings.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
@@ -97,6 +99,7 @@ async function start() {
 	});
 	const handlers: Handlers = {
 		...connect.handlers,
+		...reads(database(account.send)),
 		...approval.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
