@@ -151,7 +151,10 @@ begin
       if note_was.note_id is null then
         delete from public.notes n where n.id = item.id;
       else
-        update public.notes n set title = note_was.title, body = note_was.body, record_id = note_was.record_id,
+        -- Import links an imported note or summary to its record later, without a version: that link stays.
+        update public.notes n set title = note_was.title, body = note_was.body,
+          record_id = case when n.kind = 'summary' or n.source_id is not null
+            then coalesce(note_was.record_id, n.record_id) else note_was.record_id end,
           project_id = (select p.id from public.projects p
             where p.owner_id = owner and p.id = note_was.project_id),
           written_by = note_was.written_by, version = n.version + 1, updated_at = now()

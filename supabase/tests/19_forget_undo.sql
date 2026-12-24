@@ -1,7 +1,7 @@
 -- Forgetting a memory and undoing a routine run: who may, repeats, and what the owner did since.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(39);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
   ('bbbbbbbb-0000-0000-0000-00000000000b', 'b@example.com');
@@ -221,6 +221,28 @@ select is(pg_temp.state('pump'), 'active 4 owner The pump is in the shed', 'the 
 select pg_temp.as_user('a', 'client-1');
 select public.revise_memory(jsonb_build_object('id', pg_temp.id('pump'), 'version', 4, 'action', 'withdraw'));
 select is(pg_temp.state('pump'), 'active 4 owner The pump is in the shed', 'so an AI can still only propose');
+
+-- An imported summary that arrived before its record: import links it later, with no new version.
+reset role;
+insert into public.notes (id, kind, title, body, source_id, external_id, record_external_id, written_by) values
+  ('note_000000000001', 'summary', 'Early', 'As imported', 'src_000000000001', 'n1', 'x6', 'import');
+insert into public.note_versions (note_id, version, title, body, written_by)
+  values ('note_000000000001', 1, 'Early', 'As imported', 'import');
+insert into public.records (id, source_id, external_id, kind, started_at) values
+  ('rec_000000000006', 'src_000000000001', 'x6', 'meeting', now());
+insert into public.parts (record_id, external_id, position, role, text) values
+  ('rec_000000000006', 'p', 0, 'speaker', 'The early one.');
+update public.notes set record_id = 'rec_000000000006', record_external_id = null where id = 'note_000000000001';
+set local role authenticated;
+select pg_temp.as_user('a', 'client-1');
+create temp table sixth as select public.get_pending('{}') ->> 'run_id' as id;
+grant select on sixth to authenticated;
+select public.submit_run(jsonb_build_object('run_id', id, 'notes', '[{"kind":"summary","id":"note_000000000001",
+  "version":1,"title":"Early","body":"Rewritten","record_id":"rec_000000000006"}]'::jsonb)) from sixth;
+select pg_temp.as_user('a');
+select is(public.undo_run(id) ->> 'undone', '1', 'its edit can be undone') from sixth;
+select is((select concat_ws(' ', body, record_id) from public.notes where id = 'note_000000000001'),
+  'As imported rec_000000000006', 'and it stays on its record');
 
 select * from finish();
 rollback;
