@@ -12,19 +12,58 @@ function time(value: unknown): [number, string] | undefined {
 	];
 }
 
+interface Timed {
+	message: Message;
+	at: [number, string];
+	own: boolean;
+}
+
+/**
+ * Some exports list the newest first and link no parents. Where a moment's
+ * messages start with an answer, each is put after the question beside it.
+ */
+function questionsFirst(timed: Timed[]): Message[] {
+	const ordered: Message[] = [];
+	let answerFirst = false;
+	for (let i = 0; i < timed.length; i++) {
+		const [a, b, before] = [timed[i], timed[i + 1], timed[i - 1]];
+		if (!a) continue;
+		const moment = (other?: Timed) =>
+			!!other?.own &&
+			a.own &&
+			other.at[0] === a.at[0] &&
+			other.at[1] === a.at[1];
+		if (!moment(before)) answerFirst = a.message.sender === "assistant";
+		if (
+			answerFirst &&
+			b &&
+			moment(b) &&
+			a.message.sender === "assistant" &&
+			b.message.sender === "human" &&
+			!a.message.parent_message_uuid &&
+			!b.message.parent_message_uuid
+		) {
+			ordered.push(b.message, a.message);
+			i++;
+		} else ordered.push(a.message);
+	}
+	return ordered;
+}
+
 /**
  * By time, and never a reply before what it answers. A message without a time
  * stays beside the one listed before it.
  */
 export function inOrder(messages: Message[]): Message[] {
 	let last: [number, string] = [0, ""];
-	const sorted = messages
+	const timed = messages
 		.map((message) => {
-			last = time(message.created_at) ?? last;
-			return { message, at: last };
+			const own = time(message.created_at);
+			last = own ?? last;
+			return { message, at: last, own: !!own };
 		})
-		.sort((a, b) => a.at[0] - b.at[0] || a.at[1].localeCompare(b.at[1]))
-		.map(({ message }) => message);
+		.sort((a, b) => a.at[0] - b.at[0] || a.at[1].localeCompare(b.at[1]));
+	const sorted = questionsFirst(timed);
 
 	const byId = new Map<unknown, Message>(sorted.map((m) => [m.uuid, m]));
 	const done = new Set<Message>();

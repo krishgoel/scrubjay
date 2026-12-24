@@ -1,5 +1,10 @@
-import type { FileSource, ImportedPart, SourceEvent } from "@scrubjay/core";
-import { claudeNames } from "../detect.ts";
+import {
+	type FileSource,
+	type ImportedPart,
+	LIMITS,
+	type SourceEvent,
+} from "@scrubjay/core";
+import { claudeNames, memoryOnly } from "../detect.ts";
 import {
 	cut,
 	failed,
@@ -11,13 +16,23 @@ import {
 	uniqueParts,
 	unknown,
 } from "../events.ts";
-import { jsonFiles, leftOut } from "../files.ts";
+import { gaps, jsonFiles, leftOut } from "../files.ts";
 import type { ZipEntry } from "../zip.ts";
 import { said } from "./content.ts";
 import { inOrder } from "./order.ts";
 import * as schema from "./schema.ts";
 
-const CONVERSATIONS = /^conversations\.json$/;
+const CONVERSATIONS = /^conversations(-\d+)?\.json$/;
+
+/** True when two messages answer the same one: an edit or a retry. */
+function branched(messages: schema.Message[]) {
+	const replies = new Map<string, unknown>();
+	return messages.some(({ uuid, parent_message_uuid: parent }) => {
+		if (!parent) return false;
+		if (!replies.has(parent)) replies.set(parent, uuid);
+		return replies.get(parent) !== uuid;
+	});
+}
 
 function* conversation(raw: unknown): Generator<SourceEvent> {
 	const read = schema.conversation.safeParse(raw);
@@ -43,15 +58,25 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		else yield failed(`message: ${reasonOf(message.error)}`, chat.uuid);
 	}
 
+	if (branched(messages)) yield unknown("branches:all-imported");
+
 	// Edits and retries leave branches and the export does not say which one
 	// was kept, so all of them are imported.
 	const found: ImportedPart[] = [];
 	for (const message of inOrder(messages)) {
 		const { text, attachments, counted } = said(message);
 		for (const what of counted) yield unknown(what);
+		if (!text && !attachments.length && !counted.length)
+			yield unknown("skipped:message-without-text");
 		const id = stableId(
 			[message.uuid],
-			JSON.stringify([message.sender, message.created_at, text, attachments]),
+			// Never the raw time: nested deep enough, it overflows the stack.
+			JSON.stringify([
+				message.sender,
+				isoTime(message.created_at),
+				text,
+				attachments,
+			]),
 		);
 		const role = message.sender === "human" ? "user" : "assistant";
 		const saidAt = isoTime(message.created_at);
@@ -63,7 +88,8 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	}
 
 	const { parts, repeats } = uniqueParts(found);
-	if (repeats) yield failed("repeated message id", chat.uuid);
+	for (let n = 0; n < repeats; n++)
+		yield failed("repeated message id", chat.uuid);
 	const [first] = parts;
 	if (!first) {
 		yield unknown("skipped:thread-without-messages");
@@ -83,7 +109,9 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 	yield recordEvent({
 		externalId: id,
 		kind: "conversation",
-		title: cut(chat.name?.trim() || prompt.split("\n")[0] || "", 80),
+		title:
+			cut(chat.name?.trim() ?? "", LIMITS.title) ||
+			cut(prompt.split("\n")[0] ?? "", 80),
 		...(id === given && {
 			url: `https://claude.ai/chat/${encodeURIComponent(id)}`,
 		}),
@@ -95,9 +123,14 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 
 export const claude: FileSource<ZipEntry[]> = {
 	kind: "claude",
-	detect: claudeNames,
+	detect: (names) => claudeNames(names) || memoryOnly(names),
 	*parse(entries) {
 		yield* leftOut(entries, CONVERSATIONS);
+		if (memoryOnly(entries.map((entry) => entry.name))) {
+			yield failed("this export holds only memory, which is not imported");
+			return;
+		}
+		yield* gaps(entries);
 		for (const file of jsonFiles(entries, CONVERSATIONS)) {
 			if ("event" in file) yield file.event;
 			else if (!Array.isArray(file.json))

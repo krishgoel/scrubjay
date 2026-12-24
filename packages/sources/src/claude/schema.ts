@@ -23,16 +23,17 @@ export const message = z.object({
 	sender: z.enum(["human", "assistant"]),
 	created_at: z.unknown().optional(),
 	parent_message_uuid: text,
+	// Kept as they are: words in a shape we do not read must be counted.
 	/** A copy of the text blocks, and all that old exports have. */
-	text,
-	content: list,
-	attachments: list,
-	files: list,
+	text: z.unknown().optional(),
+	content: z.unknown().optional(),
+	attachments: z.unknown().optional(),
+	files: z.unknown().optional(),
 });
 
 export const block = z.object({
 	type: z.string(),
-	text,
+	text: z.unknown().optional(),
 	thinking: text,
 	name: text,
 	input: z.unknown().optional(),
