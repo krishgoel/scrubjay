@@ -1,19 +1,18 @@
 # Hosted setup
 
-Do this in order. The login provider comes last, because until the guards exist anyone could sign up first and later be joined to the owner's account by email.
+Do this in order. The guards go on first, because until they exist anyone could sign up and later be joined to the owner's account by email.
 
 1. Preview, then push the migration. Without `--remote` this changes the local database instead.
    ```sh
    bunx supabase db push --remote=<ref> --dry-run
    bunx supabase db push --remote=<ref>
    ```
-2. Allow the owner: `insert into private.allowed_subjects (subject) values ('<sub>');`. It is the `sub` claim of the ID token OpenAI issues to them.
-3. Preview, then push `config.toml`. This turns on the sign-up hook, turns email sign-in off and exposes only the `public` schema. Settings the file doesn't name stay as they are.
+2. Preview, then push `config.toml`. This turns on the sign-up hook, turns email sign-in off and exposes only the `public` schema. Settings the file doesn't name stay as they are.
    ```sh
    bunx supabase config diff --remote=<ref>
    bunx supabase config push --remote=<ref>
    ```
-4. Check the settings:
+3. Check the settings:
 
 | Must be on | Must be off |
 | --- | --- |
@@ -25,8 +24,14 @@ Do this in order. The login provider comes last, because until the guards exist 
 | | Web3 wallets |
 | | every other provider |
 
-5. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
-6. Register a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, the client id OpenAI issues on the first sign-in, and any placeholder as the secret.
+4. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
+5. Sign in from the app. This first try is meant to fail: "Your server doesn't know this app yet", with a client id and a subject to copy.
+6. Register both values from that message:
+   - Allow the subject: `insert into private.allowed_subjects (subject) values ('<subject>');`.
+   - Add a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, that client id, and any placeholder as the secret.
+
+   OpenAI gives a different subject for each client id. So if the app registers again, update both values, not only the client id.
+7. Sign in again.
 
 ## Remove someone's access
 
