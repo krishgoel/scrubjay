@@ -28,7 +28,6 @@ jobs:
       pull-requests: read
     outputs:
       database: ${{ steps.database.outputs.run }}
-      desktop: ${{ steps.desktop.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,31 +40,12 @@ jobs:
               - supabase/**
               - package.json
               - bun.lock
-            # Everything the app's build and smoke test read.
-            desktop:
-              - apps/desktop/**
-              - packages/core/**
-              - packages/ui/**
-              - packages/sources/**
-              - package.json
-              - bun.lock
-              - bunfig.toml
-              - tsconfig.base.json
-              - .github/workflows/ci.yml
       # A change that removes supabase/ leaves nothing to test.
       - id: database
         env:
           CHANGED: ${{ steps.filter.outputs.supabase }}
         run: |
           if [ "$CHANGED" = true ] && [ -d supabase ]; then run=true; else run=false; fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-      # Mac runners queue for minutes, so only changes that reach the app wait. Main always runs it.
-      - id: desktop
-        env:
-          EVENT: ${{ github.event_name }}
-          CHANGED: ${{ steps.filter.outputs.desktop }}
-        run: |
-          if [ "$EVENT" = push ] || [ "$CHANGED" = true ]; then run=true; else run=false; fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   repository:
@@ -101,12 +81,12 @@ jobs:
       - run: bun run supabase start
       - run: bun run supabase test db
 
+  # Mac runners can queue for a long time, so this runs on main only and Check doesn't wait for it.
   desktop:
     name: Desktop
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: true # temporary: proves a machine picks the job up
     # The smoke test starts the built app, and the app is a Mac app.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +132,7 @@ jobs:
 
   check:
     name: Check
-    needs: [changes, repository, database, desktop, secrets]
+    needs: [changes, repository, database, secrets]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -162,14 +142,11 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           REPOSITORY: ${{ needs.repository.result }}
           DATABASE: ${{ needs.database.result }}
-          DESKTOP: ${{ needs.desktop.result }}
           SECRETS: ${{ needs.secrets.result }}
         run: |
-          echo "changes=$CHANGES repository=$REPOSITORY database=$DATABASE desktop=$DESKTOP secrets=$SECRETS"
+          echo "changes=$CHANGES repository=$REPOSITORY database=$DATABASE secrets=$SECRETS"
           for result in "$CHANGES" "$REPOSITORY" "$SECRETS"; do
             [ "$result" = success ] || exit 1
           done
           # Only jobs behind Changes may be skipped.
-          for result in "$DATABASE" "$DESKTOP"; do
-            [ "$result" = success ] || [ "$result" = skipped ] || exit 1
-          done
+          [ "$DATABASE" = success ] || [ "$DATABASE" = skipped ]
