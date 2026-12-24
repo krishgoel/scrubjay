@@ -14,7 +14,12 @@ export function usePages<T>(
 	client: Client,
 	load: (client: Client, cursor: string | undefined) => Promise<Page<T>>,
 ) {
-	type State = Page<T> & { load: typeof load; failed: boolean };
+	type State = Page<T> & {
+		load: typeof load;
+		failed: boolean;
+		/** The failed request was for more, not a fresh read. */
+		extending?: boolean;
+	};
 	const [state, setState] = useState<State>();
 	const latest = useRef<State>(undefined);
 	const turn = useRef(0);
@@ -39,7 +44,7 @@ export function usePages<T>(
 				result = { load, items, nextCursor: cursor ?? null, failed: false };
 			} catch {
 				const kept = old ?? { items: [], nextCursor: null };
-				result = { ...kept, load, failed: true };
+				result = { ...kept, load, failed: true, extending: extend };
 			}
 			if (mine !== turn.current) return;
 			busy.current = false;
@@ -60,6 +65,6 @@ export function usePages<T>(
 		hasMore: !!current?.nextCursor,
 		failed: !!current?.failed,
 		more: useCallback(() => void run(true), [run]),
-		retry: () => void run(!!latest.current?.nextCursor),
+		retry: () => void run(!!latest.current?.extending),
 	};
 }
