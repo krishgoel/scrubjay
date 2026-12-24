@@ -80,4 +80,6 @@ export const message = z.object({
 	role: z.string(),
 	content: z.string(),
 	createdAtMicros: z.number().nullish(),
+	/** Attachments; only their number is used. */
+	fileIds: z.array(z.unknown()).nullish(),
 });

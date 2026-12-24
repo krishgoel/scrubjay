@@ -63,26 +63,110 @@ test("chats keep their origin and only what was said, in order", () => {
 	expect(JSON.stringify(events)).not.toContain("private");
 });
 
-test("a question comes before its answer, and microseconds decide ties", () => {
-	const at = "2026-03-04T09:00:00.000Z";
-	const row = (id: string, role: string, createdAtMicros?: number) => ({
-		id,
-		threadId: "t1",
-		role,
-		content: id,
-		createdAt: at,
-		...(createdAtMicros && { createdAtMicros }),
-	});
+const at = "2026-03-04T09:00:00.000Z";
+const said = (id: string, role: string, content = id, extra: object = {}) => ({
+	id,
+	threadId: "t1",
+	role,
+	content,
+	createdAt: at,
+	...extra,
+});
+const chatParts = (events: SourceEvent[], id = "t1") =>
+	find(events, id).parts.map((part) => [part.externalId, part.text]);
+const counted = (events: SourceEvent[]) =>
+	events.flatMap((event) => (event.type === "unknown" ? [event.what] : []));
+
+test("orders by time, then the remainder, with a question before its answer", () => {
 	const order = (messages: object[]) =>
 		find(parse({ messages }), "t1").parts.map((part) => part.externalId);
-	expect(order([row("answer", "assistant"), row("ask", "user")])).toEqual([
+	expect(order([said("answer", "assistant"), said("ask", "user")])).toEqual([
 		"ask",
 		"answer",
 	]);
-	const start = Date.parse(at) * 1000;
+	// `createdAtMicros` is only what is left below the millisecond.
+	const later = "2026-03-04T09:00:00.001Z";
 	expect(
-		order([row("second", "user", start + 2), row("first", "user", start + 1)]),
-	).toEqual(["first", "second"]);
+		order([
+			said("third", "user", "3", { createdAt: later, createdAtMicros: 1 }),
+			said("second", "user", "2", { createdAtMicros: 999 }),
+			said("first", "user", "1", { createdAtMicros: 2 }),
+		]),
+	).toEqual(["first", "second", "third"]);
+});
+
+const think = "<lb_think>\nsecret\n</lb_think>";
+const system = "<system>secret</system>";
+const preamble = "<routine-preamble>secret</routine-preamble>";
+
+test.each([
+	["assistant", "t1", `${think}Yes.${think}`, "Yes."],
+	["assistant", "t1", `<lb_think>open ${think}Yes.`, "<lb_think>open Yes."],
+	["assistant", "t1", `Type <lb_think>x</lb_think> here.`, null],
+	["user", "t1", `${system}${system}`, ""],
+	["user", "t1", `<lb_msg_channel_system>secret</lb_msg_channel_system>`, ""],
+	["user", "t1", `${system} is a tag I typed`, null],
+	["user", "t1", `what is\n${system}`, null],
+	[
+		"user",
+		"t2",
+		`${preamble}\n\nCheck the beans.\n${system}`,
+		"Check the beans.",
+	],
+	["user", "t2", `${preamble}\n\nCheck.\n${preamble}`, "Check."],
+	["user", "t2", `Check <system>x</system>`, null],
+	["user", "t2", `<routine-preamble> never closed`, null],
+])("hidden text: %s in %s, %j", (role, threadId, content, expected) => {
+	const events = parse({
+		messages: [said("m", role, content, { threadId })],
+	});
+	if (expected === "") {
+		expect(counted(events)).toContain("skipped:message-hidden-only");
+		expect(records(events).map((r) => r.externalId)).not.toContain(threadId);
+	} else
+		expect(chatParts(events, threadId)).toEqual([["m", expected ?? content]]);
+});
+
+test("every row is imported or counted", () => {
+	const events = parse({
+		threads: [
+			...fixture.threads,
+			{ ...fixture.threads[0], id: "gone", deletedAt: at },
+		],
+		messages: [
+			said("kept", "user"),
+			said("quiet", "assistant", ""),
+			said("file", "user", "", { fileIds: ["f"] }),
+			said("files", "assistant", "Here.", { fileIds: ["f", "g"] }),
+			said("orphan", "user", "x", { threadId: "nowhere" }),
+			said("dropped", "user", "x", { threadId: "gone" }),
+			said("deleted", "user", "x", { deletedAt: at }),
+		],
+	});
+	expect(chatParts(events)).toEqual([
+		["kept", "kept"],
+		["file", "[attachment]"],
+		["files", "Here.\n[2 attachments]"],
+	]);
+	expect(counted(events).sort()).toEqual([
+		"skipped:deleted-message",
+		"skipped:deleted-thread",
+		"skipped:message-without-text",
+		"skipped:message-without-thread",
+		"skipped:message-without-thread",
+		"skipped:thread-without-messages",
+		"skipped:thread-without-messages",
+	]);
+});
+
+test("a huge message is split and the chat survives", () => {
+	const events = parse({
+		messages: [said("big", "user", `${"x".repeat(1_000_000)}tail`)],
+	});
+	expect(chatParts(events).map(([id, text]) => [id, text?.length])).toEqual([
+		["big", 1_000_000],
+		["big:1", 4],
+	]);
 });
 
 test("a deleted project is not named, and empty formatting is no note", () => {
@@ -104,6 +188,55 @@ test("a deleted project is not named, and empty formatting is no note", () => {
 	});
 	expect(find(events, "m1").projectHint).toEqual({ externalId: "p1" });
 	expect(notes(events).map((n) => n.externalId)).toEqual(["m1:summary", "j1"]);
+});
+
+test("deleted rows and blank journals are counted, not silently dropped", () => {
+	const gone = { deletedAt: "2026-03-09T00:00:00Z" };
+	const [meeting] = fixture.meetings;
+	const [journal] = fixture.journals;
+	const events = parse({
+		projects: [{ ...fixture.projects[0], ...gone }],
+		meetings: [{ ...meeting, ...gone }],
+		threads: [],
+		messages: [],
+		journals: [
+			{ ...journal, ...gone },
+			{ ...journal, id: "blank", text: " " },
+		],
+	});
+	expect(
+		events.map((event) => (event.type === "unknown" ? event.what : event)),
+	).toEqual([
+		"skipped:deleted-project",
+		"skipped:deleted-meeting",
+		"skipped:deleted-journal",
+		"skipped:journal-without-text",
+	]);
+});
+
+test("odd line breaks keep the speaker, and a huge turn is split, not lost", () => {
+	const [meeting] = fixture.meetings;
+	const long = "x".repeat(1_000_000);
+	const events = parse({
+		meetings: [
+			{
+				...meeting,
+				personifiedTranscript: `[Ada]: one\r\n[Bo]: two\u2028more\r\n[Cy]: ${long}tail`,
+			},
+		],
+	});
+	expect(
+		find(events, "m1").parts.map((p) => [
+			p.externalId,
+			p.speaker,
+			p.text.length > 20 ? p.text.length : p.text,
+		]),
+	).toEqual([
+		["m1:0", "Ada", "one"],
+		["m1:1", "Bo", "two\u2028more"],
+		["m1:2", "Cy", 1_000_000],
+		["m1:2:1", "Cy", "tail"],
+	]);
 });
 
 test("text added at the end leaves earlier ids alone", () => {
@@ -134,10 +267,9 @@ test("a bad row fails without quoting it, and the rest carries on", () => {
 	});
 	const failures = events.filter((event) => event.type === "failed");
 	expect(failures.map((event) => event.externalId)).toEqual(["bad"]);
-	expect(events.filter((event) => event.type === "unknown")).toEqual([
-		{ type: "unknown", what: "other" },
-		{ type: "unknown", what: "role:narrator" },
-	]);
+	expect(
+		counted(events).filter((what) => !what.startsWith("skipped:")),
+	).toEqual(["other", "role:narrator"]);
 	expect(JSON.stringify(failures)).not.toContain("secret");
 	expect(records(events).map((r) => r.externalId)).toEqual([
 		"m1",
@@ -161,22 +293,49 @@ test("a row that is not JSON fails alone", () => {
 	expect(JSON.stringify(events[0])).not.toContain("secret");
 });
 
-test("the same chat from ChatGPT is recognised", () => {
-	const ours = find(parse(), "t1");
-	const theirs = (externalId: string, text: string, saidAt: string) => ({
-		...ours,
-		externalId,
-		parts: [{ externalId: "1", role: "user" as const, text, saidAt }],
-	});
-	const same = "How long does compost take?";
+type Line = [role: "user" | "assistant", text: string, second?: number];
+const chatOf = (externalId: string, lines: Line[]): ImportedRecord => ({
+	...find(parse(), "t1"),
+	externalId,
+	parts: lines.map(([role, text, second = 0], index) => ({
+		externalId: `${externalId}-${index}`,
+		role,
+		text,
+		saidAt: `2026-03-04T09:00:0${second}.000Z`,
+	})),
+});
+const hi: Line = ["user", "Hi"];
+const reply: Line = ["assistant", "Hello.", 1];
+const more: Line = ["user", "And peas?", 5];
+
+test("the chat sharing most messages wins, and later messages are listed", () => {
+	const ours = chatOf("ours", [hi, reply, more]);
+	const found = matchChats(
+		[ours],
+		[chatOf("greeting", [hi]), chatOf("theirs", [["user", "Hi \n"], reply])],
+	);
+	expect(found).toEqual(
+		new Map([["ours", { chatgpt: "theirs", missing: ["ours-2"] }]]),
+	);
+});
+
+test("a tie matches nothing, and a chat is matched only once", () => {
+	expect(
+		matchChats([chatOf("ours", [hi])], [chatOf("a", [hi]), chatOf("b", [hi])])
+			.size,
+	).toBe(0);
 	expect(
 		matchChats(
-			[ours],
-			[
-				theirs("later", same, "2026-03-09T09:00:00Z"),
-				theirs("other", "Something else", "2026-03-04T09:00:00Z"),
-				theirs("match", `${same}\n`, "2026-03-04T09:00:00.400Z"),
-			],
+			[chatOf("short", [hi]), chatOf("long", [hi, reply])],
+			[chatOf("theirs", [hi, reply])],
 		),
-	).toEqual(new Map([["t1", "match"]]));
+	).toEqual(new Map([["long", { chatgpt: "theirs", missing: [] }]]));
+});
+
+test("other words, another time or only an answer is not the same chat", () => {
+	const theirs = chatOf("theirs", [["user", "Something else"], reply]);
+	const late = chatOf("late", [["user", "Hi", 9]]);
+	expect(matchChats([chatOf("ours", [hi, reply])], [theirs, late]).size).toBe(
+		0,
+	);
 });

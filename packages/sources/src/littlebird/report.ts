@@ -35,7 +35,7 @@ for (const event of events) {
 		count(`parts: ${kind}, ${origin}`, parts.length);
 		if (!parts.length) count(`records without parts: ${kind}`);
 	} else if (event.type === "note") count(`notes: ${event.note.kind}`);
-	else if (event.type === "unknown") count(`unknown: ${event.what}`);
+	else if (event.type === "unknown") count(event.what);
 	else count(`failed: ${event.reason}`);
 }
 for (const [key, value] of [...counts].sort()) console.log(`${value}\t${key}`);
