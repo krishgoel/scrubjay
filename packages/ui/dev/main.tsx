@@ -1,5 +1,6 @@
 // A page to look at the screens:
 // index.html?view=window|dropdown&state=empty|loading|error&rows=50000&backdrop=light|dark
+import type { DesktopOutput } from "@scrubjay/core";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AppWindow, Dropdown, type Route } from "../src/index.ts";
@@ -14,6 +15,18 @@ const client = sampleClient(
 	(params.get("state") as SampleState | null) ?? "ready",
 	Number(params.get("rows")),
 );
+
+// ?broken=empty|error makes opening a record come back with nothing, or it and Ask fail.
+const broken = params.get("broken");
+const call = client.call;
+if (broken)
+	client.call = async (name, input) => {
+		if (broken === "error" && (name === "record.get" || name === "ask.start"))
+			throw new Error("broken");
+		if (name !== "record.get") return call(name, input);
+		const found = (await call(name, input)) as DesktopOutput<"record.get">;
+		return { ...found, record: { ...found.record, parts: [] } } as never;
+	};
 
 function Page() {
 	const [route, setRoute] = useState<Route>({ view: "today" });

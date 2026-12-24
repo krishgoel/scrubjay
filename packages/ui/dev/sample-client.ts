@@ -48,6 +48,19 @@ function handlers(empty: boolean, rows: number): Handlers {
 				nextCursor: from + PAGE < matching.length ? String(from + PAGE) : null,
 			};
 		},
+		"record.get": ({ id }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			return {
+				record: found,
+				notes: notes
+					.filter((note) => note.record_id === id)
+					.map(({ history: _, ...note }) => note),
+				memories: memories
+					.filter((m) => m.evidence.some((e) => e.record_id === id))
+					.map(({ evidence: _, history: __, ...memory }) => memory),
+			};
+		},
 		"projects.list": () => ({ projects: empty ? [] : sample.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
@@ -78,8 +91,34 @@ function handlers(empty: boolean, rows: number): Handlers {
 	};
 }
 
+const ANSWER =
+	"Deliveries move to **Monday** from next week, and the flour order goes out by Thursday noon.";
+
 export function sampleClient(state: SampleState, rows = 0): Client {
 	const table = handlers(state === "empty", rows);
+	const listeners = new Map<string, Set<(event: never) => void>>();
+	const emit = (name: string, event: object) => {
+		for (const listener of listeners.get(name) ?? []) listener(event as never);
+	};
+	/** A pretend answer, a word at a time. */
+	const answers = new Map<string, ReturnType<typeof setTimeout>[]>();
+	table["ask.start"] = () => {
+		const askId = `ask_${answers.size + 1}`;
+		const words = ANSWER.split(/(?<= )/);
+		const later = (step: number, run: () => void) => setTimeout(run, 60 * step);
+		answers.set(askId, [
+			...words.map((text, i) =>
+				later(i + 1, () => emit("ask.delta", { askId, text })),
+			),
+			later(words.length + 1, () => emit("ask.done", { askId, error: null })),
+		]);
+		return { askId };
+	};
+	table["ask.cancel"] = (input) => {
+		const { askId } = input as { askId: string };
+		for (const timer of answers.get(askId) ?? []) clearTimeout(timer);
+		return {};
+	};
 	return {
 		async call(name, input) {
 			if (state === "loading") await new Promise(() => {});
@@ -87,6 +126,10 @@ export function sampleClient(state: SampleState, rows = 0): Client {
 			if (state === "error" || !handler) throw new Error(`${name} failed`);
 			return handler(input as never) as never;
 		},
-		on: () => () => {},
+		on(name, listener) {
+			const set = listeners.get(name) ?? new Set();
+			listeners.set(name, set.add(listener));
+			return () => set.delete(listener);
+		},
 	};
 }

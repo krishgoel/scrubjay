@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { BackIcon } from "./icons.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
+import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
 import { Timeline } from "./timeline.tsx";
@@ -187,6 +188,14 @@ export function AppWindow({
 										onOpen={open}
 									/>
 								</div>
+							) : route.view === "record" ? (
+								<Reader
+									key={route.id}
+									client={client}
+									id={route.id}
+									now={now}
+									onBack={() => onRoute(list)}
+								/>
 							) : (
 								<div className="px-6 py-3">
 									<button
