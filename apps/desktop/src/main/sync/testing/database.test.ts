@@ -135,3 +135,11 @@ test("a note waits for the record its latest copy names", async () => {
 	await put(db, [base]);
 	expect(db.pages("codex", "r")).toHaveLength(1);
 });
+
+test("a meeting stored before its transcript takes the later title", async () => {
+	const db = fakeDatabase();
+	await put(db, [{ ...meeting(), title: "Recording 1" }]);
+	const later = "2026-03-01T10:00:00Z";
+	await put(db, [{ ...meeting("one"), title: "Review", startedAt: later }]);
+	expect(db.records.get("codex/r")?.title).toBe("Review");
+});
