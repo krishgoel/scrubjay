@@ -8,12 +8,14 @@ Scrubjay has three parts: a Mac app on the user's machine, a Supabase project th
 
 | Path | Holds |
 | --- | --- |
-| `apps/desktop` | The Electron app: menu bar, window, collectors, login and routine. `src/main` is the main process; `src/renderer` is the window. |
+| `apps/desktop` | The Electron app: menu bar, window, collectors, login and routine. `src/main` is the main process, except `src/main/sync/worker.ts`: a utility process that runs the parsers, whose replies main checks. `src/renderer` is the window. |
 | `packages/core` | Schemas and tool contracts. |
 | `packages/sources` | One folder per source: `FORMAT.md`, schema, fixtures and a pure parser. |
 | `packages/ui` | Screens. |
 | `supabase` | Migrations, access rules, tests and the MCP server (`functions/mcp`). |
 | `site` | The static approval page, served by GitHub Pages. |
+
+Before merging a change to the app, run `bun run --filter @scrubjay/desktop smoke` on a Mac: CI runs it only after the merge.
 
 ## Import rules
 
