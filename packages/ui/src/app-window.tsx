@@ -114,6 +114,9 @@ export function AppWindow({
 		onRoute(next);
 	};
 	const covered = isPage(route) || query.trim() !== "";
+	/** Where the window is by the time something slow finishes. */
+	const latest = useRef(route);
+	latest.current = route;
 	useEffect(() => {
 		const to = opener.current;
 		if (covered || !to) return;
@@ -188,6 +191,7 @@ export function AppWindow({
 					<div className="mt-auto pt-4">
 						{nav({ view: "sources" }, "Sources")}
 						{nav({ view: "connected" }, "Connected AI")}
+						{nav({ view: "settings" }, "Settings")}
 					</div>
 				</nav>
 			</div>
@@ -296,6 +300,16 @@ export function AppWindow({
 									now={now}
 									onOpen={open}
 									onBack={() => onRoute(list)}
+									onForgotten={() => {
+										const now = latest.current;
+										// Forgetting is slow to confirm, and they may have moved on.
+										if (!("id" in now && now.id === route.id)) return;
+										// Its row is about to go, so it can't take focus back.
+										opener.current = search.current;
+										// Not a place opened from outside: a search stays.
+										setShown(list);
+										onRoute(list);
+									}}
 								/>
 							) : null}
 						</div>
