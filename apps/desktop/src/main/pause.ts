@@ -18,7 +18,14 @@ export async function allPaused(call: Call): Promise<boolean | null> {
 /** Pauses or resumes every source, and says what the tick should now show. */
 export async function setPaused(call: Call, paused: boolean) {
 	let error: string | null = null;
-	for (const kind of sourceKind.options) {
+	let kinds: readonly string[] = sourceKind.options;
+	// Resuming turns on only what has synced before: a source is turned on by hand.
+	const list = paused ? null : await call("sources.list", {});
+	if (list?.ok)
+		kinds = (list.value as DesktopOutput<"sources.list">).sources
+			.filter((source) => source.lastSyncedAt !== null)
+			.map((source) => source.kind);
+	for (const kind of kinds) {
 		const reply = await call("sources.pause", { kind, paused });
 		if (reply.ok) continue;
 		error = reply.error;

@@ -229,7 +229,7 @@ export function createEngine({
 			}
 			progress({ kind, read: ++count, done: false });
 			if (Date.now() - saved > SAVE_EVERY) {
-				await state.save();
+				await save();
 				saved = Date.now();
 			}
 		}
@@ -248,10 +248,19 @@ export function createEngine({
 		progress({ kind, read: count, done: true });
 	}
 
+	/** A write that fails is this Mac's trouble, not the library's. */
+	const save = () =>
+		state.save().catch(() => {
+			throw new UserError(
+				"Couldn't save on this Mac. Check that the disk isn't full.",
+			);
+		});
+
 	async function run(who: string, kind: Watched, asked: boolean) {
 		const key = JSON.stringify([who, kind]);
 		try {
 			await pass(who, kind, asked);
+			await save();
 			waits.delete(key);
 		} catch (error) {
 			// Not errors to show: there is another pass for whoever wants one.
@@ -272,8 +281,9 @@ export function createEngine({
 						: "Can't reach your library. Trying again.";
 			}
 			progress({ kind, read: 0, done: true });
+			// Already said, if this is what failed.
+			await state.save().catch(() => {});
 		}
-		await state.save();
 	}
 
 	/** `asked` is the owner's "Sync now": it retries failures and skips waits. */

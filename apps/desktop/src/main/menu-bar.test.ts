@@ -272,7 +272,7 @@ test("the Pause tick shows what is really paused", async () => {
 		sources: sourceKind.options.map((kind) => ({
 			kind,
 			paused: paused.has(kind),
-			lastSyncedAt: null,
+			lastSyncedAt: "2026-03-01T09:00:00Z",
 			lastError: null,
 		})),
 	});
@@ -288,7 +288,11 @@ test("the Pause tick shows what is really paused", async () => {
 		confirm: async () => true,
 	});
 	const call = (name: DesktopCall, input: unknown) =>
-		bridge({ url: "app://scrubjay/", isMainFrame: true }, name, input);
+		bridge(
+			{ url: "app://scrubjay/", isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		);
 
 	for (canList of [true, false]) {
 		failOn = null;
@@ -305,4 +309,24 @@ test("the Pause tick shows what is really paused", async () => {
 		for (const kind of sourceKind.options) paused.add(kind);
 		expect((await setPaused(call, true)).checked).toBe(canList);
 	}
+});
+
+// The menu's Pause is one tick for all, so unticking must not turn on a new one.
+test("resuming turns on only what has synced before", async () => {
+	const asked: unknown[] = [];
+	const source = (kind: "codex" | "pocket", lastSyncedAt: string | null) => ({
+		kind,
+		paused: true,
+		lastSyncedAt,
+		lastError: null,
+	});
+	await setPaused(async (name, input) => {
+		if (name === "sources.pause") asked.push(input);
+		const sources = [
+			source("codex", "2026-03-01T09:00:00Z"),
+			source("pocket", null),
+		];
+		return { ok: true, value: { sources } };
+	}, false);
+	expect(asked).toEqual([{ kind: "codex", paused: false }]);
 });
