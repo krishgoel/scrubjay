@@ -2,11 +2,18 @@
 
 Do this in order. The login provider comes last, because until the guards exist anyone could sign up first and later be joined to the owner's account by email.
 
-1. Push the migration: `bunx supabase link`, then `bunx supabase db push`.
+1. Preview, then push the migration. Without `--remote` this changes the local database instead.
+   ```sh
+   bunx supabase db push --remote=<ref> --dry-run
+   bunx supabase db push --remote=<ref>
+   ```
 2. Allow the owner: `insert into private.allowed_subjects (subject) values ('<sub>');`. It is the `sub` claim of the ID token OpenAI issues to them.
-3. Enable the Before User Created hook with the Postgres function `private.reject_uninvited_signup`.
-4. Expose only the `public` schema in the API settings. `graphql_public` is exposed by default, and `db push` does not change it.
-5. Check the settings:
+3. Preview, then push `config.toml`. This turns on the sign-up hook, turns email sign-in off and exposes only the `public` schema. Settings the file doesn't name stay as they are.
+   ```sh
+   bunx supabase config diff --remote=<ref>
+   bunx supabase config push --remote=<ref>
+   ```
+4. Check the settings:
 
 | Must be on | Must be off |
 | --- | --- |
@@ -18,8 +25,8 @@ Do this in order. The login provider comes last, because until the guards exist 
 | | Web3 wallets |
 | | every other provider |
 
-6. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
-7. Register a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, the client id OpenAI issues on the first sign-in, and any placeholder as the secret.
+5. Check that nobody signed up early: `select count(*) from auth.users;` must be 0.
+6. Register a custom OIDC provider `custom:openai`: issuer `https://auth.openai.com`, the client id OpenAI issues on the first sign-in, and any placeholder as the secret.
 
 ## Remove someone's access
 
