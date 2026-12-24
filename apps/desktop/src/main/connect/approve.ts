@@ -14,7 +14,8 @@ const LIFETIME = 10 * 60_000;
 const GONE =
 	"That request has expired or isn't known. Start connecting again from the AI.";
 const LOCAL = ["localhost", "127.0.0.1", "[::1]"];
-const APPS = ["cursor:", "vscode:", "vscode-insiders:"];
+/** An editor's own scheme opens anything in it, so only its sign-in address. */
+const EDITORS = ["cursor://anysphere.cursor-mcp/oauth/callback"];
 /** What the auth server adds to the address the app registered. */
 const ADDED = ["code", "state", "iss"];
 
@@ -28,6 +29,7 @@ const details = z.union([
 const consented = z.object({ redirect_url: z.string() });
 const grants = z.array(z.object({ client, granted_at: z.string().optional() }));
 const health = z.object({ version: z.string() });
+const refused = z.object({ error_code: z.string() });
 
 /**
  * Before 2.198.0 the Auth server let an approved AI's token change the owner's account
@@ -43,10 +45,10 @@ function guarded(version: string) {
 /** An address worth asking about: the web, this Mac, or a known editor. */
 function address(text: string) {
 	const url = URL.parse(text);
-	if (!url || url.username || url.password || url.hash || text.length > 500)
+	if (!url || url.username || url.password || url.hash || url.href.length > 500)
 		return null;
 	const local = url.protocol === "http:" && LOCAL.includes(url.hostname);
-	return url.protocol === "https:" || local || APPS.includes(url.protocol)
+	return url.protocol === "https:" || local || EDITORS.includes(url.href)
 		? url
 		: null;
 }
@@ -69,9 +71,17 @@ function leadsTo(shown: URL, returned: string) {
 
 /** A name on one line, with nothing hidden in it and no room to say much. */
 function named(name: string) {
+	// Quotes would let it end its own and carry on as Scrubjay. U+2800 is a blank.
 	const clean = [
 		...name
-			.replace(/[\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}]+/gu, " ")
+			.replace(
+				/[\p{Quotation_Mark}\u02ba\u02dd\u02ee\u05f4\u2032-\u2037\u3003]/gu,
+				"",
+			)
+			.replace(
+				/[\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]+/gu,
+				" ",
+			)
 			.trim(),
 	];
 	if (clean.length > 60) return `${clean.slice(0, 60).join("")}…`;
@@ -108,7 +118,8 @@ export function createApproval(options: {
 	const { account, now = Date.now } = options;
 	/** One request at a time. */
 	let pending: Pending | null = null;
-	let fetching = false;
+	/** The id being fetched. */
+	let fetching: string | null = null;
 	/** Ids already fetched, so none is offered twice. */
 	const seen = new Set<string>();
 	const current = () => {
@@ -211,17 +222,21 @@ export function createApproval(options: {
 	/** A link the Mac handed to the app. Any other shape is ignored. */
 	async function open(link: string) {
 		const id = LINK.exec(link)?.[1];
-		if (!id || seen.has(id)) return;
+		if (!id || id === fetching) return;
+		const waiting = current();
+		// The page's button, pressed again: bring the window back.
+		if (waiting?.authorizationId === id) return options.show(waiting.request);
+		if (seen.has(id)) return;
 		const session = account.session();
 		if (!session)
 			return options.tell(
 				"Sign in to Scrubjay first, then connect the AI again.",
 			);
-		if (fetching || current())
+		if (fetching || waiting)
 			return options.tell(
-				"Scrubjay handles one AI at a time. Answer the open request first.",
+				"Scrubjay handles one AI at a time. Answer the open request first. If you didn't start it, deny it.",
 			);
-		fetching = true;
+		fetching = id;
 		try {
 			await fetchRequest(id, session);
 		} catch (error) {
@@ -230,7 +245,7 @@ export function createApproval(options: {
 				error instanceof UserError ? error.message : "Something went wrong.",
 			);
 		} finally {
-			fetching = false;
+			fetching = null;
 		}
 	}
 
@@ -289,8 +304,11 @@ export function createApproval(options: {
 			const response = await account.auth(`user/oauth/grants?${query}`, {
 				method: "DELETE",
 			});
-			// 404: it was already disconnected.
-			if (!response.ok && response.status !== 404)
+			const already =
+				response.status === 404 &&
+				refused.safeParse(await response.json().catch(() => null)).data
+					?.error_code === "oauth_consent_not_found";
+			if (!response.ok && !already)
 				throw new UserError("Couldn't reach your server. Try again.");
 			options.changed();
 			return {};

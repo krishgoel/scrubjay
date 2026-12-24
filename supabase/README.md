@@ -38,7 +38,7 @@ Do this in order. The guards go on first, because until they exist anyone could 
 Do this in the dashboard after the steps above. Turn dynamic registration on last, after "Before connecting an AI": it lets anyone on the internet register an app.
 
 1. Project Settings > JWT signing keys: the current key is ES256 or RS256.
-2. Access token (JWT) expiry: `600` seconds, so a disconnected AI loses access within 10 minutes.
+2. Access token (JWT) expiry: `600` seconds.
 3. Authentication > URL Configuration: Site URL `https://krishgoel.github.io`.
 4. Authentication > OAuth Server: enable it, with authorization path `/scrubjay/`.
 5. MFA stays off.
@@ -49,6 +49,8 @@ Do this in the dashboard after the steps above. Turn dynamic registration on las
 
 An AI you approve holds a token for your account, so check all of these first:
 
+- `bunx supabase migration list --remote=<ref>` shows every migration applied. They hold an AI's token to the eight tools and refuse it once you disconnect it.
+- `select rolconfig from pg_roles where rolname = 'authenticator';` includes `pgrst.db_pre_request=public.check_request`, so that check is in force.
 - The Auth version is at least 2.198.0 (`GET /auth/v1/health`, with the publishable key as `apikey`). Older ones let that token change your account and approve other apps. The app won't approve without it.
 - `select * from pg_publication_tables where pubname = 'supabase_realtime';` returns nothing.
 - `select * from pg_policies where schemaname in ('storage', 'realtime');` returns nothing.
@@ -65,7 +67,7 @@ delete from auth.sessions where user_id = (select user_id from auth.identities w
 delete from auth.identities where provider_id = '<sub>';
 ```
 
-Access tokens already issued work until they expire, one hour by default. Don't delete the user: that erases their whole library.
+Access tokens already issued work until they expire, up to 10 minutes with the setting above. Don't delete the user: that erases their whole library.
 
 ## Imports
 

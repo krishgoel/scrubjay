@@ -120,8 +120,8 @@ export function ConnectedAI({
 			{(disconnected || data.clients.length > 0) && (
 				<p role="status" className="caption px-3 pt-2">
 					{disconnected
-						? "Disconnected. Its access ends within 10 minutes."
-						: "After you disconnect an AI, its access ends within 10 minutes."}
+						? "Disconnected. Its access has ended."
+						: "Disconnecting an AI ends its access at once."}
 				</p>
 			)}
 		</>

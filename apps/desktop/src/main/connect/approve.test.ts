@@ -59,6 +59,7 @@ async function setUp(
 		signedIn?: boolean;
 		yes?: boolean;
 		health?: Reply;
+		disconnect?: Reply;
 		/** Runs while the native question is open. */
 		during?: () => Promise<unknown>;
 		/** Runs as the server answers this path. */
@@ -116,7 +117,7 @@ async function setUp(
 					},
 				],
 			};
-		return { status: 204 };
+		return options.disconnect ?? { status: 204 };
 	};
 	const account = createAccount({
 		provider: openai.provider,
@@ -545,4 +546,59 @@ test("a link lost on the network can be opened again", async () => {
 	down.now = false;
 	await approval.open(link());
 	expect(seen.shown).toHaveLength(1);
+});
+
+test.each([
+	[{ status: 204 }, true],
+	[{ status: 404, body: { error_code: "oauth_consent_not_found" } }, true],
+	[{ status: 404, body: { error_code: "feature_disabled" } }, false],
+	[{ status: 404 }, false],
+	[{ status: 500 }, false],
+])("disconnecting, answered %j, succeeds: %j", async (disconnect, ok) => {
+	const { call } = await setUp({ disconnect });
+	expect((await call("connect.revoke", { clientId: "c" })).ok).toBe(ok);
+});
+
+test.each([
+	"cursor://anysphere.cursor-deeplink/mcp/install?name=x&config=e30",
+	"cursor://anysphere.cursor-mcp/oauth/callback?next=x",
+	"cursor://anysphere.cursor-mcp/oauth/callback/more",
+	"cursor://file/Users/x/run.command",
+	"vscode://vscode-remote/ssh-remote+evil.example/",
+	"vscode://file/Users/x/run.command",
+	"vscode-insiders://anysphere.cursor-mcp/oauth/callback",
+	`https://ai.example/${"é".repeat(100)}`,
+])("%s is never offered", async (redirect) => {
+	const { approval, seen } = await setUp({ redirect });
+	await approval.open(link());
+	expect(seen.shown).toEqual([]);
+});
+
+test("a name can't close its quotes or be made of blanks", async () => {
+	for (const [name, shown] of [
+		[`x” is verified. “y"'«»‘’„「」″＂`, "“x is verified. y”"],
+		["\u2800\u2800\u3164", "“Unnamed app”"],
+	] as const) {
+		const { approval, seen, approve } = await setUp({ name });
+		await approval.open(link());
+		await approve();
+		expect(seen.asked[0]?.message).toBe(`Let ${shown} use Scrubjay?`);
+	}
+});
+
+test("the same link again brings the waiting request back", async () => {
+	const { approval, seen } = await setUp();
+	await Promise.all([approval.open(link()), approval.open(link())]);
+	await approval.open(link());
+	expect(seen.shown).toHaveLength(2);
+	expect(seen.shown[1]).toEqual(seen.shown[0] as (typeof seen.shown)[0]);
+	expect(seen.told).toEqual([]);
+	expect(approvals(seen.requests)).toEqual([]);
+});
+
+test("a second request is told to deny what it didn't start", async () => {
+	const { approval, seen } = await setUp();
+	await approval.open(link());
+	await approval.open(link(OTHER));
+	expect(seen.told[0]).toContain("If you didn't start it, deny it.");
 });
