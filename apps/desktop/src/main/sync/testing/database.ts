@@ -1,6 +1,6 @@
 /**
- * The two import functions as their SQL behaves: the batch limits, how parts are
- * ordered, merged and superseded, and which record fields an import replaces.
+ * The two import functions as their SQL behaves: what a batch may hold, how parts
+ * are ordered, merged and hidden, and which record fields an import replaces.
  */
 import { createHash } from "node:crypto";
 import {
@@ -12,8 +12,15 @@ import {
 } from "@scrubjay/core";
 import { type Library, Rejected } from "../../library/database.ts";
 
-type Part = ImportedPart & { position: number; superseded: boolean };
-type Stored = Omit<ImportedRecord, "parts"> & { parts: Map<string, Part> };
+type Part = ImportedPart & {
+	position: number;
+	/** When it was hidden, counting up; 0 while it is current. */
+	hidden: number;
+	/** The order it was first stored in. */
+	serial: number;
+};
+/** By message id: the current part, and any hidden ones. */
+type Stored = Omit<ImportedRecord, "parts"> & { parts: Map<string, Part[]> };
 type Note = ImportedNote & { superseded: boolean };
 
 type Call = Library["call"];
@@ -30,12 +37,19 @@ const unstorable = (value: unknown): boolean =>
 			value !== null &&
 			Object.values(value).some(unstorable);
 
+// Spaces, ellipses, and zero-width and direction marks.
+const ENDS =
+	" \\t\\n\\u2026\\u22ef\\u00a0\\u3000\\u200b-\\u200f\\u2060\\ufeff\\u061c\\u202a-\\u202e\\u2066-\\u2069";
+const TRAILING = new RegExp(`[${ENDS}.]+$`, "u");
+const BOTH = new RegExp(`^[${ENDS}]+|[${ENDS}]+$`, "gu");
+
 /** A message as compared, never as stored: one kind of line ending, bare ends. */
 const comparable = (text: string) =>
 	text
 		.replace(/\r\n?/g, "\n")
-		.replace(/[ \t\n.…\u00a0]+$/, "")
-		.replace(/^[ \t\n…\u00a0]+|[ \t\n…\u00a0]+$/g, "");
+		.replace(/\[(\u2026|\.\.\.|\u22ef)\]/g, "\u2026")
+		.replace(TRAILING, "")
+		.replace(BOTH, "");
 
 /** The copies of each message as one, placed where its first copy was. */
 function settle(copies: ImportedPart[]) {
@@ -93,36 +107,6 @@ function written(value: unknown): number {
 	);
 }
 
-/** A record listed twice in one call is one record. */
-function together(batch: ImportedRecord[]) {
-	const byId = new Map<string, ImportedRecord[]>();
-	for (const record of batch)
-		byId.set(record.externalId, [
-			...(byId.get(record.externalId) ?? []),
-			record,
-		]);
-	return [...byId.values()].map((listed): ImportedRecord => {
-		if (listed.length === 1) return listed[0] as ImportedRecord;
-		// For each field, the last value that says something.
-		const fields = Object.fromEntries(
-			listed
-				.flatMap((record) => Object.entries(record))
-				.filter(([, value]) => value !== "" && value !== undefined),
-		) as ImportedRecord;
-		const endedAt = latest(listed.map((record) => record.endedAt));
-		const starts = listed
-			.map((record) => record.startedAt)
-			.sort((a, b) => Date.parse(a) - Date.parse(b));
-		return {
-			...fields,
-			title: fields.title ?? "",
-			startedAt: starts[0] as string,
-			...(endedAt && { endedAt }),
-			parts: listed.flatMap((record) => record.parts),
-		};
-	});
-}
-
 export function fakeDatabase() {
 	const records = new Map<string, Stored>();
 	const notes = new Map<string, Note>();
@@ -130,6 +114,10 @@ export function fakeDatabase() {
 	const calls: { records: number; parts: number; notes: number }[] = [];
 	/** Records the database will not take, and whether it can be reached. */
 	const state = { down: false, poison: new Set<string>() };
+
+	let clock = 0;
+	let serial = 0;
+	const stored = (record: Stored) => [...record.parts.values()].flat();
 
 	function save(kind: string, input: unknown) {
 		const next = importedRecord.parse(input);
@@ -144,24 +132,49 @@ export function fakeDatabase() {
 		const here = new Set(parts.map((part) => part.externalId));
 		const complete =
 			meeting || [...record.parts.keys()].every((id) => here.has(id));
-		const whole = complete && record.parts.size > 0;
-		let last = Math.max(
-			-1,
-			...[...record.parts.values()].map((part) => part.position),
-		);
+		const before = stored(record);
+		const whole = complete && before.length > 0;
+		let last = Math.max(-1, ...before.map((part) => part.position));
 		const incoming = settle(parts);
+		const current = (id: string) =>
+			record.parts.get(id)?.find((part) => !part.hidden);
+		// A meeting line whose words changed is hidden, never overwritten.
+		if (meeting)
+			for (const part of incoming) {
+				const old = current(part.externalId);
+				const words = comparable(part.text);
+				if (old && words && !["", words].includes(comparable(old.text)))
+					old.hidden = ++clock;
+			}
 		incoming.forEach((part, index) => {
-			const old = record.parts.get(part.externalId);
-			// A cut-off copy changes neither the words nor who said them.
+			const all = record.parts.get(part.externalId) ?? [];
+			const words = comparable(part.text);
+			// The current part at this id, or else the one hidden last.
+			const old = all
+				.filter(
+					(p) =>
+						!p.hidden || !meeting || ["", comparable(p.text)].includes(words),
+				)
+				.sort(
+					(a, b) =>
+						Number(!b.hidden) - Number(!a.hidden) ||
+						b.hidden - a.hidden ||
+						b.serial - a.serial,
+				)[0];
+			// A blank copy changes neither the words nor who said them, nor
+			// does a cut-off one in a conversation.
 			const cut =
 				!!old &&
 				old.text !== part.text &&
-				comparable(old.text).startsWith(comparable(part.text));
+				(meeting ? !words : comparable(old.text).startsWith(words));
 			const said = () => {
-				const speaker =
-					old && part.role !== old.role
-						? part.speaker
-						: part.speaker || (old?.speaker ?? part.speaker);
+				const renamed =
+					old &&
+					(part.role !== old.role ||
+						(meeting && words !== comparable(old.text)));
+				const speaker = renamed
+					? part.speaker
+					: part.speaker || (old?.speaker ?? part.speaker);
 				const saidAt = part.saidAt ?? old?.saidAt;
 				return {
 					...part,
@@ -169,21 +182,24 @@ export function fakeDatabase() {
 					...(saidAt && { saidAt }),
 				};
 			};
-			record.parts.set(part.externalId, {
+			const written: Part = {
 				...(cut ? old : said()),
 				position: complete ? index : (old?.position ?? ++last),
-				superseded: false,
-			});
+				hidden: 0,
+				serial: old?.serial ?? ++serial,
+			};
+			record.parts.set(part.externalId, [
+				...all.filter((p) => p !== old),
+				written,
+			]);
 		});
-		if (meeting) {
-			const kept = new Set(incoming.map((part) => part.externalId));
-			for (const [id, part] of record.parts)
-				if (!kept.has(id)) part.superseded = true;
-		}
+		if (meeting)
+			for (const part of stored(record))
+				if (!part.hidden && !here.has(part.externalId)) part.hidden = ++clock;
 		if (!had) return;
 		const earlier = Date.parse(next.startedAt) - Date.parse(record.startedAt);
 		// Also the title of a recording with no speech, stored or sent.
-		const silent = record.parts.size === 0 && !parts.length;
+		const silent = !before.length && !parts.length;
 		if (
 			next.title &&
 			(!record.title || earlier < 0 || ((whole || silent) && !earlier))
@@ -196,32 +212,37 @@ export function fakeDatabase() {
 		if (endedAt) record.endedAt = endedAt;
 	}
 
-	/** The last copy of a repeated page counts; later pages of a meeting go. */
+	/** Of a repeated page, the last copy with words; later pages of a meeting go. */
 	function write(kind: string, batch: ImportedNote[]) {
-		const latest = new Map(batch.map((note) => [note.externalId, note]));
+		const worded = (note: ImportedNote) => !!comparable(note.body);
+		const chosen = new Map<string, ImportedNote>();
+		for (const note of batch) {
+			const held = chosen.get(note.externalId);
+			if (!held || worded(note) || !worded(held))
+				chosen.set(note.externalId, note);
+		}
 		const lastPage = new Map<string, number>();
 		const page = (id: string) => {
 			const [, name = id, number = "1"] = /^(.*):([0-9]+)$/.exec(id) ?? [];
 			return { name, number: Number(number) };
 		};
-		for (const input of latest.values()) {
+		for (const input of batch.filter((n) => chosen.get(n.externalId) === n)) {
 			const note = importedNote.parse(input);
 			refuse(state.poison.has(note.externalId));
 			const key = `${kind}/${note.externalId}`;
 			const old = notes.get(key);
 			// A link stands unless the copy names a record that is stored.
+			const has = (id?: string) => !!id && records.has(`${kind}/${id}`);
 			const named = note.recordExternalId;
 			const link =
-				named && records.has(`${kind}/${named}`)
-					? named
-					: (old?.recordExternalId ?? named);
+				has(named) || !has(old?.recordExternalId)
+					? (named ?? old?.recordExternalId)
+					: old?.recordExternalId;
 			notes.set(key, {
 				...note,
 				...(link && { recordExternalId: link }),
 				// A blank body replaces nothing.
-				body: /[^ \t\r\n\u00a0]/.test(note.body)
-					? note.body
-					: (old?.body ?? note.body),
+				body: worded(note) ? note.body : (old?.body ?? note.body),
 				superseded: false,
 			});
 			const { name, number } = page(note.externalId);
@@ -248,8 +269,8 @@ export function fakeDatabase() {
 				(externalId) => {
 					const record = records.get(`${kind}/${externalId}`);
 					if (!record) return [];
-					const parts = [...record.parts.values()]
-						.filter((part) => !part.superseded)
+					const parts = stored(record)
+						.filter((part) => !part.hidden)
 						.map((part) => [
 							part.externalId,
 							createHash("sha256").update(part.text).digest("hex"),
@@ -264,11 +285,13 @@ export function fakeDatabase() {
 		refuse(batch.length > 100 || pages.length > 100);
 		refuse(parts > (alone ? 20_000 : 2000));
 		refuse(written(batch) + written(pages) > 8_000_000);
+		const ids = batch.map((record) => record.externalId);
+		refuse(new Set(ids).size < ids.length);
 		// One transaction: nothing of a refused batch stays.
 		const before = structuredClone(records);
 		const beforeNotes = structuredClone(notes);
 		try {
-			for (const record of together(batch)) save(kind, record);
+			for (const record of batch) save(kind, record);
 			write(kind, pages);
 		} catch (error) {
 			records.clear();
@@ -281,11 +304,20 @@ export function fakeDatabase() {
 		return {};
 	};
 
+	const of = (kind: string, id: string) => {
+		const record = records.get(`${kind}/${id}`);
+		return record ? stored(record) : [];
+	};
+
 	/** A record's current parts, in order. */
 	const read = (kind: string, id: string) =>
-		[...(records.get(`${kind}/${id}`)?.parts.values() ?? [])]
-			.filter((part) => !part.superseded)
-			.sort((a, b) => a.position - b.position);
+		of(kind, id)
+			.filter((part) => !part.hidden)
+			.sort((a, b) => a.position - b.position || a.serial - b.serial);
+
+	/** The parts a newer transcript has hidden. */
+	const hidden = (kind: string, id: string) =>
+		of(kind, id).filter((part) => part.hidden);
 
 	/** A record's current note pages. */
 	const pages = (kind: string, id: string) =>
@@ -295,5 +327,5 @@ export function fakeDatabase() {
 			.filter((note) => note.recordExternalId === id && !note.superseded)
 			.sort((a, b) => (a.externalId < b.externalId ? -1 : 1));
 
-	return { call, calls, records, notes, state, read, pages };
+	return { call, calls, records, notes, state, read, hidden, pages };
 }

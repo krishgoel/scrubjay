@@ -75,6 +75,10 @@ async function seen(id: string) {
 			from public.parts where record_id = ${record.id} and superseded_at is null
 			order by position, id`,
 	);
+	const hidden = await signedIn(
+		(tx) => tx`select external_id, text from public.parts
+			where record_id = ${record.id} and superseded_at is not null`,
+	);
 	const notes = await signedIn(
 		(tx) => tx`select external_id, body from public.notes
 			where record_id = ${record.id} and superseded_at is null order by external_id`,
@@ -91,6 +95,9 @@ async function seen(id: string) {
 			p.hour,
 			p.text,
 		]),
+		hidden: hidden
+			.map((p: Record<string, unknown>) => json([p.external_id, p.text]))
+			.sort(),
 		notes: notes.map((n: Record<string, unknown>) => [n.external_id, n.body]),
 	};
 }
@@ -115,6 +122,10 @@ function faked(db: ReturnType<typeof fakeDatabase>, id: string) {
 				hour(p.saidAt),
 				p.text,
 			]),
+		hidden: db
+			.hidden("codex", id)
+			.map((p) => json([p.externalId, p.text]))
+			.sort(),
 		notes: db.pages("codex", id).map((n) => [n.externalId, n.body]),
 	};
 }
@@ -146,6 +157,10 @@ const TEXTS = [
 	"\u00a0one",
 	"one\r\ntwo",
 	"one\ntwo three",
+	"one [...]",
+	"one [\u2026] two",
+	"one\u200b",
+	"\u200e",
 ];
 const at = (hour: number) => `2026-03-01T0${hour}:00:00Z`;
 /** The same clock written two hours east: an earlier moment, a later string. */
@@ -175,7 +190,8 @@ function history(seed: number) {
 			parts.push({ ...part(), externalId: parts[0]?.externalId ?? "p0" });
 		return {
 			externalId: id,
-			kind,
+			// A file may come to call its record the other kind.
+			kind: chance(8) ? pick(["meeting", "conversation"]) : kind,
 			title: pick(["T1", "T2", ""]),
 			startedAt: pick([at(7), at(8), east(6), east(7)]),
 			...(chance(2) && { endedAt: pick([at, east])(1 + below(4)) }),
@@ -184,22 +200,29 @@ function history(seed: number) {
 		};
 	};
 	const pages = () =>
-		Array.from({ length: below(4) }, (_, i) => ({
+		Array.from({ length: below(5) }, (_, n) => (n === 4 ? 0 : n)).map((i) => ({
 			externalId: `${id}:notes${i ? `:${i + 1}` : ""}`,
 			kind: "note",
 			title: "Notes",
-			body: pick(["a", "b", "", " \n"]),
+			body: pick(["a", "b", "", " \n", "\u200b", "..."]),
 			// The first names it; a later copy may not.
 			...((i === 0 || !chance(4)) && { recordExternalId: id }),
 			writtenAt: at(9),
 		}));
+	const notes = () => {
+		const listed = pages();
+		// Now and then a page is listed twice.
+		if (listed[0] && chance(3))
+			listed.push({ ...listed[0], body: pick(["a", "b", "c", ""]) });
+		return listed;
+	};
 	return {
 		id,
 		steps: Array.from({ length: 4 }, () => ({
 			source_kind: "codex",
-			// And now and then a meeting is listed twice in one batch.
+			// And now and then a record is listed twice in one batch.
 			records: chance(8) ? [record(), record()] : [record()],
-			notes: chance(3) ? pages() : [],
+			notes: chance(3) ? notes() : [],
 		})),
 	};
 }
