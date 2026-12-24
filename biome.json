@@ -45,11 +45,17 @@
 										"group": [
 											"@scrubjay/*",
 											"@scrubjay/*/**",
+											"**/sources",
 											"**/sources/**",
+											"**/ui",
 											"**/ui/**",
+											"**/apps",
 											"**/apps/**",
+											"**/packages",
 											"**/packages/**",
+											"**/supabase",
 											"**/supabase/**",
+											"**/site",
 											"**/site/**"
 										],
 										"message": "core imports no other workspace."
@@ -96,10 +102,15 @@
 											"undici",
 											"ws",
 											"@supabase/*",
+											"**/ui",
 											"**/ui/**",
+											"**/apps",
 											"**/apps/**",
+											"**/packages",
 											"**/packages/**",
+											"**/supabase",
 											"**/supabase/**",
+											"**/site",
 											"**/site/**"
 										],
 										"message": "sources imports only core, never Electron or the network."
@@ -138,10 +149,15 @@
 											"!@scrubjay/core",
 											"electron",
 											"electron/**",
+											"**/sources",
 											"**/sources/**",
+											"**/apps",
 											"**/apps/**",
+											"**/packages",
 											"**/packages/**",
+											"**/supabase",
 											"**/supabase/**",
+											"**/site",
 											"**/site/**"
 										],
 										"message": "ui imports only core, never Electron or Node."
@@ -166,7 +182,7 @@
 							"options": {
 								"patterns": [
 									{
-										"group": ["electron", "electron/**", "**/main/**"],
+										"group": ["electron", "electron/**", "**/main", "**/main/**"],
 										"message": "The renderer never imports Electron, Node or main-process code."
 									}
 								]
@@ -192,9 +208,13 @@
 										"group": [
 											"@scrubjay/*",
 											"@scrubjay/*/**",
+											"**/apps",
 											"**/apps/**",
+											"**/packages",
 											"**/packages/**",
+											"**/supabase",
 											"**/supabase/**",
+											"**/site",
 											"**/site/**"
 										],
 										"message": "site stands alone."

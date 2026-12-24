@@ -3,6 +3,8 @@ name: CI
 # No path filters on the triggers: the required Check job must report on every pull request.
 on:
   pull_request:
+    # edited: changing the base changes what is being merged, so it must be checked again.
+    types: [opened, synchronize, reopened, edited]
   # Checks the squash-merged result.
   push:
     branches: [main]
@@ -35,6 +37,8 @@ jobs:
           filters: |
             supabase:
               - supabase/**
+              - package.json
+              - bun.lock
       # A change that removes supabase/ leaves nothing to test.
       - id: database
         env:
@@ -105,8 +109,8 @@ jobs:
           if [ -n "$BASE" ]; then range="$BASE..$HEAD"; fi
           # gitleaks can pass when git fails, so prove the range resolves first.
           git rev-list --count "$range"
-          # remerge shows what a conflict resolution added, which git log otherwise hides.
-          "$RUNNER_TEMP/gitleaks" git --ignore-gitleaks-allow --redact --no-banner --log-opts="--diff-merges=remerge $range" .
+          # Show what merges add, and files git treats as binary. git log hides both by default.
+          "$RUNNER_TEMP/gitleaks" git --ignore-gitleaks-allow --redact --no-banner --log-opts="--diff-merges=first-parent --text $range" .
 
   check:
     name: Check
