@@ -10,6 +10,8 @@ export function* jsonFiles(
 	entries: ZipEntry[],
 	name: RegExp,
 ): Generator<{ json: unknown } | { event: SourceEvent }> {
+	for (const { skipped } of entries)
+		if (skipped) yield { event: failed(`ZIP entry skipped: ${skipped}`) };
 	const matches = entries
 		.filter((entry) => name.test(entry.name))
 		.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));

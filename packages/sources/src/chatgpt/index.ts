@@ -4,7 +4,13 @@ import {
 	LIMITS,
 	type SourceEvent,
 } from "@scrubjay/core";
-import { failed, reasonOf, recordEvent, unknown } from "../events.ts";
+import {
+	failed,
+	reasonOf,
+	recordEvent,
+	splitPart,
+	unknown,
+} from "../events.ts";
 import { jsonFiles } from "../files.ts";
 import type { ZipEntry } from "../zip.ts";
 import { said } from "./content.ts";
@@ -77,12 +83,14 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 		for (const type of types) yield unknown(type);
 		if (!text) continue;
 		const saidAt = iso(message.data.create_time);
-		parts.push({
-			externalId: message.data.id ?? node,
-			role: message.data.author.role === "user" ? "user" : "assistant",
-			...(saidAt && { saidAt }),
-			text,
-		});
+		parts.push(
+			...splitPart({
+				externalId: message.data.id ?? node,
+				role: message.data.author.role === "user" ? "user" : "assistant",
+				...(saidAt && { saidAt }),
+				text,
+			}),
+		);
 	}
 	if (!parts.length) return;
 	const startedAt = iso(chat.create_time) ?? parts[0]?.saidAt;
@@ -108,10 +116,16 @@ function* conversation(raw: unknown): Generator<SourceEvent> {
 
 export const chatgpt: FileSource<ZipEntry[]> = {
 	kind: "chatgpt",
-	// Claude exports also hold conversations.json, next to users.json.
+	// Claude exports hold conversations.json too, so that name alone is not enough.
 	detect: (names) =>
 		names.some((name) => CONVERSATIONS.test(name)) &&
-		!names.includes("users.json"),
+		names.some(
+			(name) =>
+				name === "chat.html" ||
+				name === "user.json" ||
+				name === "export_manifest.json" ||
+				/^conversations-\d+\.json$/.test(name),
+		),
 	*parse(entries) {
 		for (const file of jsonFiles(entries, CONVERSATIONS)) {
 			if ("event" in file) {
