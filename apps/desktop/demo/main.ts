@@ -38,6 +38,9 @@ app.on("web-contents-created", (_, contents) => {
 	contents.on("did-finish-load", () => void contents.insertCSS(LABEL));
 });
 
+// Held for as long as the app: a collected Tray takes its menu, and Quit, with it.
+let tray: ReturnType<typeof createTray> | undefined;
+
 /** What the app would ask natively before a call that needs it. */
 const asks = (message: string, action: string) => async () => ({
 	message,
@@ -91,10 +94,11 @@ async function start() {
 			input,
 		),
 	);
-	createTray(windows, (name, input) =>
+	tray = createTray(windows, (name, input) =>
 		bridge({ url: `${APP_ORIGIN}/`, isMainFrame: true }, name, input),
 	);
 	app.on("activate", () => windows.open());
+	app.on("will-quit", () => tray?.destroy());
 	windows.open();
 }
 
