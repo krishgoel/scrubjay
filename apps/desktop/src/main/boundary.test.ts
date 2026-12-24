@@ -112,14 +112,21 @@ test("the app serves only its own files", () => {
 		expect(resolveAsset(root, url)).toBeNull();
 });
 
-test("only https links leave the app", () => {
+test("only plain web links leave the app, as parsed", () => {
 	expect(externalUrl("https://example.com/a")).toBe("https://example.com/a");
+	expect(externalUrl("http://example.com/a")).toBe("http://example.com/a");
+	// What opens is what was parsed, not the string as written.
+	expect(externalUrl(" HTTPS://Example.com ")).toBe("https://example.com/");
 	for (const url of [
-		"http://example.com",
+		"mailto:someone@example.com",
 		"file:///etc/passwd",
 		"javascript:alert(1)",
+		"data:text/html,x",
 		"scrubjay://oauth/approve",
 		"smb://host/share",
+		"https://user@example.com/",
+		"http://user:secret@example.com/",
+		"https://:secret@example.com/",
 		"not a url",
 	])
 		expect(externalUrl(url)).toBeNull();
