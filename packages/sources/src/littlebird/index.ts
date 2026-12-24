@@ -5,8 +5,16 @@ import {
 	type SourceEvent,
 } from "@scrubjay/core";
 import type { z } from "zod";
-import { failed, noteEvent, reasonOf, recordEvent } from "../events.ts";
+import {
+	failed,
+	noteEvent,
+	reasonOf,
+	recordEvent,
+	unknown,
+} from "../events.ts";
 import * as schema from "./schema.ts";
+
+export { matchChats } from "./match.ts";
 
 /** A row as `SELECT data FROM <table>` returns it. */
 type Row = { data: string };
@@ -14,6 +22,8 @@ export interface LittlebirdRows {
 	projects: Iterable<Row>;
 	meetings: Iterable<Row>;
 	journals: Iterable<Row>;
+	threads: Iterable<Row>;
+	messages: Iterable<Row>;
 }
 
 type Failure = { event: SourceEvent };
@@ -149,6 +159,62 @@ function* journals(rows: Iterable<Row>): Generator<SourceEvent> {
 	}
 }
 
+function* chats(
+	threads: Iterable<Row>,
+	messages: Iterable<Row>,
+	hint: (id: string | null | undefined) => object,
+): Generator<SourceEvent> {
+	const said = new Map<string, { at: number; part: ImportedPart }[]>();
+	for (const read of live(messages, schema.message)) {
+		if ("event" in read) {
+			yield read.event;
+			continue;
+		}
+		const m = read.value;
+		// Turns that only thought or called a tool have nothing to keep.
+		if (!m.content) continue;
+		if (m.role !== "user" && m.role !== "assistant") {
+			yield unknown(`role:${m.role}`);
+			continue;
+		}
+		const list = said.get(m.threadId) ?? [];
+		said.set(m.threadId, list);
+		list.push({
+			at: m.createdAtMicros ?? Date.parse(m.createdAt) * 1000,
+			part: {
+				externalId: m.id,
+				role: m.role,
+				saidAt: m.createdAt,
+				text: m.content,
+			},
+		});
+	}
+	for (const read of live(threads, schema.thread)) {
+		if ("event" in read) {
+			yield read.event;
+			continue;
+		}
+		const t = read.value;
+		const list = said.get(t.id);
+		if (!list) continue;
+		// A question and its answer can share a time: the question goes first.
+		list.sort(
+			(a, b) =>
+				a.at - b.at ||
+				Number(b.part.role === "user") - Number(a.part.role === "user"),
+		);
+		yield recordEvent({
+			externalId: t.id,
+			kind: "conversation",
+			origin: t.origin,
+			title: (t.title ?? "").slice(0, LIMITS.title),
+			startedAt: t.createdAt,
+			...hint(t.projectId),
+			parts: list.map((entry) => entry.part),
+		});
+	}
+}
+
 export const littlebird: FileSource<LittlebirdRows> = {
 	kind: "littlebird",
 	detect: (names) => names.includes("littlebird.sqlite"),
@@ -167,5 +233,6 @@ export const littlebird: FileSource<LittlebirdRows> = {
 		};
 		yield* meetings(rows.meetings, hint);
 		yield* journals(rows.journals);
+		yield* chats(rows.threads, rows.messages, hint);
 	},
 };

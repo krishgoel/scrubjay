@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ImportedRecord, SourceEvent } from "@scrubjay/core";
 import fixture from "./fixtures/v1.json";
-import { littlebird } from "./index.ts";
+import { littlebird, matchChats } from "./index.ts";
 
 type Tables = Record<keyof typeof fixture, object[]>;
 const rows = (list: object[]) =>
@@ -13,6 +13,8 @@ const parse = (change: Partial<Tables> = {}) => {
 			projects: rows(tables.projects),
 			meetings: rows(tables.meetings),
 			journals: rows(tables.journals),
+			threads: rows(tables.threads),
+			messages: rows(tables.messages),
 		}) as Iterable<SourceEvent>),
 	];
 };
@@ -49,6 +51,18 @@ test("summaries, meeting notes and journals become notes", () => {
 	]);
 });
 
+test("chats keep their origin and only what was said, in order", () => {
+	const events = parse();
+	const chat = find(events, "t1");
+	expect(chat.parts.map((p) => [p.externalId, p.role, p.text])).toEqual([
+		["a1", "user", "How long does compost take?"],
+		["a2", "assistant", "About six months."],
+	]);
+	expect(find(events, "t2").origin).toBe("routine");
+	expect(records(events).map((r) => r.externalId)).not.toContain("t3");
+	expect(JSON.stringify(events)).not.toContain("private");
+});
+
 test("text added at the end leaves earlier ids alone", () => {
 	const [meeting, ...others] = fixture.meetings;
 	const longer = {
@@ -65,15 +79,29 @@ test("text added at the end leaves earlier ids alone", () => {
 
 test("a bad row fails without quoting it, and the rest carries on", () => {
 	const events = parse({
-		meetings: [
-			{ id: "bad", name: "secret words", createdAt: "secret words" },
-			...fixture.meetings,
+		threads: [
+			{ id: "bad", title: "secret words", createdAt: "secret words" },
+			...fixture.threads,
+		],
+		messages: [
+			{ ...fixture.messages[0], id: "x", role: "secret words" },
+			{ ...fixture.messages[0], id: "y", role: "narrator" },
+			...fixture.messages,
 		],
 	});
 	const failures = events.filter((event) => event.type === "failed");
 	expect(failures.map((event) => event.externalId)).toEqual(["bad"]);
+	expect(events.filter((event) => event.type === "unknown")).toEqual([
+		{ type: "unknown", what: "other" },
+		{ type: "unknown", what: "role:narrator" },
+	]);
 	expect(JSON.stringify(failures)).not.toContain("secret");
-	expect(records(events).map((r) => r.externalId)).toEqual(["m1", "m2"]);
+	expect(records(events).map((r) => r.externalId)).toEqual([
+		"m1",
+		"m2",
+		"t1",
+		"t2",
+	]);
 });
 
 test("a row that is not JSON fails alone", () => {
@@ -81,9 +109,31 @@ test("a row that is not JSON fails alone", () => {
 		...(littlebird.parse({
 			projects: [],
 			meetings: [],
+			threads: [],
+			messages: [],
 			journals: [{ data: "{secret" }, ...rows(fixture.journals)],
 		}) as Iterable<SourceEvent>),
 	];
 	expect(events.map((event) => event.type)).toEqual(["failed", "note"]);
 	expect(JSON.stringify(events[0])).not.toContain("secret");
+});
+
+test("the same chat from ChatGPT is recognised", () => {
+	const ours = find(parse(), "t1");
+	const theirs = (externalId: string, text: string, saidAt: string) => ({
+		...ours,
+		externalId,
+		parts: [{ externalId: "1", role: "user" as const, text, saidAt }],
+	});
+	const same = "How long does compost take?";
+	expect(
+		matchChats(
+			[ours],
+			[
+				theirs("later", same, "2026-03-09T09:00:00Z"),
+				theirs("other", "Something else", "2026-03-04T09:00:00Z"),
+				theirs("match", `${same}\n`, "2026-03-04T09:00:00.400Z"),
+			],
+		),
+	).toEqual(new Map([["t1", "match"]]));
 });

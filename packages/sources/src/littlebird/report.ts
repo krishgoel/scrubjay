@@ -23,6 +23,8 @@ const events = littlebird.parse({
 	projects: table("projects"),
 	meetings: table("meetings"),
 	journals: table("journals"),
+	threads: table("threads"),
+	messages: table("messages"),
 }) as Iterable<SourceEvent>;
 for (const event of events) {
 	if (event.type === "record") {
@@ -31,6 +33,7 @@ for (const event of events) {
 		count(`parts: ${kind}, ${origin}`, parts.length);
 		if (!parts.length) count(`records without parts: ${kind}`);
 	} else if (event.type === "note") count(`notes: ${event.note.kind}`);
-	else if (event.type === "failed") count(`failed: ${event.reason}`);
+	else if (event.type === "unknown") count(`unknown: ${event.what}`);
+	else count(`failed: ${event.reason}`);
 }
 for (const [key, value] of [...counts].sort()) console.log(`${value}\t${key}`);
