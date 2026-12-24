@@ -10,6 +10,7 @@ bun run check     # Biome + TypeScript across all workspaces
 bun run test
 bun run build
 bun run format
+bun run --filter @scrubjay/desktop start   # build and open the app
 ```
 
 ## Monorepo
@@ -23,7 +24,7 @@ bun run format
 | `supabase` | migrations, access rules, tests, MCP function |
 | `site` | static approval page |
 
-Only `packages/core` exists so far.
+Only `packages/core` and `apps/desktop` exist so far.
 
 ## How we work
 
