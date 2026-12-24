@@ -137,6 +137,11 @@ export function MemoryPage({
 	);
 	const restore = (toVersion: number) => () =>
 		client.call("memories.restore", { ...ref, toVersion });
+	// A quote backs the wording of its own version, which may not be today's.
+	const earlier = (version: number) => {
+		const then = memory.history.find((old) => old.version === version);
+		return then && then.statement !== memory.statement ? then.statement : null;
+	};
 	const proof = (evidence: Evidence) =>
 		evidence.record_id === null ? (
 			<p>
@@ -189,6 +194,11 @@ export function MemoryPage({
 						key={`${evidence.version} ${evidence.part_id} ${evidence.reported_at}`}
 						className="pb-3"
 					>
+						{earlier(evidence.version) && (
+							<p className="text-secondary">
+								For an earlier wording: {earlier(evidence.version)}
+							</p>
+						)}
 						{proof(evidence)}
 					</li>
 				))}

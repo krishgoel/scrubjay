@@ -10,8 +10,17 @@ import { Timeline } from "./timeline.tsx";
 
 /** Views that open over the list the user was reading. */
 /** The places with a list of their own. Anything else opens over one. */
-const SECTIONS = ["today", "meetings", "conversations", "project"];
-const isPage = (route: Route) => !SECTIONS.includes(route.view);
+const SECTIONS = [
+	"today",
+	"meetings",
+	"conversations",
+	"project",
+	"notes",
+	"memory",
+];
+// A memory with an id is one memory's page, not the Memory section.
+const isPage = (route: Route) =>
+	!SECTIONS.includes(route.view) || (route.view === "memory" && "id" in route);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
 	today: "Today",
@@ -66,7 +75,9 @@ export function AppWindow({
 	// Going back returns focus to the row that was opened.
 	const opener = useRef<HTMLElement>(null);
 	const open = (next: Route) => {
-		if (isPage(next)) opener.current = document.activeElement as HTMLElement;
+		// Jumping between pages keeps the row in the list as the way back.
+		if (isPage(next) && !isPage(route))
+			opener.current = document.activeElement as HTMLElement;
 		setQuery("");
 		onRoute(next);
 	};
