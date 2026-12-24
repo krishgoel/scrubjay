@@ -2,6 +2,11 @@
  * The fake against the real functions, over a few hundred random histories.
  * Skipped unless `SCRUBJAY_TEST_DB` points at a local database with the
  * migrations applied. It adds one invented user and the rows it imports.
+ *
+ * To run it, with Docker, from the repository's root:
+ *   bunx supabase start
+ *   SCRUBJAY_TEST_DB=postgresql://postgres:postgres@127.0.0.1:55322/postgres \
+ *     bun test ./apps/desktop/src/main/sync/database.sql.test.ts
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { SQL } from "bun";
@@ -91,7 +96,8 @@ async function seen(id: string) {
 function faked(db: ReturnType<typeof fakeDatabase>, id: string) {
 	const record = db.records.get(`codex/${id}`);
 	if (!record) return null;
-	const hour = (at?: string) => at?.slice(11, 13) ?? null;
+	const hour = (at?: string) =>
+		at ? new Date(at).toISOString().slice(11, 13) : null;
 	return {
 		title: record.title,
 		origin: record.origin,
@@ -138,6 +144,8 @@ const TEXTS = [
 	"one\ntwo three",
 ];
 const at = (hour: number) => `2026-03-01T0${hour}:00:00Z`;
+/** The same clock written two hours east: an earlier moment, a later string. */
+const east = (hour: number) => `2026-03-01T0${hour + 2}:00:00+02:00`;
 
 function history(seed: number) {
 	const { below, pick, chance } = random(seed);
@@ -148,7 +156,7 @@ function history(seed: number) {
 		role: pick(["user", "assistant"]),
 		text: pick(TEXTS),
 		...(chance(2) && { speaker: pick(["Sam", "", "Ana"]) }),
-		...(chance(2) && { saidAt: at(1 + below(4)) }),
+		...(chance(2) && { saidAt: pick([at, east])(1 + below(4)) }),
 	});
 	const record = () => {
 		const unique = new Map(
@@ -165,7 +173,7 @@ function history(seed: number) {
 			externalId: id,
 			kind,
 			title: pick(["T1", "T2", ""]),
-			startedAt: at(pick([8, 9])),
+			startedAt: pick([at(7), at(8), east(6), east(7)]),
 			origin: pick(["main", "routine", "meeting"]),
 			parts,
 		};

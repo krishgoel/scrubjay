@@ -35,14 +35,11 @@ const comparable = (text: string) =>
 		.replace(/[ \t\n.…\u00a0]+$/, "")
 		.replace(/^[ \t\n…\u00a0]+|[ \t\n…\u00a0]+$/g, "");
 
-/** The copies of each message as one, placed where its last copy was. */
+/** The copies of each message as one, placed where its first copy was. */
 function settle(copies: ImportedPart[]) {
 	const byId = new Map<string, ImportedPart[]>();
 	for (const copy of copies) {
-		// Deleted first, so that the order is that of the last copies.
-		const held = byId.get(copy.externalId) ?? [];
-		byId.delete(copy.externalId);
-		byId.set(copy.externalId, [...held, copy]);
+		byId.set(copy.externalId, [...(byId.get(copy.externalId) ?? []), copy]);
 	}
 	return [...byId.values()].map((all) => {
 		// The fullest first, and of equals the latest.
@@ -93,7 +90,9 @@ function together(batch: ImportedRecord[]) {
 				.flatMap((record) => Object.entries(record))
 				.filter(([, value]) => value !== "" && value !== undefined),
 		) as ImportedRecord;
-		const starts = listed.map((record) => record.startedAt).sort();
+		const starts = listed
+			.map((record) => record.startedAt)
+			.sort((a, b) => Date.parse(a) - Date.parse(b));
 		return {
 			...fields,
 			title: fields.title ?? "",
