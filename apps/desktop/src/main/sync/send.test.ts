@@ -854,3 +854,16 @@ test("a file that was newer keeps the meeting after an older one had it", async 
 	await from("old", 1, 3);
 	expect(texts(db, "m")).toEqual(ids(0, 4));
 });
+
+// The record is tried again without messages, and that failure is what counts.
+test.each([
+	[new Rejected("no"), new TooSlow("slow"), { refused: 0, later: 1 }],
+	[new TooSlow("slow"), new Rejected("no"), { refused: 1, later: 0 }],
+])("after %o, a record failing alone with %o", async (first, alone, counts) => {
+	const db = fakeDatabase();
+	const { call } = watched(db, (b) =>
+		b.records[0]?.parts.length ? first : alone,
+	);
+	const sent = await send(call, "codex", file(record("a")));
+	expect(sent).toMatchObject(counts);
+});

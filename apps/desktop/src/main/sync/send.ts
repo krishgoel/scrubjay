@@ -196,8 +196,8 @@ async function deliver<T>(
 		skip = () => false,
 	}: {
 		send: (batch: T[]) => Promise<void>;
-		/** Smaller items in place of one that failed, or none. */
-		split?: (item: T, why: Failure) => Promise<T[]>;
+		/** Smaller items in place of one that failed, none, or a truer reason. */
+		split?: (item: T, why: Failure) => Promise<T[] | Failure>;
 		leaveOut: (item: T, why: Failure) => void;
 		skip?: (item: T) => boolean;
 	},
@@ -213,8 +213,9 @@ async function deliver<T>(
 				for (const half of halves(batch)) await attempt(half);
 			else {
 				const smaller = await split(batch[0] as T, why);
-				if (!smaller.length) leaveOut(batch[0] as T, why);
-				for (const item of smaller) await attempt([item]);
+				if (smaller instanceof Error) leaveOut(batch[0] as T, smaller);
+				else if (!smaller.length) leaveOut(batch[0] as T, why);
+				else for (const item of smaller) await attempt([item]);
 			}
 		}
 	};
@@ -443,8 +444,7 @@ export async function send(
 						await records([{ ...record, parts: [] }]);
 						sound.add(id);
 					} catch (error) {
-						failure(error);
-						return [];
+						return failure(error);
 					}
 				return halves(parts).map((half) => ({ ...record, parts: half }));
 			},
