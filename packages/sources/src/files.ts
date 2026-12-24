@@ -34,7 +34,8 @@ export function* gaps(entries: ZipEntry[]): Generator<SourceEvent> {
 			: [];
 	});
 	const distinct = new Set(numbers);
-	if (distinct.size && Math.max(...distinct) >= distinct.size)
+	// Not `Math.max(...)`: enough files overflow the stack.
+	if ([...distinct].some((number) => number >= distinct.size))
 		yield failed("a numbered conversations file is missing");
 }
 

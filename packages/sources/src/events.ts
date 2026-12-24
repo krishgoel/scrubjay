@@ -16,8 +16,7 @@ export function cut(text: string, max: number): string {
 
 /** Postgres refuses NUL and unpaired surrogates, and would lose the record. */
 function storable(value: unknown): unknown {
-	if (typeof value === "string")
-		return value.replaceAll("\0", "").toWellFormed();
+	if (typeof value === "string") return clean(value);
 	if (Array.isArray(value)) return value.map(storable);
 	if (value === null || typeof value !== "object") return value;
 	return Object.fromEntries(
@@ -41,14 +40,18 @@ export const reasonOf = (error: z.ZodError) =>
 /** Room under the limit for the suffix of a split part. */
 const MAX_ID = LIMITS.externalId - 20;
 
+const clean = (text: string) => text.replaceAll("\0", "").toWellFormed();
+
+/** An id as it will be stored; "" when there is none. */
+export const cleanId = (id: unknown) =>
+	typeof id === "string" ? clean(id) : "";
+
 /**
  * The first usable id. Ids that are all missing or too long are replaced by a
  * hash of the first one, or of `seed`, so a re-import finds the same one.
  */
 export function stableId(ids: unknown[], seed: string): string {
-	const given = ids.filter(
-		(id): id is string => !!id && typeof id === "string",
-	);
+	const given = ids.map(cleanId).filter(Boolean);
 	const usable = given.find((id) => id.length <= MAX_ID);
 	if (usable) return usable;
 	const hash = createHash("sha256").update(given[0] ?? seed);
@@ -57,17 +60,17 @@ export function stableId(ids: unknown[], seed: string): string {
 
 /** An ISO string, epoch seconds or milliseconds, or MongoDB's `$date`. */
 export function isoTime(value: unknown): string | undefined {
-	const wrapped = value as { $date?: unknown; $numberLong?: unknown } | null;
-	if (wrapped?.$date !== undefined) return isoTime(wrapped.$date);
-	if (wrapped?.$numberLong !== undefined)
-		return isoTime(Number(wrapped.$numberLong));
+	// Unwrapped once each: a file can nest these until the stack overflows.
+	let time = (value as { $date?: unknown } | null)?.$date ?? value;
+	const long = (time as { $numberLong?: unknown } | null)?.$numberLong;
+	if (typeof long === "string" || typeof long === "number") time = Number(long);
 	const ms =
-		typeof value === "number"
-			? value > 1e11
-				? value
-				: value * 1000
-			: typeof value === "string"
-				? Date.parse(value)
+		typeof time === "number"
+			? time > 1e11
+				? time
+				: time * 1000
+			: typeof time === "string"
+				? Date.parse(time)
 				: Number.NaN;
 	const date = new Date(ms);
 	const year = date.getUTCFullYear();
@@ -115,6 +118,21 @@ export function splitPart(part: ImportedPart): ImportedPart[] {
 		rest = rest.slice(end);
 	} while (rest);
 	return pieces;
+}
+
+/** Splits each long part, renaming a piece whose id another part has. */
+export function splitParts(parts: ImportedPart[]): ImportedPart[] {
+	const taken = new Set(parts.map((part) => part.externalId));
+	return parts.flatMap((part) =>
+		splitPart(part).map((piece, index) => {
+			if (!index) return piece;
+			let id = piece.externalId;
+			for (let n = 0; taken.has(id); n++)
+				id = stableId([], `${piece.externalId}:${n}`);
+			taken.add(id);
+			return { ...piece, externalId: id };
+		}),
+	);
 }
 
 export function recordEvent(

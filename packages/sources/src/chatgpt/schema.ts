@@ -24,7 +24,8 @@ export const conversation = z.object({
 });
 
 export const node = z.object({
-	parent: text,
+	// Kept as it is: a parent of the wrong type is a broken link, not a root.
+	parent: z.unknown().optional(),
 	message: z.unknown().optional(),
 });
 
