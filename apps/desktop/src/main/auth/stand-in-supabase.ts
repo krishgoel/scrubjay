@@ -14,6 +14,8 @@ export function standInSupabase() {
 		expiresIn: 3600,
 		/** Access tokens the database answers 401 to. */
 		rejected: (_token: string): boolean => false,
+		/** What signing out with this access token answers. */
+		logout: (_token: string): number => 204,
 		issued: 0,
 		requests: [] as { path: string; body: string; headers: Headers }[],
 	});
@@ -34,8 +36,10 @@ export function standInSupabase() {
 			const body = await request.text();
 			const { headers } = request;
 			state.requests.push({ path: pathname + search, body, headers });
-			if (pathname === "/auth/v1/logout")
-				return new Response(null, { status: 204 });
+			if (pathname === "/auth/v1/logout") {
+				const token = headers.get("authorization")?.slice(7) ?? "";
+				return new Response(null, { status: state.logout(token) });
+			}
 			// Somewhere that would answer, if the redirect were followed.
 			if (pathname === "/rest/v1/elsewhere")
 				return new Response(null, {

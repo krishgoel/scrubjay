@@ -72,13 +72,40 @@ export function createAccount(options: {
 		}
 	}
 
-	/** Forgets the sign-in here. */
+	/** Revokes both halves. False if either went unconfirmed. */
+	async function revoke(session: Secrets) {
+		const done = await Promise.all([
+			openai.revoke(session.clientId, session.openai.refreshToken),
+			server?.end(session.server) ?? false,
+		]);
+		return done.every(Boolean);
+	}
+
+	/**
+	 * Signs out: forget, move the secrets aside, tell the windows, and only then
+	 * go to the network. The file stays until both have confirmed.
+	 */
 	function end() {
+		const session = current;
 		current = null;
 		unsaved = false;
-		store.retire();
+		const removed = store.retire();
+		const aside = store.leftover();
 		changed();
+		const revoked = (async () => {
+			const confirmed = !session || (await revoke(session));
+			if (confirmed) aside?.discard();
+			return confirmed;
+		})();
+		return { removed, revoked };
 	}
+
+	// A sign-out that a quit or a lost connection cut short.
+	const aside = store.leftover();
+	if (aside?.secrets)
+		void revoke(aside.secrets).then((confirmed) => {
+			if (confirmed) aside.discard();
+		});
 
 	/** Gives up whatever an attempt or a late renewal was issued. */
 	async function drop(
@@ -249,6 +276,15 @@ export function createAccount(options: {
 			attempt?.abort();
 		},
 		send,
+		/**
+		 * `revoked` is false if OpenAI or the server never confirmed it, `removed`
+		 * if the sign-in is still saved on this Mac.
+		 */
+		async signOut() {
+			attempt?.abort();
+			const { removed, revoked } = end();
+			return { removed, revoked: await revoked };
+		},
 		/**
 		 * A current OpenAI access token, for main's own requests. Pass the one
 		 * OpenAI just answered 401 to, to have it renewed.
