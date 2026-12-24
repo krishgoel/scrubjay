@@ -44,7 +44,7 @@ export function createTray(
 	// macOS may report a double-click as two clicks, so both are handled.
 	let clicked = 0;
 	tray.on("click", () => {
-		if (Date.now() - clicked < 400) return windows.open();
+		if (Date.now() - clicked < 400) return void windows.open();
 		clicked = Date.now();
 		windows.toggleDropdown(tray.getBounds());
 	});

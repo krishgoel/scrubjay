@@ -112,7 +112,7 @@ export function confirmed(library: Library, changed: () => void) {
 			if (memory.version !== version) stale();
 			return {
 				message: "Forget this memory?",
-				detail: `“${plain(memory.statement)}”\n\nIts history and evidence are deleted too. This can't be undone.`,
+				detail: `“${plain(memory.statement)}”\n\nIts earlier versions, any wording it replaced and its evidence are deleted too. This can't be undone.`,
 				action: "Forget",
 			};
 		},

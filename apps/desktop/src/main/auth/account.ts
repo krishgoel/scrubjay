@@ -275,11 +275,11 @@ export function createAccount(options: {
 		);
 	}
 
-	/** Asks the database, as the signed-in person. */
-	async function send(path: string, init: RequestInit = {}) {
+	/** Asks this project's server, as the signed-in person. */
+	async function request(toUrl: (project: string) => URL, init: RequestInit) {
 		const session = current;
 		if (!session || !config) throw new SignedOut();
-		const url = databaseUrl(config.url, path);
+		const url = toUrl(config.url);
 		const stillCurrent = () => {
 			if (current !== session) throw new SignedOut();
 		};
@@ -309,13 +309,29 @@ export function createAccount(options: {
 		return again;
 	}
 
+	/** Asks the database. `path` can come from anywhere, so it is checked. */
+	const send = (path: string, init: RequestInit = {}) =>
+		request((project) => databaseUrl(project, path), init);
+
+	/** The auth server's own lists and questions, for connecting AIs. */
+	const auth = (
+		path:
+			| "health"
+			| `oauth/authorizations/${string}`
+			| `user/oauth/grants${string}`,
+		init: RequestInit = {},
+	) => request((project) => new URL(`/auth/v1/${path}`, project), init);
+
 	return {
 		state,
+		/** The sign-in in use, only to tell it apart from a later one. */
+		session: (): object | null => current,
 		signIn,
 		cancel() {
 			attempt?.abort();
 		},
 		send,
+		auth,
 		/**
 		 * `revoked` is false if OpenAI or the server never confirmed it.
 		 * `removed` is false if the sign-in is still saved on this Mac.

@@ -13,6 +13,7 @@ import { createAccount, readConfig } from "./auth/account.ts";
 import { OPENAI } from "./auth/openai.ts";
 import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
+import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
 import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
@@ -31,6 +32,14 @@ import {
 	registerAppScheme,
 	spendInput,
 } from "./windows.ts";
+
+/** A link can be what launched the app, so it waits here until there is a taker. */
+const early: string[] = [];
+let openLink = (url: string) => void early.push(url);
+app.on("open-url", (event, url) => {
+	event.preventDefault();
+	openLink(url);
+});
 
 async function start() {
 	await app.whenReady();
@@ -60,13 +69,14 @@ async function start() {
 		},
 	);
 	// Set at build time (see .env.example); the window can't change them.
+	const config = readConfig(
+		import.meta.env.MAIN_VITE_SUPABASE_URL,
+		import.meta.env.MAIN_VITE_SUPABASE_KEY,
+	);
 	const account = createAccount({
 		provider: OPENAI,
 		store: createStore(app.getPath("userData"), safeStorage),
-		config: readConfig(
-			import.meta.env.MAIN_VITE_SUPABASE_URL,
-			import.meta.env.MAIN_VITE_SUPABASE_KEY,
-		),
+		config,
 		openBrowser: (url) => shell.openExternal(url),
 		onChange: (state) => {
 			windows.emit("auth.changed", state);
@@ -86,12 +96,34 @@ async function start() {
 		reader: createReader({ spawn: spawnReader }),
 	});
 	app.on("will-quit", sync.stop);
+	// One box at a time: a page can send links as fast as it likes.
+	let telling = false;
+	const approval = createApproval({
+		serverUrl: config && `${config.url}/functions/v1/mcp`,
+		account,
+		openBrowser: (url) => shell.openExternal(url),
+		// The page lists the request, for a window too new to hear the event.
+		show: (request) =>
+			void windows.open("connected").then(() => {
+				windows.emit("data.changed", {});
+				windows.emit("connect.requested", request);
+			}),
+		changed: () => windows.emit("data.changed", {}),
+		tell: (message) => {
+			if (telling) return;
+			telling = true;
+			void dialog.showMessageBox({ message }).finally(() => {
+				telling = false;
+			});
+		},
+	});
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
 		...writes(library, changed),
 		...asked.handlers,
 		...sync.handlers,
+		...approval.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
 		"auth.cancel": async () => {
@@ -124,7 +156,11 @@ async function start() {
 	};
 	const bridge = createBridge({
 		handlers,
-		describe: { ...connect.describe, ...asked.describe },
+		describe: {
+			...connect.describe,
+			...asked.describe,
+			...approval.describe,
+		},
 		confirm: windows.confirm,
 	});
 	ipcMain.handle(CALL, (event, name, input) =>
@@ -146,6 +182,11 @@ async function start() {
 		),
 	);
 	sync.start();
+
+	openLink = (url) => void approval.open(url);
+	for (const url of early.splice(0)) openLink(url);
+	// An unpackaged app would hand the links to Electron itself.
+	if (app.isPackaged) app.setAsDefaultProtocolClient("scrubjay");
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());
