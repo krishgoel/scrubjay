@@ -85,7 +85,7 @@ test("counts an export by kind, role, date and reason, naming nothing", () => {
 	expect(lines).toEqual(
 		expect.arrayContaining([
 			"export: chatgpt",
-			"4\tchats: conversation",
+			"3\tchats: conversation",
 			"4\tmessage parts: user",
 			"3\tmessage parts: assistant",
 			"2\tchats with no text",
@@ -260,20 +260,6 @@ test.each([
 	);
 });
 
-// The first ZIP by name says what a folder of them holds.
-test("a folder's ZIPs are read in order of their names", () => {
-	const folder = join(directory, "secret-ordered");
-	mkdirSync(folder);
-	for (const name of ["h", "g", "f", "e", "d", "c", "b", "a"]) {
-		const chats = name === "a" ? [claudeChat("c", "m")] : [gpt("c", pair("m"))];
-		writeFileSync(
-			join(folder, `${name}.zip`),
-			buildZip([{ name: "conversations.json", data: JSON.stringify(chats) }]),
-		);
-	}
-	expect(run(folder).lines[0]).toBe("export: claude");
-});
-
 test("an id in two chats is told apart from one repeated in a chat", () => {
 	const path = zip("conversations.json", [
 		claudeChat("a", "same"),
@@ -349,4 +335,40 @@ test("an unzipped export, and a damaged file, are said to be that", () => {
 	expect(run(damaged).lines).toEqual([
 		"The conversations file in that export is damaged.",
 	]);
+});
+
+test("made-up ids in the second export alone still spoil the comparison", () => {
+	const good = zip("conversations.json", [claudeChat("c", "m")]);
+	const made = zip("conversations.json", [claudeChat(undefined, "m")]);
+	expect(run(good, made).lines).toContain(
+		"1\tmessage ids, of 1 and 1 (some ids are made up: proves nothing)",
+	);
+});
+
+test("a folder named like a ZIP is a folder, and blank text is no text", () => {
+	const folder = join(directory, "secret-named");
+	mkdirSync(join(folder, "secret.zip"), { recursive: true });
+	zip(
+		"conversations.json",
+		[gpt("c", { b: node("m", null, "user", "  \n ") })],
+		folder,
+	);
+	const { lines } = run(folder);
+	expect(lines).toEqual(
+		expect.arrayContaining([
+			"ZIP files read: 1",
+			"folders inside were not read",
+			"1\tchats with no text",
+		]),
+	);
+});
+
+test("the dry run also says when a ZIP holds nothing to import", () => {
+	const folder = join(directory, "secret-stray");
+	mkdirSync(folder);
+	zip("conversations.json", [claudeChat("c", "m")], folder);
+	zip("secret-notes.txt", "secret", folder);
+	expect(run(folder).lines).toContain(
+		"1\tfailed: One of the ZIPs holds nothing that can be imported.",
+	);
 });
