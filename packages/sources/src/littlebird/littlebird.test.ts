@@ -460,3 +460,13 @@ test("attachment and image markers do not stop a match", () => {
 		new Map([["ours", { chatgpt: "theirs", missing: [] }]]),
 	);
 });
+
+test("file names and citation markers do not stop a match either", () => {
+	const marker = `\ue200entity\ue202["person","Ada"]\ue201`;
+	const cite = "\ue200cite\ue202x\ue201";
+	const ours = chatOf("ours", [["user", `Ask ${marker} ${cite}`]]);
+	const theirs = chatOf("theirs", [["user", "Ask Ada\n[file: a b.pdf]"]]);
+	expect(matchChats([ours], [theirs])).toEqual(
+		new Map([["ours", { chatgpt: "theirs", missing: [] }]]),
+	);
+});
