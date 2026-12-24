@@ -286,6 +286,13 @@ export const tools = {
 				.default([])
 				.describe("replace and support need evidence, whatever the basis"),
 			notes: z.array(writeNoteInput).max(20).default([]),
+			skipped: z
+				.array(recordId)
+				.max(20)
+				.default([])
+				.describe(
+					"Records you read that hold nothing to save. A record with no accepted note or quote that is not listed here is offered again",
+				),
 			done: z.boolean().describe("True when the run is finished"),
 		}),
 		output: z.strictObject({

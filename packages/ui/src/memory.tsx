@@ -226,7 +226,7 @@ export function MemoryPage({
 								Keep
 							</button>
 						)}
-						{current && (
+						{memory.status === "active" && (
 							<button
 								type="button"
 								className="button"

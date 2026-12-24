@@ -31,6 +31,11 @@ export function writes(library: Library, changed: () => void): Handlers {
 	) {
 		const key = JSON.stringify([name, input]);
 		const requestId = unanswered.get(key) ?? randomUUID();
+		// A project has no version to refuse an old answer by: only its latest save
+		// can be repeated.
+		if (name === "projects.save")
+			for (const other of unanswered.keys())
+				if (other.startsWith('["projects.save"')) unanswered.delete(other);
 		unanswered.set(key, requestId);
 		// The key holds what was typed, so only the latest hundred are kept.
 		if (unanswered.size > 100)
@@ -53,7 +58,13 @@ export function writes(library: Library, changed: () => void): Handlers {
 		input: { version?: number | undefined; [field: string]: unknown },
 	) {
 		try {
-			const saved = (await library.call(name, { input })) as { id: string };
+			// Postgres can't store a null character, and logs the text around it.
+			const sent = JSON.parse(JSON.stringify(input), (_, value) =>
+				typeof value === "string" ? value.replaceAll("\0", "") : value,
+			);
+			const saved = (await library.call(name, { input: sent })) as {
+				id: string;
+			};
 			changed();
 			return saved.id;
 		} catch (error) {

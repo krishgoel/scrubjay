@@ -40,6 +40,12 @@ jobs:
               - supabase/**
               - package.json
               - bun.lock
+              # Sync's stand-in database is compared with the real one in this job.
+              - apps/desktop/src/main/sync/send.ts
+              - apps/desktop/src/main/sync/testing/database.ts
+              - apps/desktop/src/main/sync/database.sql.test.ts
+              - packages/core/**
+              - .github/workflows/ci.yml
       # A change that removes supabase/ leaves nothing to test.
       - id: database
         env:
@@ -80,6 +86,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run supabase start
       - run: bun run supabase test db
+      - run: bun test ./apps/desktop/src/main/sync/database.sql.test.ts
+        env:
+          SCRUBJAY_TEST_DB: postgresql://postgres:postgres@127.0.0.1:55322/postgres
 
   # Mac runners can queue for a long time, so this runs on main only and Check doesn't wait for it.
   desktop:
