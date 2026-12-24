@@ -11,6 +11,24 @@ create table private.done (
 alter table private.done enable row level security;
 alter table private.done force row level security;
 
+-- Import links a waiting note to its record without a new version, so its earlier versions get the link too: undo
+-- would otherwise take it away. A write that links a note is a new version.
+create function private.link_note_versions() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  update public.note_versions v set record_id = new.record_id where v.note_id = new.id and v.record_id is null;
+  return null;
+end;
+$$;
+create trigger link_note_versions after update of record_id on public.notes for each row
+  when (old.record_id is null and new.record_id is not null and new.version = old.version)
+  execute function private.link_note_versions();
+-- Links import made before this.
+update public.note_versions v set record_id = n.record_id from public.notes n
+  where n.id = v.note_id and v.record_id is null and n.source_id is not null
+    and not exists (select 1 from public.note_versions r where r.note_id = n.id and r.run_id is not null);
+
 -- Deletes the memory, its history, its evidence and its log. What it replaced, all the way back, is its history
 -- and goes too, unless another approved memory replaces that as well. So do the changes to any of these that
 -- were not approved as new words, which repeat theirs. One approved in the memory's place stays.
@@ -151,10 +169,9 @@ begin
       if note_was.note_id is null then
         delete from public.notes n where n.id = item.id;
       else
-        -- Import links an imported note or summary to its record later, without a version: that link stays.
+        -- A summary keeps a record: one the run gave a waiting summary cannot be taken back.
         update public.notes n set title = note_was.title, body = note_was.body,
-          record_id = case when n.kind = 'summary' or n.source_id is not null
-            then coalesce(note_was.record_id, n.record_id) else note_was.record_id end,
+          record_id = case when n.kind = 'summary' then coalesce(note_was.record_id, n.record_id) else note_was.record_id end,
           project_id = (select p.id from public.projects p
             where p.owner_id = owner and p.id = note_was.project_id),
           written_by = note_was.written_by, version = n.version + 1, updated_at = now()
