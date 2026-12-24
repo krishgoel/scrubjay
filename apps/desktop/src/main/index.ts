@@ -15,6 +15,7 @@ import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
+import { createImports } from "./imports.ts";
 import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
@@ -23,6 +24,7 @@ import { createSettings } from "./settings.ts";
 import { createSync } from "./sync/app.ts";
 import { spawnReader } from "./sync/electron.ts";
 import { createReader } from "./sync/reader.ts";
+import { send } from "./sync/send.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -81,6 +83,7 @@ async function start() {
 		onChange: (state) => {
 			windows.emit("auth.changed", state);
 			if (state.signedIn) sync.start();
+			else imports.cancel();
 		},
 	});
 	app.on("will-quit", account.cancel);
@@ -96,6 +99,17 @@ async function start() {
 		reader: createReader({ spawn: spawnReader }),
 	});
 	app.on("will-quit", sync.stop);
+	const imports = createImports({
+		pick: windows.pick,
+		// Its own, since cancelling an import closes it.
+		reader: createReader({ spawn: spawnReader }),
+		send,
+		call: library.call,
+		account: () => account.state().email ?? undefined,
+		emit: (progress) => windows.emit("sync.progress", progress),
+		changed: () => windows.emit("data.changed", {}),
+	});
+	app.on("will-quit", imports.cancel);
 	// One box at a time: a page can send links as fast as it likes.
 	let telling = false;
 	const approval = createApproval({
@@ -123,6 +137,7 @@ async function start() {
 		...writes(library, changed),
 		...asked.handlers,
 		...sync.handlers,
+		...imports.handlers,
 		...approval.handlers,
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
@@ -160,6 +175,7 @@ async function start() {
 			...connect.describe,
 			...asked.describe,
 			...approval.describe,
+			...imports.describe,
 		},
 		confirm: windows.confirm,
 	});

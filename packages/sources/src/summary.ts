@@ -106,6 +106,7 @@ const LEFT_OUT: [RegExp, string][] = [
 	[/^skipped:(unread-file:|other-data|project$|task$)/, OTHER_FILES],
 	[/^(skipped:|unrecognised types$)/, UNKNOWN_KIND],
 ];
+export const WHOLE_FILES = "whole files that couldn't be read";
 const LOST = "chats that couldn't be followed";
 const FAILED: [RegExp, string][] = [
 	[/^repeated message id$/, "messages that repeat another's id"],
@@ -120,10 +121,7 @@ const FAILED: [RegExp, string][] = [
 	[/^One of the ZIPs/, "ZIPs with nothing that can be imported"],
 	[/^ZIP entry skipped/, "files in the ZIP that were unsafe to open"],
 	// May hold thousands of chats, so it is not called an entry.
-	[
-		/^(ZIP |not valid JSON|JSON has|not a list)/,
-		"whole files that couldn't be read",
-	],
+	[/^(ZIP |not valid JSON|JSON has|not a list)/, WHOLE_FILES],
 	[/(?:)/, UNREAD],
 ];
 

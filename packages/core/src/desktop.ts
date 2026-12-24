@@ -75,6 +75,21 @@ const connectRequest = z.strictObject({
 const requestRef = connectRequest.pick({ requestId: true });
 const askRef = z.strictObject({ askId: handle });
 const clientRef = z.strictObject({ clientId: handle });
+/** Plain sentences main chose, each to be read after its number. */
+const tallies = z.array(
+	z.strictObject({ reason: z.string().max(200), count: z.int().min(1) }),
+);
+/** What an export holds, before any of it is saved. */
+const importPreview = z.strictObject({
+	id: handle,
+	kind: z.enum(["chatgpt", "claude", "grok"]),
+	zips: z.int().min(1),
+	chats: z.int().min(0),
+	from: timestamp.nullable(),
+	to: timestamp.nullable(),
+	leftOut: tallies,
+	failed: tallies,
+});
 /** An AI tool whose instruction file Scrubjay can add itself to. */
 const instructionsRef = z.strictObject({
 	target: z.enum(["claude_code", "codex"]),
@@ -169,10 +184,20 @@ export const desktopContract = {
 	"sources.sync": call(z.strictObject({ kind: sourceKind }), none),
 	"sources.pause": call(source.pick({ kind: true, paused: true }), none),
 	// The main process picks the file, so the window never names a path.
-	"sources.importFile": call(
+	"sources.chooseImport": call(
 		none,
-		z.strictObject({ report: importReport.nullable() }),
+		z.strictObject({ preview: importPreview.nullable() }),
 	),
+	// Confirmed natively. `id` is optional until the screens send one.
+	"sources.importFile": call(
+		z.strictObject({ id: handle.optional() }),
+		z.strictObject({
+			report: importReport,
+			/** Long chats saved with a message after ones it belongs before. */
+			misplaced: z.int().min(1).optional(),
+		}),
+	),
+	"sources.cancelImport": call(none, none),
 	"connect.info": call(none, z.strictObject({ serverUrl: httpUrl })),
 	"connect.list": call(
 		none,

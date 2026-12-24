@@ -9,12 +9,22 @@ import { codex } from "@scrubjay/sources/codex";
 import { kindOf } from "@scrubjay/sources/detect";
 import { grok } from "@scrubjay/sources/grok";
 import { pocket } from "@scrubjay/sources/pocket";
-import { listZip } from "@scrubjay/sources/zip";
+import { listZip, type ZipEntry } from "@scrubjay/sources/zip";
 import { openInside, Refused, readInside, unzstd } from "./open.ts";
 import type { Job, Reply } from "./protocol.ts";
 
 const EXPORTS = { chatgpt, claude, grok };
 type Kind = keyof typeof EXPORTS;
+
+/** When the last message in one ZIP was said; 0 if none says. */
+function newest(kind: Kind, zip: ZipEntry[]) {
+	let last = 0;
+	for (const event of EXPORTS[kind].parse(zip) as Iterable<SourceEvent>)
+		if (event.type === "record")
+			for (const { saidAt } of event.record.parts)
+				if (saidAt) last = Math.max(last, Date.parse(saidAt));
+	return last;
+}
 
 /**
  * The ZIP reader takes a path, so it is given each file already checked. The
@@ -28,12 +38,35 @@ function* exported(
 	const files: number[] = [];
 	try {
 		for (const part of [path, ...more]) files.push(open(root, part));
-		const zips = files.map((file) => listZip(`/dev/fd/${file}`));
-		const entries = zips.flat();
+		const zips: ZipEntry[][] = [];
+		const broken: SourceEvent[] = [];
+		for (const file of files) {
+			try {
+				zips.push(listZip(`/dev/fd/${file}`));
+			} catch (error) {
+				// Only the ZIP reader's own words, which hold nothing from the file.
+				broken.push({ type: "failed", reason: reason(error) });
+			}
+		}
+		if (!zips.length)
+			throw new Refused((broken[0] as { reason: string }).reason);
 		const { kind, problem, notes } = kindOf(zips);
 		if (!kind) throw new Refused(problem);
 		found(kind);
+		yield* broken;
 		yield* notes;
+		// Oldest first, so that of two copies of a message the newest is kept.
+		// Each ZIP is parsed once more for that; ties keep the order given.
+		const ordered =
+			zips.length > 1
+				? zips
+						.map((zip) => ({ zip, at: newest(kind, zip) }))
+						.sort((a, b) => a.at - b.at)
+						.map(({ zip }) => zip)
+				: zips;
+		const entries = ordered.flatMap((zip, part) =>
+			zip.map((entry) => ({ ...entry, part })),
+		);
 		yield* EXPORTS[kind].parse(entries) as Iterable<SourceEvent>;
 	} finally {
 		for (const file of files) closeSync(file);
