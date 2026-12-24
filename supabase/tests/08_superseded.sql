@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(25);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -79,6 +79,13 @@ select is(pg_temp.import(array[pg_temp.rec('twice', 'one'), pg_temp.rec('twice',
 select pg_temp.import(array[pg_temp.rec('split', 'a b'),
   jsonb_set(pg_temp.rec('split', 'c d'), '{parts}', '[{"externalId":"2","role":"speaker","text":"c"},{"externalId":"3","role":"speaker","text":"d"}]')]);
 select is(pg_temp.shown('split'), 'a b c d', 'a meeting listed in two pieces keeps the batch''s order');
+
+-- The same part twice, the second copy with nothing in it.
+select pg_temp.import(array[pg_temp.rec('copies', 'hello'), jsonb_set(pg_temp.rec('copies', 'x'), '{parts,0,text}', '""')]);
+select pg_temp.import(array[jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0,speaker}', '"Ada"'),
+  jsonb_set(pg_temp.rec('copies2', 'hello'), '{parts,0,speaker}', '""')]);
+select is(pg_temp.shown('copies') || ' ' || (select p.speaker from public.parts p join public.records r on r.id = p.record_id
+  where r.external_id = 'copies2'), 'hello Ada', 'a later empty copy of a part erases nothing');
 
 -- Note pages.
 select pg_temp.import('{}', array[pg_temp.note('m:notes', 'one'), pg_temp.note('m:notes:2', 'two'),
