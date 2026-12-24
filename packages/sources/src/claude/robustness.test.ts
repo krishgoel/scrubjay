@@ -66,6 +66,33 @@ const cases: [string, unknown[], string[], string[]][] = [
 		["skipped:tool-call"],
 	],
 	[
+		"another tool's `content`",
+		[q, reply([block("A"), tool("send_mail", { content: "not said" })])],
+		["Q", "A"],
+		["skipped:tool-call"],
+	],
+	[
+		"reasoning copied into `text`",
+		[
+			msg("q", "assistant", {
+				text: "hm A",
+				content: [{ type: "thinking", thinking: "hm" }, block("A")],
+			}),
+		],
+		["A"],
+		["skipped:reasoning"],
+	],
+	[
+		"a message without a time stays with the one before it",
+		[
+			msg("a", "human", { text: "A", created_at: at(2) }),
+			msg("b", "human", { text: "B", created_at: null }),
+			msg("c", "human", { text: "C", created_at: at(1) }),
+		],
+		["C", "A", "B"],
+		[],
+	],
+	[
 		"a writing tool without words",
 		[q, reply([block("A"), tool("create_file", { file_text: { a: 1 } })])],
 		["Q", "A"],
@@ -241,6 +268,25 @@ describe("one odd field never costs the chat", () => {
 			startedAt: "2026-03-07T09:00:01.000Z",
 		});
 		expect(record?.endedAt).toBeUndefined();
+	});
+
+	test("a chat without a date takes the earliest, not the first listed", () => {
+		const [record] = records(
+			parse(
+				chat(
+					[
+						msg("a", "human", {
+							text: "A",
+							parent_message_uuid: "q",
+							created_at: at(1),
+						}),
+						msg("q", "human", { text: "Q", created_at: at(2) }),
+					],
+					{ created_at: undefined },
+				),
+			),
+		);
+		expect(record?.startedAt).toBe("2026-03-07T09:00:01.000Z");
 	});
 
 	test("ids that are missing or too long are made from what is there", () => {
