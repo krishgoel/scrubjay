@@ -196,7 +196,7 @@ export function AppWindow({
 				</nav>
 			</div>
 			<main className="flex min-w-0 flex-1 flex-col">
-				<header className="drag flex h-[52px] shrink-0 items-center px-6">
+				<header className="drag page-gutter flex h-[52px] shrink-0 items-center overflow-hidden">
 					<input
 						ref={search}
 						type="search"
@@ -218,13 +218,15 @@ export function AppWindow({
 						className={`flex h-full flex-col ${covered ? "invisible" : ""}`}
 						inert={covered}
 					>
-						<h1 className="mx-auto w-full max-w-[712px] px-3 pt-2 font-bold text-[26px] tracking-tight">
-							{project?.name ?? TITLES[list.view]}
-						</h1>
+						<div className="page-gutter shrink-0 overflow-hidden pt-2">
+							<h1 className="mx-auto max-w-[712px] px-3 font-bold text-[26px] tracking-tight">
+								{project?.name ?? TITLES[list.view]}
+							</h1>
+						</div>
 						{list.view === "sources" ||
 						list.view === "connected" ||
 						list.view === "settings" ? (
-							<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8">
+							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
 								<div className="mx-auto max-w-[712px] px-3">
 									{list.view === "sources" ? (
 										<Sources client={client} now={now} />
@@ -266,14 +268,16 @@ export function AppWindow({
 							{query.trim() ? (
 								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
 								<div
-									className="mx-auto w-full max-w-[760px] overflow-y-auto px-6 py-3"
+									className="page-gutter h-full overflow-y-auto py-3"
 									onKeyDown={arrowKeys}
 								>
-									<SearchResults
-										client={client}
-										query={query.trim()}
-										onOpen={open}
-									/>
+									<div className="mx-auto max-w-[712px]">
+										<SearchResults
+											client={client}
+											query={query.trim()}
+											onOpen={open}
+										/>
+									</div>
 								</div>
 							) : route.view === "record" ? (
 								<Reader

@@ -1,6 +1,6 @@
 /**
- * ChatGPT and Claude exports both hold `conversations.json`. The files beside it
- * tell them apart; alone, only its content can.
+ * Which export a ZIP is. ChatGPT and Claude both hold `conversations.json`: the
+ * files beside it tell them apart; alone, only its content can.
  */
 import { parseJson, type ZipEntry } from "./zip.ts";
 
@@ -31,27 +31,65 @@ export const chatgptNames = (names: string[]) =>
 export const claudeNames = (names: string[]) =>
 	names.includes("conversations.json") && !names.some(chatgptMark);
 
-/** Claude's memory export, on its own: nothing in it is imported yet. */
-export const memoryOnly = (names: string[]) =>
-	names.includes("memories.json") && !holds(names);
+/** `memories.json`, or in newer exports `memories/<account>.json`. */
+const MEMORY = /(^|\/)(memories\.json|memories\/[^/]+\.json)$/;
+const GROK = "prod-grok-backend.json";
 
-/** The export a conversations file belongs to, going by what is in it. */
+const base = (path: string) => path.split("/").at(-1) ?? "";
+const hasMemory = (paths: string[]) =>
+	paths.some((path) => MEMORY.test(path)) && !holds(paths.map(base));
+
+/** Claude's memory export, on its own: nothing in it is imported yet. */
+export const memoryOnly = (paths: string[]) =>
+	hasMemory(paths) &&
+	paths.every(
+		(path) =>
+			!path.endsWith(".json") ||
+			MEMORY.test(path) ||
+			base(path) === "users.json",
+	);
+
+const conversations = (name: string) =>
+	name === "conversations.json" || numbered(name);
+
+/** True when a conversations file is there and cannot be read. */
+export const damaged = (entries: ZipEntry[]) =>
+	entries.some((file) => {
+		if (!conversations(file.name)) return false;
+		try {
+			parseJson(file.read());
+			return false;
+		} catch {
+			return true;
+		}
+	});
+
+/** Enough to reach the first chat's keys. */
+const HEAD = 1_000_000;
+
+/**
+ * The export a conversations file belongs to, going by the keys at its start:
+ * parsing it all here as well as in the parser would need the memory twice.
+ */
 function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
 	try {
-		const json = parseJson(file.read()) as { conversations?: unknown } | null;
-		const chats = [json?.conversations ?? json].flat();
-		// Any chat will do: exports can hold junk entries.
-		const has = (key: string) =>
-			chats.some(
-				(chat) => !!chat && typeof chat === "object" && key in (chat as object),
-			);
-		if (has("mapping")) return "chatgpt";
-		if (has("chat_messages") || has("messages")) return "claude";
+		const head = file.read().subarray(0, HEAD).toString("latin1");
+		// The first of them: a tool's input further in may use any of these names.
+		const key = /"(mapping|chat_messages|messages)"\s*:/.exec(head);
+		if (key) return key[1] === "mapping" ? "chatgpt" : "claude";
 	} catch {
 		// Unreadable: the parser that tries it will say so.
 	}
 	return undefined;
 }
+
+/** A file some export holds, whether or not it is read. */
+export const exportFile = ({ name, path }: ZipEntry) =>
+	conversations(name) ||
+	CHATGPT.has(name) ||
+	CLAUDE.has(name) ||
+	MEMORY.test(path) ||
+	name === GROK;
 
 /**
  * Which export these entries are: what the conversations files hold, and only
@@ -59,14 +97,17 @@ function contentOf(file: ZipEntry): "chatgpt" | "claude" | undefined {
  */
 export function exportKind(
 	entries: ZipEntry[],
-): "chatgpt" | "claude" | undefined {
+): "chatgpt" | "claude" | "grok" | undefined {
 	for (const file of entries) {
-		if (file.name !== "conversations.json" && !numbered(file.name)) continue;
+		if (!conversations(file.name)) continue;
 		const kind = contentOf(file);
 		if (kind) return kind;
 	}
 	const names = entries.map((entry) => entry.name);
+	if (names.includes(GROK)) return "grok";
 	if (chatgptNames(names)) return "chatgpt";
 	const claude = names.some((name) => CLAUDE.has(name)) && claudeNames(names);
-	return claude || memoryOnly(names) ? "claude" : undefined;
+	return claude || hasMemory(entries.map((entry) => entry.path))
+		? "claude"
+		: undefined;
 }

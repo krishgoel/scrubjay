@@ -39,3 +39,9 @@ delete from auth.identities where provider_id = '<sub>';
 ```
 
 Access tokens already issued work until they expire, one hour by default. Don't delete the user: that erases their whole library.
+
+## Imports
+
+Titles: between imports holding the same messages, the last one wins. A partial export does not rename a fuller record, and a note you or an AI edited keeps its title.
+
+A call that lists one record twice is refused, so send each listing in its own call. A meeting line whose words change is hidden, not overwritten, and the new words get their own part.

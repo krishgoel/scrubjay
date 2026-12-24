@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ConnectRequest } from "./approval.tsx";
 import { visible } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
+import { copyText } from "./copy.ts";
 import { ago } from "./format.ts";
 import { Notice } from "./parts.tsx";
 import { useAction } from "./use-action.ts";
@@ -27,6 +28,7 @@ export function ConnectedAI({
 	const action = useAction();
 	const copy = useAction();
 	const [disconnected, setDisconnected] = useState(false);
+	const [copied, setCopied] = useState(false);
 	if (!data)
 		return failed ? (
 			<Notice onRetry={retry}>Couldn't load connected AI.</Notice>
@@ -44,10 +46,14 @@ export function ConnectedAI({
 					type="button"
 					className="button"
 					onClick={() =>
-						copy.run(() => navigator.clipboard.writeText(data.serverUrl))
+						// The copy command only works while the click is still being handled.
+						copy.run(async () => {
+							copyText(data.serverUrl);
+							setCopied(true);
+						})
 					}
 				>
-					Copy
+					<span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
 				</button>
 			</div>
 			{copy.failed && (
