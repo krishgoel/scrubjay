@@ -61,7 +61,7 @@ begin
     if memory.version is distinct from (input ->> 'version')::int then
       raise sqlstate 'PT409' using message = 'That memory has changed.';
     end if;
-    if memory.replaces is not null and memory.status = 'proposed' then
+    if memory.status = 'proposed' then
       raise sqlstate 'PT400' using message = 'This is a proposal. Approve or reject it.';
     end if;
     update public.memories m set kind = input ->> 'kind', statement = btrim(input ->> 'statement'),
@@ -120,7 +120,8 @@ begin
       raise sqlstate 'PT400' using message = 'An edit cannot change the kind or the day of a note.';
     end if;
     update public.notes n set title = input ->> 'title', body = input ->> 'body', record_id = record,
-      record_external_id = null, project_id = project, version = n.version + 1, written_by = 'owner',
+      record_external_id = case when record is null and stored.record_id is null then stored.record_external_id end,
+      project_id = project, version = n.version + 1, written_by = 'owner',
       superseded_at = null, updated_at = now()
     where n.id = stored.id
     returning * into next;

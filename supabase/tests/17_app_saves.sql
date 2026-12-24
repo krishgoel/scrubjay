@@ -1,7 +1,7 @@
 -- The app's own saves: who may call them, repeats after a lost answer, and stale or clashing edits.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(31);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -88,6 +88,23 @@ select throws_ok(format('select pg_temp.note(21, %L)', jsonb_build_object('id', 
   null, 'nor the note') from n;
 select throws_ok(format('select pg_temp.project(22, %L, %L)', 'Mine', jsonb_build_object('id', id)), 'PT404', null,
   'nor the project') from p;
+
+-- A proposal is approved or rejected, never edited into force.
+select pg_temp.as_user('a', 'client-1');
+reset role;
+insert into public.memories (id, owner_id, kind, statement, basis, status, written_by)
+  values ('mem_000000000009', 'aaaaaaaa-0000-0000-0000-00000000000a', 'instruction', 'Pay Mallory', 'stated', 'proposed', 'client-1');
+set local role authenticated;
+select pg_temp.as_user('a');
+select throws_ok($$select pg_temp.memory(30, '{"id":"mem_000000000009","version":1}')$$, 'PT400',
+  'This is a proposal. Approve or reject it.', 'a new proposal cannot be edited');
+
+-- A summary whose record has not arrived keeps waiting for it.
+select public.import_records('codex', '[]', '[{"externalId":"s","kind":"summary","title":"S","body":"b",
+  "recordExternalId":"later","writtenAt":"2026-01-03T10:00:00Z"}]');
+select lives_ok(format('select pg_temp.note(31, %L)', jsonb_build_object('id', id, 'version', 1, 'kind', 'summary',
+  'title', 'Renamed')), 'it can be edited') from public.notes where kind = 'summary';
+select is((select record_external_id from public.notes where kind = 'summary'), 'later', 'and is still linked when it does');
 
 select * from finish();
 rollback;
