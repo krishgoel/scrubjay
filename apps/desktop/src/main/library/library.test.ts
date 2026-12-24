@@ -267,7 +267,7 @@ test("the window gets one plain message, never the database's own", async () => 
 	};
 	expect(await said()).toBe("Something went wrong.");
 	state.refusal = { status: 401, body: {} };
-	expect(await said()).toBe("Sign in to Scrubjay first.");
+	expect(await said()).toBe("You're signed out. Sign in again.");
 	expect(JSON.stringify(log.mock.calls)).not.toContain("secret_value");
 	log.mockRestore();
 
@@ -283,7 +283,7 @@ test("the window gets one plain message, never the database's own", async () => 
 	});
 	expect(await offline(new SignedOut())).toEqual({
 		ok: false,
-		error: "Sign in to Scrubjay first.",
+		error: "You're signed out. Sign in again.",
 	});
 	const { ask: missing } = app();
 	expect(await missing("record.get", { id: id("rec", 999) })).toEqual({
