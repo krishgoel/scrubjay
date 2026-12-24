@@ -73,33 +73,63 @@ test("a damaged file means signing in again, never a dead end", async () => {
 	expect(store.load()).toEqual(signedIn);
 });
 
+/** The files of sign-outs still to be finished. */
+const parked = async (at: string) =>
+	(await readdir(at)).filter((name) => name.startsWith("account.revoking-"));
+
 test("retiring needs no encryption and keeps the registration", async () => {
 	const at = await folder();
 	createStore(at, cipher).save(signedIn);
 	createStore(at, cipher).register({ clientId: "oaiapp_test0001" });
 	const locked = createStore(at, unavailable);
-	expect(locked.retire()).toBe(true);
-	expect((await readdir(at)).sort()).toEqual([
-		"account.revoking",
-		"registration.json",
-	]);
+	expect(locked.retire().removed).toBe(true);
+	expect(await parked(at)).toHaveLength(1);
 	const store = createStore(at, cipher);
 	expect(store.load()).toBeNull();
-	expect(store.leftover()?.secrets).toEqual(signedIn);
-	store.leftover()?.discard();
-	expect(store.leftover()).toBeNull();
+	const [left] = store.leftovers();
+	expect(left?.secrets).toEqual(signedIn);
+	left?.discard();
+	expect(store.leftovers()).toEqual([]);
 	expect(store.registration().clientId).toBe("oaiapp_test0001");
 });
 
-test("finishing one sign-out doesn't discard a later one", async () => {
+test("every sign-out keeps its own file", async () => {
 	const store = createStore(await folder(), cipher);
 	store.save(signedIn);
-	store.retire();
-	const earlier = store.leftover();
+	const first = store.retire();
 	store.save({ ...signedIn, email: "later@example.com" });
 	store.retire();
-	earlier?.discard();
-	expect(store.leftover()?.secrets?.email).toBe("later@example.com");
+	expect(store.leftovers()).toHaveLength(2);
+	first.discard?.();
+	expect(store.leftovers()[0]?.secrets?.email).toBe("later@example.com");
+});
+
+test("what was given up is kept for revoking, and is never a sign-in", async () => {
+	const at = await folder();
+	const store = createStore(at, cipher);
+	const half = { ...signedIn, server: null };
+	const discard = store.park(half);
+	expect(store.load()).toBeNull();
+	expect(store.leftovers()[0]?.secrets).toEqual(half);
+	// Not even under the sign-in's own name.
+	const [name = ""] = await parked(at);
+	await writeFile(join(at, "account"), await readFile(join(at, name)));
+	expect(store.load()).toBeNull();
+	discard();
+	expect(await parked(at)).toEqual([]);
+});
+
+test("retiring without a file says there is nothing to finish", async () => {
+	const store = createStore(await folder(), cipher);
+	expect(store.retire()).toEqual({ removed: true, discard: null });
+});
+
+test("a write that never finished is deleted at the next start", async () => {
+	const at = await folder();
+	for (const name of ["account.tmp", "account.revoking-x.tmp"])
+		await writeFile(join(at, name), "half");
+	createStore(at, cipher);
+	expect(await readdir(at)).toEqual([]);
 });
 
 test("secrets that can't be moved or removed are emptied", async () => {
@@ -108,7 +138,7 @@ test("secrets that can't be moved or removed are emptied", async () => {
 	store.save(signedIn);
 	await chmod(at, 0o500);
 	try {
-		expect(store.retire()).toBe(true);
+		expect(store.retire().removed).toBe(true);
 		expect(store.load()).toBeNull();
 		expect(await readFile(join(at, "account"), "utf8")).toBe("");
 	} finally {
@@ -123,7 +153,7 @@ test("retiring says when nothing could be done", async () => {
 	await chmod(join(at, "account"), 0o400);
 	await chmod(at, 0o500);
 	try {
-		expect(store.retire()).toBe(false);
+		expect(store.retire().removed).toBe(false);
 	} finally {
 		await chmod(at, 0o700);
 	}
@@ -136,8 +166,8 @@ test("a leftover that can't be deleted stays for later", async () => {
 	store.retire();
 	await chmod(at, 0o500);
 	try {
-		expect(() => store.leftover()?.discard()).not.toThrow();
-		expect(store.leftover()?.secrets).toEqual(signedIn);
+		expect(() => store.leftovers()[0]?.discard()).not.toThrow();
+		expect(store.leftovers()[0]?.secrets).toEqual(signedIn);
 	} finally {
 		await chmod(at, 0o700);
 	}
