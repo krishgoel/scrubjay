@@ -58,15 +58,21 @@ export async function list(kind: Watched, roots: string[]): Promise<Listing> {
 			return undefined;
 		}
 	}
-	/** A linked folder is not entered, so it is counted. */
+	/**
+	 * A linked folder is not entered, so it is counted. True for a link that
+	 * cannot be followed, which is counted and needs no other look.
+	 */
 	async function linked(entry: Pick<Dirent, "isSymbolicLink">, path: string) {
-		if (!entry.isSymbolicLink()) return;
+		if (!entry.isSymbolicLink()) return false;
 		try {
 			if ((await stat(path)).isDirectory()) unreadable.add(path);
 		} catch (error) {
 			// A target that is gone holds nothing.
-			if (code(error) !== "ENOENT") unreadable.add(path);
+			if (code(error) === "ENOENT") return false;
+			unreadable.add(path);
+			return true;
 		}
+		return false;
 	}
 	async function add(root: string, path: string, ...also: string[]) {
 		const infos = await Promise.all([path, ...also].map(look));
@@ -83,7 +89,7 @@ export async function list(kind: Watched, roots: string[]): Promise<Listing> {
 	async function walk(root: string, dir: string) {
 		for (const entry of await entries(dir)) {
 			const path = join(dir, entry.name);
-			await linked(entry, path);
+			if (await linked(entry, path)) continue;
 			if (entry.isDirectory()) await walk(root, path);
 			else if (/^rollout-.*\.jsonl(\.zst)?$/.test(entry.name))
 				await add(root, path);

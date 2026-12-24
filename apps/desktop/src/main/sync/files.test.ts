@@ -197,3 +197,16 @@ test("a link that cannot be followed is counted, a missing target is not", async
 	expect(await listed("claude_code")).toEqual({ items: [], unreadable: 1 });
 	chmodSync(join(home, "closed"), 0o700);
 });
+
+test("a blocked session link is counted once", async () => {
+	const { home, put, listed } = setup();
+	put("closed/inside/rollout-a.jsonl");
+	mkdirSync(join(home, CODEX), { recursive: true });
+	symlinkSync(
+		join(home, "closed/inside/rollout-a.jsonl"),
+		join(home, CODEX, "rollout-a.jsonl"),
+	);
+	chmodSync(join(home, "closed"), 0o000);
+	expect(await listed("codex")).toEqual({ items: [], unreadable: 1 });
+	chmodSync(join(home, "closed"), 0o700);
+});
