@@ -77,13 +77,12 @@ export function MemoryList({
 				onEnd={pages.failed ? undefined : pages.more}
 				render={(item) =>
 					"topic" in item ? (
-						<h2 className="px-3 pt-5 pb-1.5 font-semibold text-[15px]">
-							{item.topic}
-						</h2>
+						<h2 className="label">{item.topic}</h2>
 					) : (
 						<Row
 							title={item.memory.statement}
 							detail={STATUS[item.memory.status]}
+							marked
 							onClick={() => onOpen({ view: "memory", id: item.memory.id })}
 						/>
 					)
@@ -99,14 +98,12 @@ export function MemoryPage({
 	id,
 	now,
 	onOpen,
-	onBack,
 	onForgotten,
 }: {
 	client: Client;
 	id: MemoryId;
 	now: Date;
 	onOpen: (route: Route) => void;
-	onBack: () => void;
 	onForgotten: () => void;
 }) {
 	const load = useCallback(
@@ -124,7 +121,7 @@ export function MemoryPage({
 
 	if (!data)
 		return (
-			<Page onBack={onBack}>
+			<Page>
 				{failed ? (
 					<Notice onRetry={retry}>Couldn't open this memory.</Notice>
 				) : (
@@ -183,7 +180,7 @@ export function MemoryPage({
 		);
 
 	return (
-		<Page onBack={onBack}>
+		<Page>
 			{draft ? (
 				<EditForm
 					busy={action.busy}
