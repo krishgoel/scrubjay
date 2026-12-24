@@ -5,7 +5,7 @@
  */
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Job } from "./protocol.ts";
 
 export type Watched = Exclude<Job["source"], "chatgpt">;
@@ -24,7 +24,7 @@ export interface Item {
 }
 export interface Listing {
 	items: Item[];
-	/** Folders that could not be looked in. */
+	/** Folders that could not be looked in, wholly or partly. */
 	unreadable: number;
 }
 
@@ -32,14 +32,14 @@ const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 export async function list(kind: Watched, root: string): Promise<Listing> {
 	const items: Item[] = [];
-	let unreadable = 0;
+	const unreadable = new Set<string>();
 
 	async function entries(dir: string): Promise<Dirent[]> {
 		try {
 			return await readdir(dir, { withFileTypes: true });
 		} catch (error) {
 			// Not there: the app that writes it is not installed.
-			if (code(error) !== "ENOENT") unreadable++;
+			if (code(error) !== "ENOENT") unreadable.add(dir);
 			return [];
 		}
 	}
@@ -47,7 +47,8 @@ export async function list(kind: Watched, root: string): Promise<Listing> {
 		try {
 			const info = await stat(path);
 			return info.isFile() ? info : undefined;
-		} catch {
+		} catch (error) {
+			if (code(error) !== "ENOENT") unreadable.add(dirname(path));
 			return undefined;
 		}
 	}
@@ -82,5 +83,5 @@ export async function list(kind: Watched, root: string): Promise<Listing> {
 		}
 
 	items.sort((a, b) => b.modified - a.modified);
-	return { items, unreadable };
+	return { items, unreadable: unreadable.size };
 }
