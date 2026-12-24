@@ -177,8 +177,6 @@ async function start() {
 
 	openLink = (url) => void approval.open(url);
 	for (const url of early.splice(0)) openLink(url);
-	// An unpackaged app would hand the links to Electron itself.
-	if (app.isPackaged) app.setAsDefaultProtocolClient("scrubjay");
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());
