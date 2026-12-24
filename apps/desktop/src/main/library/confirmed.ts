@@ -22,11 +22,17 @@ export function plain(text: unknown) {
  * database has confirmed.
  */
 export function confirmed(library: Library, changed: () => void) {
+	/** The screen shows an older version, so it is told to load this one. */
+	function stale(): never {
+		changed();
+		throw new UserError(CHANGED);
+	}
+
 	async function change(name: string, args: object) {
 		try {
 			await library.call(name, args);
 		} catch (error) {
-			if (error instanceof Conflict) throw new UserError(CHANGED);
+			if (error instanceof Conflict) stale();
 			throw error;
 		}
 		changed();
@@ -46,7 +52,7 @@ export function confirmed(library: Library, changed: () => void) {
 	const describe: Describers = {
 		"memories.forget": async ({ id, version }) => {
 			const memory = await still(id);
-			if (memory.version !== version) throw new UserError(CHANGED);
+			if (memory.version !== version) stale();
 			return {
 				message: "Forget this memory?",
 				detail: `“${plain(memory.statement)}”\n\nIts history and evidence are deleted too. This can't be undone.`,
@@ -60,7 +66,7 @@ export function confirmed(library: Library, changed: () => void) {
 				changed();
 				throw new UserError("That memory is already kept.");
 			}
-			if (memory.version !== version) throw new UserError(CHANGED);
+			if (memory.version !== version) stale();
 			return {
 				message: "Keep this memory?",
 				// An AI suggested it, and it takes effect once kept.

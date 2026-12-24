@@ -8,7 +8,7 @@ import type {
 import { useCallback } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { EditForm, useDraft } from "./editor.tsx";
-import { memoryEdit } from "./edits.ts";
+import { memoryEdit, unlessDeclined } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
 import { Menu, Notice, Page, Row } from "./parts.tsx";
@@ -144,14 +144,8 @@ export function MemoryPage({
 	const restore = (toVersion: number) => () =>
 		client.call("memories.restore", { ...ref, toVersion });
 	const current = memory.status === "proposed" || memory.status === "active";
-	// The app asks before it forgets; saying no there is not a failure.
 	const forget = async () => {
-		try {
-			await client.call("memories.forget", ref);
-		} catch (error) {
-			if ((error as Error).message === "Cancelled.") return;
-			throw error;
-		}
+		if (!(await unlessDeclined(client.call("memories.forget", ref)))) return;
 		setDraft(undefined);
 		onForgotten();
 	};
@@ -224,7 +218,9 @@ export function MemoryPage({
 								className="button button-primary"
 								disabled={action.busy}
 								onClick={() =>
-									action.run(() => client.call("memories.approve", ref))
+									action.run(() =>
+										unlessDeclined(client.call("memories.approve", ref)),
+									)
 								}
 							>
 								Keep

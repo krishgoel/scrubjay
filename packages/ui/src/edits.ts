@@ -28,3 +28,14 @@ export const noteEdit = (
 	day: base.day ?? undefined,
 	project: base.project_id ?? undefined,
 });
+
+/** False when the app asked first and the answer was no. */
+export async function unlessDeclined(call: Promise<unknown>) {
+	try {
+		await call;
+		return true;
+	} catch (error) {
+		if ((error as Error).message === "Cancelled.") return false;
+		throw error;
+	}
+}

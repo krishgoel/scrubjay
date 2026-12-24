@@ -112,13 +112,15 @@ test("forgetting shows main's copy of the memory and waits for a yes", async () 
 	expect(changes()).toBe(1);
 });
 
-test("nothing is asked about a version the owner didn't see", async () => {
+test("nothing is asked about a version the owner didn't see, and it reloads", async () => {
 	const { ask, questions, sent, refuse, changes } = app();
 	expect(await ask("memories.forget", { ...ref, version: 1 })).toEqual({
 		ok: false,
 		error: CHANGED,
 	});
 	expect(questions).toEqual([]);
+	// The page is told to load what's there now, or every retry would fail.
+	expect(changes()).toBe(1);
 	// And it can change while the question is open.
 	refuse("PT409");
 	expect(await ask("memories.forget", ref)).toEqual({
@@ -126,7 +128,7 @@ test("nothing is asked about a version the owner didn't see", async () => {
 		error: CHANGED,
 	});
 	expect(sent).toHaveLength(1);
-	expect(changes()).toBe(0);
+	expect(changes()).toBe(2);
 });
 
 test("a forget whose answer was lost is not asked about again", async () => {
@@ -181,7 +183,7 @@ test("a proposal that changed, or was already kept, isn't asked about", async ()
 		ok: false,
 		error: "That memory is already kept.",
 	});
-	expect([questions.length, changes()]).toEqual([1, 1]);
+	expect([questions.length, changes()]).toEqual([1, 2]);
 	refuse("PT409");
 	expect(
 		await ask("memories.approve", { id: id("mem", 2), version: 5 }),
