@@ -1,7 +1,7 @@
 -- Left from review: the source filter and the quote limit around support, and what undo brings back to a note.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(12);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
 create function pg_temp.as_user(client text default null) returns void language sql as $$
@@ -23,7 +23,8 @@ grant select on quoted to authenticated;
 insert into public.notes (id, kind, title, body, source_id, external_id, record_external_id, written_by, superseded_at)
 values ('note_000000000001', 'summary', 'Early', 'As imported', 'src_000000000001', 'n1', 'later', 'import', null),
   ('note_000000000002', 'note', 'Pending', 'As imported', 'src_000000000001', 'n2', 'later', 'import', null),
-  ('note_000000000003', 'note', 'Old', 'As imported', 'src_000000000001', 'n3', null, 'import', now());
+  ('note_000000000003', 'note', 'Old', 'As imported', 'src_000000000001', 'n3', null, 'import', now()),
+  ('note_000000000004', 'summary', 'Soon', 'As imported', 'src_000000000001', 'n4', 'x9', 'import', null);
 insert into public.note_versions (note_id, version, title, body, written_by)
   select id, 1, title, body, 'import' from public.notes;
 grant execute on all functions in schema pg_temp to authenticated;
@@ -50,12 +51,21 @@ grant select on run to authenticated;
 select public.submit_run(jsonb_build_object('run_id', id, 'notes', '[
   {"kind":"summary","id":"note_000000000001","version":1,"title":"Early","body":"New","record_id":"rec_000000000002"},
   {"kind":"note","id":"note_000000000002","version":1,"title":"Pending","body":"New","record_id":"rec_000000000002"},
-  {"kind":"note","id":"note_000000000003","version":1,"title":"Old","body":"New"}]'::jsonb)) from run;
+  {"kind":"note","id":"note_000000000003","version":1,"title":"Old","body":"New"},
+  {"kind":"summary","id":"note_000000000004","version":1,"title":"Soon","body":"New","record_id":"rec_000000000002"}]'::jsonb))
+  from run;
+-- One of the records waited for arrives before the undo.
+reset role;
+insert into public.records (id, source_id, external_id, kind, started_at) values
+  ('rec_000000000009', 'src_000000000001', 'x9', 'meeting', now());
+set local role authenticated;
 select pg_temp.as_user();
-select is(public.undo_run(id) ->> 'undone', '3', 'three edits undone') from run;
+select is(public.undo_run(id) ->> 'undone', '4', 'four edits undone') from run;
 reset role;
 select is((select string_agg(concat_ws(' ', title, record_id, record_external_id), ', ' order by id) from public.notes
   where id < 'note_000000000003'), 'Early later, Pending later', 'both wait for their record again');
+select is((select concat_ws(' ', body, record_id, record_external_id) from public.notes where id = 'note_000000000004'),
+  'As imported rec_000000000009', 'one whose record arrived meanwhile goes onto it');
 select ok((select superseded_at is not null from public.notes where id = 'note_000000000003'),
   'and the superseded note is superseded again');
 
@@ -75,6 +85,28 @@ select ok(public.get_context('{"max_tokens":2000}') ->> 'text' ~ '^- instruction
 select public.remember(jsonb_build_object('statement', md5('a' || i) || ' ' || md5('b' || i), 'kind', 'fact',
   'basis', 'stated')) from generate_series(1, 12) i;
 select ok(octet_length(public.get_context('{"max_tokens":200}') ->> 'text') <= 600, 'the closing line is inside the budget');
+
+-- Quotes of superseded words, which an AI is not shown, and a report: neither kind can crowd out the other.
+reset role;
+update public.parts set superseded_at = now() where record_id = 'rec_000000000002';
+insert into public.memories (id, owner_id, kind, statement, basis, status, written_by) values ('mem_00000000000b',
+  'aaaaaaaa-0000-0000-0000-00000000000a', 'fact', 'Old words', 'stated', 'active', 'owner');
+insert into public.memory_versions (owner_id, memory_id, version, kind, statement, basis, status, written_by)
+  select owner_id, id, 1, kind, statement, basis, status, written_by from public.memories where id = 'mem_00000000000b';
+insert into public.memory_evidence (owner_id, memory_id, version, reported_by) values
+  ('aaaaaaaa-0000-0000-0000-00000000000a', 'mem_00000000000b', 1, 'client-1');
+insert into public.memory_evidence (owner_id, memory_id, version, record_id, part_id, quote)
+  select owner_id, 'mem_00000000000b', 1, record_id, id, 'Words to run over.'
+  from public.parts, generate_series(1, 20) where record_id = 'rec_000000000002';
+set local role authenticated;
+select pg_temp.as_user('client-1');
+select is(jsonb_array_length(public.fetch('{"id":"mem_00000000000b","include":["evidence"]}') #> '{item,evidence}'), 1,
+  'the report is still shown');
+reset role;
+insert into public.memory_evidence (owner_id, memory_id, version, reported_by)
+  select 'aaaaaaaa-0000-0000-0000-00000000000a', 'mem_00000000000b', 1, 'client-1' from generate_series(1, 30);
+select ok((select count(quote) > 0 from private.quotes('mem_00000000000b', 1)),
+  'and reports never hide that records were behind it');
 
 select * from finish();
 rollback;

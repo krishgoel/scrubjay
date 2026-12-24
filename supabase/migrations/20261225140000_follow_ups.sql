@@ -120,15 +120,25 @@ begin
 end;
 $$;
 
--- Quotes from records come before reports without one, which would otherwise fill the limit.
+-- Quotes of standing words come first, then reports without a quote, then quotes of superseded words. The newest
+-- of each kind is always among them: an AI is not shown the last kind, and any quote of a record makes a change to
+-- an instruction wait.
 create or replace function private.quotes(memory text, at_version int) returns setof public.memory_evidence
 language sql stable set search_path = ''
 as $$
-  select e.* from public.memory_versions c
-  join public.memory_versions v on v.memory_id = c.memory_id and v.wording = c.wording and v.version <= c.version
-  join public.memory_evidence e on e.memory_id = v.memory_id and e.version = v.version
-  where c.memory_id = memory and c.version = at_version
-  order by e.record_id is not null desc, e.id desc limit 20
+  with behind as (
+    select e.id, case when e.record_id is null then 2
+        when exists (select 1 from public.parts p where p.id = e.part_id and p.superseded_at is not null) then 3
+        else 1 end as sort
+    from public.memory_versions c
+    join public.memory_versions v on v.memory_id = c.memory_id and v.wording = c.wording and v.version <= c.version
+    join public.memory_evidence e on e.memory_id = v.memory_id and e.version = v.version
+    where c.memory_id = memory and c.version = at_version
+  ), ranked as (
+    select b.id, b.sort, row_number() over (partition by b.sort order by b.id desc) as place from behind b
+  )
+  select e.* from ranked r join public.memory_evidence e on e.id = r.id
+  order by r.place = 1 desc, r.sort, e.id desc limit 20
 $$;
 
 -- What an edit clears from a note is kept with the version it was, so undo can bring it back.
@@ -244,6 +254,10 @@ begin
             where p.owner_id = owner and p.id = note_was.project_id),
           written_by = note_was.written_by, version = n.version + 1, updated_at = now()
         where n.id = item.id returning * into note;
+        -- The record it waits for may have arrived since: import links only as a record is made.
+        update public.notes n set record_id = r.id, record_external_id = null from public.records r
+          where n.id = item.id and n.record_id is null and r.owner_id = owner and r.source_id = n.source_id
+            and r.external_id = n.record_external_id;
         insert into public.note_versions (owner_id, note_id, version, title, body, written_by)
         values (owner, note.id, note.version, note.title, note.body, note.written_by);
         insert into public.operations (owner_id, actor, action, target_type, target_id, from_version, to_version)
