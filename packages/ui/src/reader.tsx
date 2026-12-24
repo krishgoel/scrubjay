@@ -77,26 +77,29 @@ export function Reader({
 	return (
 		<div className="flex h-full min-h-0">
 			<div className="flex min-w-0 flex-1 flex-col">
-				<header className="flex flex-col gap-1 px-6 py-3">
-					{back}
-					<h1 className="pt-2 font-bold text-[26px] tracking-tight">
-						{record.title || "Untitled"}
-					</h1>
-					<p className="text-secondary">
-						{[
-							SOURCE_NAMES[record.source],
-							`${day}, ${timeOfDay(record.started_at)}`,
-							duration(record),
-							[...new Set(record.participants)].join(", "),
-						]
-							.filter(Boolean)
-							.join(" · ")}
-					</p>
-					{record.url && (
-						<p>
-							<ExternalLink href={record.url}>Open original</ExternalLink>
+				{/* The same box as the transcript, so their left edges line up. */}
+				<header className="shrink-0 overflow-hidden px-6 py-3 [scrollbar-gutter:stable_both-edges]">
+					<div className="mx-auto flex max-w-[712px] flex-col gap-1">
+						{back}
+						<h1 className="pt-2 font-bold text-[26px] tracking-tight">
+							{record.title || "Untitled"}
+						</h1>
+						<p className="text-secondary">
+							{[
+								SOURCE_NAMES[record.source],
+								`${day}, ${timeOfDay(record.started_at)}`,
+								duration(record),
+								[...new Set(record.participants)].join(", "),
+							]
+								.filter(Boolean)
+								.join(" · ")}
 						</p>
-					)}
+						{record.url && (
+							<p>
+								<ExternalLink href={record.url}>Open original</ExternalLink>
+							</p>
+						)}
+					</div>
 				</header>
 				{record.parts.length === 0 ? (
 					<Notice>Nothing was captured in this one.</Notice>

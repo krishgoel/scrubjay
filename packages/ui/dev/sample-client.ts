@@ -35,7 +35,7 @@ type Emit = (name: string, event: object) => void;
 function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 	const records = empty ? [] : timeline(rows);
 	const memories = empty ? [] : structuredClone(sample.memories);
-	const notes = empty ? [] : sample.notes;
+	const notes = empty ? [] : structuredClone(sample.notes);
 	const find = (id: string) => {
 		const memory = memories.find((m) => m.id === id);
 		if (!memory) throw new Error("No such memory");
@@ -156,6 +156,31 @@ function handlers(empty: boolean, rows: number, emit: Emit): Handlers {
 			return { note };
 		},
 		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
+		"memories.save": ({ id, version, statement }) => {
+			if (!id || find(id).version !== version) throw new Error("Changed");
+			return change(id, { statement });
+		},
+		"memories.forget": ({ id }) =>
+			saved(() => {
+				memories.splice(memories.indexOf(find(id)), 1);
+			}),
+		"notes.save": ({ id, version, title, body }) => {
+			const note = notes.find((note) => note.id === id);
+			if (!note || note.version !== version) throw new Error("Changed");
+			Object.assign(note, { title, body, written_by: "you" });
+			note.version += 1;
+			note.history.push({
+				version: note.version,
+				title,
+				body,
+				written_by: "you",
+				run_id: null,
+				created_at: note.updated_at,
+			});
+			emit("data.changed", {});
+			const { history: _, ...fields } = note;
+			return { note: fields };
+		},
 		"memories.approve": ({ id }) => change(id, { status: "active" }),
 		"memories.withdraw": ({ id }) => change(id, { status: "withdrawn" }),
 		"memories.restore": ({ id, toVersion }) => {
