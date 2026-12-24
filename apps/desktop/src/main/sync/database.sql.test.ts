@@ -161,6 +161,10 @@ const TEXTS = [
 	"one [\u2026] two",
 	"one\u200b",
 	"\u200e",
+	"one\u2028two",
+	"one\u00ad",
+	"\u202fone",
+	"one\u000b",
 ];
 const at = (hour: number) => `2026-03-01T0${hour}:00:00Z`;
 /** The same clock written two hours east: an earlier moment, a later string. */

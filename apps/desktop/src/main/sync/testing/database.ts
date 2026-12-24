@@ -39,14 +39,14 @@ const unstorable = (value: unknown): boolean =>
 
 // Spaces, ellipses, and zero-width and direction marks.
 const ENDS =
-	" \\t\\n\\u2026\\u22ef\\u00a0\\u3000\\u200b-\\u200f\\u2060\\ufeff\\u061c\\u202a-\\u202e\\u2066-\\u2069";
+	" \\t\\n\\v\\u00ad\\u2009\\u200a\\u202f\\u2026\\u22ef\\u00a0\\u3000\\u200b-\\u200f\\u2060\\ufeff\\u061c\\u202a-\\u202e\\u2066-\\u2069";
 const TRAILING = new RegExp(`[${ENDS}.]+$`, "u");
 const BOTH = new RegExp(`^[${ENDS}]+|[${ENDS}]+$`, "gu");
 
 /** A message as compared, never as stored: one kind of line ending, bare ends. */
 const comparable = (text: string) =>
 	text
-		.replace(/\r\n?/g, "\n")
+		.replace(/\r\n?|[\u2028\u2029]/g, "\n")
 		.replace(/\[(\u2026|\.\.\.|\u22ef)\]/g, "\u2026")
 		.replace(TRAILING, "")
 		.replace(BOTH, "");
@@ -143,7 +143,7 @@ export function fakeDatabase() {
 			for (const part of incoming) {
 				const old = current(part.externalId);
 				const words = comparable(part.text);
-				if (old && words && !["", words].includes(comparable(old.text)))
+				if (old && words && comparable(old.text) !== words)
 					old.hidden = ++clock;
 			}
 		incoming.forEach((part, index) => {
@@ -153,7 +153,7 @@ export function fakeDatabase() {
 			const old = all
 				.filter(
 					(p) =>
-						!p.hidden || !meeting || ["", comparable(p.text)].includes(words),
+						!p.hidden || !meeting || comparable(p.text) === words,
 				)
 				.sort(
 					(a, b) =>
