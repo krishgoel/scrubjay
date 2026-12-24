@@ -20,7 +20,10 @@ export type Question = { message: string; detail: string; action: string };
  * stake; a confirmed call without one is refused.
  */
 export type Describers = {
-	[Name in DesktopCall]?: (input: DesktopInput<Name>) => Promise<Question>;
+	/** Null when the owner already said yes to this and only the answer was lost. */
+	[Name in DesktopCall]?: (
+		input: DesktopInput<Name>,
+	) => Promise<Question | null>;
 };
 
 /** An error whose message is written for the user. */
@@ -32,6 +35,9 @@ export type Reply = { ok: true; value: unknown } | { ok: false; error: string };
 const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 	"connect.approve",
 	"memories.forget",
+	// Keeping a proposal can turn on an instruction an AI suggested.
+	"memories.approve",
+	"runs.undo",
 	"connect.applyInstructions",
 	"sources.importFile",
 ]);
@@ -47,6 +53,11 @@ const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"auth.signIn",
 	"auth.cancel",
 	"auth.signOut",
+	// These put a memory in force, or take a proposed instruction out of the
+	// question's reach so that it can be saved again without one.
+	"memories.save",
+	"memories.withdraw",
+	"memories.restore",
 	...CONFIRMED,
 ]);
 
@@ -82,24 +93,31 @@ export function createBridge(options: {
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
 		// Space flips a switch and presses a button. It counts for saving settings
-		// and for the sign-in buttons, and nothing else.
+		// for the sign-in buttons, for Keep (which asks anyway) and for the memory
+		// buttons, and nothing else.
 		// Turning a source on uploads its files, so it takes a person too.
 		const resumes =
 			name === "sources.pause" && !(input.data as { paused: boolean }).paused;
 		const space =
-			name === "settings.save" || name.startsWith("auth.") || resumes;
+			name === "settings.save" ||
+			["save", "approve", "withdraw", "restore"].some(
+				(verb) => name === `memories.${verb}`,
+			) ||
+			name.startsWith("auth.") ||
+			resumes;
 		if ((GESTURE.has(name) || resumes) && !spendInput?.(space))
 			throw new UserError("Not allowed.");
 		if (CONFIRMED.has(name)) {
 			const ask = options.describe[name] as
-				| ((input: unknown) => Promise<Question>)
+				| ((input: unknown) => Promise<Question | null>)
 				| undefined;
 			if (!ask) throw new UserError("That isn't ready yet.");
 			// One question at a time, so a page can't stack them up.
 			if (asking) throw new UserError("Answer the open question first.");
 			asking = true;
 			try {
-				if (!(await options.confirm(await ask(input.data))))
+				const question = await ask(input.data);
+				if (question && !(await options.confirm(question)))
 					throw new UserError("Cancelled.");
 			} finally {
 				asking = false;

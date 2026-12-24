@@ -9,9 +9,12 @@
 		"smoke": "electron-vite build && bun test ./smoke/app.smoke.ts ./src/main/sync/reader.smoke.ts",
 		"start": "electron-vite build && electron .",
 		"test": "bun test",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"package": "bun bundle.ts"
 	},
 	"devDependencies": {
+		"@electron/asar": "4.3.4",
+		"@electron/fuses": "2.1.3",
 		"@scrubjay/core": "workspace:*",
 		"@scrubjay/sources": "workspace:*",
 		"@scrubjay/ui": "workspace:*",

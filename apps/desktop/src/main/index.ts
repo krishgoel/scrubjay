@@ -16,6 +16,7 @@ import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createApproval } from "./connect/approve.ts";
 import { createConnect } from "./connect/index.ts";
 import { createImports } from "./imports.ts";
+import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { writes } from "./library/writes.ts";
@@ -87,6 +88,8 @@ async function start() {
 	});
 	app.on("will-quit", account.cancel);
 	const library = database(account.send);
+	const changed = () => windows.emit("data.changed", {});
+	const asked = confirmed(library, changed);
 	const sync = createSync({
 		home: app.getPath("home"),
 		data: app.getPath("userData"),
@@ -131,7 +134,8 @@ async function start() {
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
-		...writes(library, () => windows.emit("data.changed", {})),
+		...writes(library, changed),
+		...asked.handlers,
 		...sync.handlers,
 		...imports.handlers,
 		...approval.handlers,
@@ -169,6 +173,7 @@ async function start() {
 		handlers,
 		describe: {
 			...connect.describe,
+			...asked.describe,
 			...approval.describe,
 			...imports.describe,
 		},
@@ -196,8 +201,6 @@ async function start() {
 
 	openLink = (url) => void approval.open(url);
 	for (const url of early.splice(0)) openLink(url);
-	// An unpackaged app would hand the links to Electron itself.
-	if (app.isPackaged) app.setAsDefaultProtocolClient("scrubjay");
 
 	app.on("second-instance", () => windows.open());
 	app.on("activate", () => windows.open());
