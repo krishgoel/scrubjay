@@ -20,27 +20,30 @@ export function Settings({ client }: { client: Client }) {
 	const [pressed, setPressed] = useState<string>();
 	/** Why the app said no, in its own words. */
 	const [refusal, setRefusal] = useState("");
+	/** What the last save left. Nothing but this screen changes settings. */
+	const [kept, setKept] = useState<DesktopInput<"settings.save">>();
 	if (!data)
 		return failed ? (
 			<Notice onRetry={retry}>Couldn't load settings.</Notice>
 		) : (
 			<Notice>Loading…</Notice>
 		);
-	const { settings, auth } = data;
+	const { auth } = data;
+	// A save sends every field, so it must start from what the last one left.
+	const settings = kept ?? data.settings;
 	// The app only saves straight after a click or a key, so nothing may run first.
 	const save = (next: DesktopInput<"settings.save">) => {
 		setRefusal("");
 		action.run(async () => {
 			try {
-				await client.call("settings.save", next);
+				setKept(await client.call("settings.save", next));
 				// Only what was sent is done with: not a shortcut still waiting.
 				setPressed((now) => (now === next.searchShortcut ? undefined : now));
 			} catch (error) {
 				setRefusal((error as Error).message);
-				throw error;
-			} finally {
 				// A refusal can still have saved the other fields.
-				retry();
+				setKept(await client.call("settings.get", {}));
+				throw error;
 			}
 		});
 	};
