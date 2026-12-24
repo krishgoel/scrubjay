@@ -1,6 +1,6 @@
 import type { Note, ProjectId, RecordKind, StoredRecord } from "@scrubjay/core";
-import { useCallback } from "react";
-import { type Client, useLoad } from "./client.ts";
+import { useCallback, useEffect } from "react";
+import type { Client } from "./client.ts";
 import {
 	dayKey,
 	dayName,
@@ -45,9 +45,11 @@ function byDay(records: StoredRecord[], notes: Note[], complete: boolean) {
 		.flatMap(([day, items]): Item[] => [{ type: "day", day }, ...items]);
 }
 
-const loadDaily = (client: Client) =>
-	client.call("notes.list", { kind: "daily" });
-const noNotes = async () => ({ notes: [], nextCursor: null });
+const loadDaily = async (client: Client, cursor: string | undefined) => {
+	const page = await client.call("notes.list", { kind: "daily", cursor });
+	return { items: page.notes, nextCursor: page.nextCursor };
+};
+const noNotes = async () => ({ items: [], nextCursor: null });
 
 export function Timeline({
 	client,
@@ -76,16 +78,29 @@ export function Timeline({
 		[kind, project],
 	);
 	const pages = usePages(client, load);
-	const notes = useLoad(client, daily ? loadDaily : noNotes);
+	const notes = usePages(client, daily ? loadDaily : noNotes);
+	// Read daily notes back as far as the records shown.
+	const oldest = pages.items?.at(-1)?.started_at;
+	const reached = notes.items?.at(-1)?.day;
+	const behind =
+		!!oldest &&
+		!!reached &&
+		reached > dayKey(new Date(oldest)) &&
+		notes.hasMore;
+	const { more, failed: notesFailed } = notes;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `reached` moving asks for the next page.
+	useEffect(() => {
+		if (behind && !notesFailed) more();
+	}, [behind, notesFailed, more, reached]);
 
 	if (pages.failed && !pages.items?.length)
 		return <Notice onRetry={pages.retry}>Couldn't load your timeline.</Notice>;
-	if (!pages.items || (!notes.data && !notes.failed))
+	if (!pages.items || (!notes.items && !notes.failed))
 		return <Notice>Loading…</Notice>;
 	const records = daily
 		? pages.items.filter((record) => record.origin !== "routine")
 		: pages.items;
-	const items = byDay(records, notes.data?.notes ?? [], !pages.hasMore);
+	const items = byDay(records, notes.items ?? [], !pages.hasMore);
 	if (items.length === 0 && !pages.hasMore)
 		return (
 			<Notice>Nothing here yet. Meetings and chats appear as they sync.</Notice>
@@ -116,20 +131,18 @@ export function Timeline({
 					if (item.type === "day" && daily && item.day === dayKey(now))
 						return <h2 className="sr-only">Today</h2>;
 					if (item.type === "day")
-						return (
-							<h2 className="px-2 pt-6 pb-2 font-semibold text-[15px]">
-								{dayName(item.day, now)}
-							</h2>
-						);
+						return <h2 className="label">{dayName(item.day, now)}</h2>;
 					if (item.type === "note")
 						return (
-							<article className="mb-2 rounded-xl bg-surface px-4 py-3">
-								<h3 className="font-semibold">{item.note.title}</h3>
-								<SafeMarkdown text={item.note.body} />
-								<p className="pt-2 text-tertiary">
-									written by {writerName(item.note.written_by)}
-								</p>
-							</article>
+							<div className="pt-3 pb-1">
+								<article className="rounded-[0.6rem] bg-surface px-3 py-2.5">
+									<h3 className="font-semibold">{item.note.title}</h3>
+									<SafeMarkdown text={item.note.body} />
+									<p className="pt-2 text-secondary">
+										written by {writerName(item.note.written_by)}
+									</p>
+								</article>
+							</div>
 						);
 					return (
 						<Row

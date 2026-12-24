@@ -8,6 +8,7 @@ import {
 	SOURCE_NAMES,
 	timeOfDay,
 } from "./format.ts";
+import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
 import { Notice } from "./parts.tsx";
 import { VirtualList } from "./virtual-list.tsx";
@@ -48,12 +49,13 @@ export function Reader({
 	const back = (
 		<button
 			type="button"
-			className="button self-start"
+			className="button button-ghost -ml-2.5 self-start"
 			// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
 			autoFocus
 			onClick={onBack}
 		>
-			‹ Back
+			<BackIcon />
+			Back
 		</button>
 	);
 	if (!data)
@@ -74,7 +76,7 @@ export function Reader({
 			<div className="flex min-w-0 flex-1 flex-col">
 				<header className="flex flex-col gap-1 px-6 py-3">
 					{back}
-					<h1 className="pt-2 font-bold text-2xl">
+					<h1 className="pt-2 font-bold text-[26px] tracking-tight">
 						{record.title || "Untitled"}
 					</h1>
 					<p className="text-secondary">
@@ -107,22 +109,22 @@ export function Reader({
 			</div>
 			<aside
 				aria-label="Notes and memories"
-				className="w-64 shrink-0 overflow-y-auto border-line border-l px-3 pb-6"
+				className="w-64 shrink-0 overflow-y-auto border-line border-l px-1 pb-6"
 			>
 				<h2 className="label">AI notes</h2>
-				{notes.length === 0 && <p className="px-2 text-tertiary">None yet.</p>}
+				{notes.length === 0 && <p className="px-3 text-tertiary">None yet.</p>}
 				{notes.map((note) => (
-					<div key={note.id} className="px-2 pb-3">
+					<div key={note.id} className="px-3 pb-3">
 						<SafeMarkdown text={note.body} />
 					</div>
 				))}
 				<h2 className="label">Memories</h2>
 				{memories.length === 0 && (
-					<p className="px-2 text-tertiary">None yet.</p>
+					<p className="px-3 text-tertiary">None yet.</p>
 				)}
 				<ul>
 					{memories.map((memory) => (
-						<li key={memory.id} className="selectable px-2 pb-2">
+						<li key={memory.id} className="selectable px-3 pb-2">
 							{memory.statement}
 						</li>
 					))}
