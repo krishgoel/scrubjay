@@ -23,7 +23,9 @@ create function pg_temp.ask(method text, path text, claims jsonb default '{"clie
     case when method in ('POST', 'PATCH') then body end)::extensions.http_request)
 $$;
 
-select is((pg_temp.ask('POST', '/rpc/search')).status, 200, 'a tool is allowed');
+-- 18_disconnected.sql covers the approval; here, that PostgREST asks for it.
+select ok((select status = 403 and content like '%not connected%' from pg_temp.ask('POST', '/rpc/search')),
+  'a tool is refused to an app the owner has not approved');
 select is((pg_temp.ask('GET', '/memories', '{}')).status, 200, 'the app reads tables');
 
 -- Each is well formed, so only the check stands in its way.

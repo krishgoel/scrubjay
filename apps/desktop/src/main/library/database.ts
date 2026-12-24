@@ -10,6 +10,9 @@ export type Send = (path: string, init?: RequestInit) => Promise<Response>;
 /** The database answered and refused what was sent, so sending it again won't help. */
 export class Rejected extends UserError {}
 
+/** Refused because it isn't as the caller last saw it, or is already there. */
+export class Conflict extends Rejected {}
+
 /**
  * Postgres gave up on a slow statement. Not refused: a smaller batch may pass, so
  * no single record should be blamed for it.
@@ -48,8 +51,10 @@ function refusal(status: number, body: unknown): Error {
 	const state = typeof code === "string" ? code : "";
 	// PT codes are raised by our own functions, with words written for the owner.
 	const ours = typeof message === "string" && /^PT4\d\d$/.test(state);
-	if (ours)
-		return state === "PT429" ? new UserError(message) : new Rejected(message);
+	if (ours) {
+		if (state === "PT429") return new UserError(message);
+		return state === "PT409" ? new Conflict(message) : new Rejected(message);
+	}
 	if (state === "57014")
 		return new TooSlow("Your library took too long. Try again.");
 	// Bad data, a broken constraint or too large: the same again would fail.

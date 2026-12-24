@@ -75,6 +75,9 @@ export function NotePage({
 		body: string;
 	}>(id);
 	const day = (time: string) => dayName(dayKey(new Date(time)), now);
+	// An imported summary can arrive first, and can't be saved without its meeting.
+	const unlinked =
+		data?.note.kind === "summary" && data.note.record_id === null;
 	const save = (base: Note, text: { title: string; body: string }) =>
 		client.call("notes.save", noteEdit(base, text));
 	return (
@@ -135,6 +138,7 @@ export function NotePage({
 							className="button"
 							// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
 							autoFocus={edited}
+							disabled={unlinked}
 							onClick={() => {
 								const { history: _, ...base } = data.note;
 								setDraft({ base, title: base.title, body: base.body });
@@ -142,6 +146,11 @@ export function NotePage({
 						>
 							Edit
 						</button>
+						{unlinked && (
+							<p className="pt-2 text-secondary">
+								You can edit this summary once its meeting is imported.
+							</p>
+						)}
 						{action.failed && (
 							<p role="alert" className="pt-2 text-danger-text">
 								{action.error}
@@ -173,7 +182,7 @@ export function NotePage({
 												<button
 													type="button"
 													className="button"
-													disabled={action.busy}
+													disabled={action.busy || unlinked}
 													onClick={() => action.run(() => save(data.note, old))}
 												>
 													Restore this version
