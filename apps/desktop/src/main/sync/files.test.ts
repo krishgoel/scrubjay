@@ -173,3 +173,27 @@ test("a linked file is listed, not counted as a folder", async () => {
 		expect([items.length, unreadable]).toEqual([1, 0]);
 	}
 });
+
+test("a source folder that is a link is counted, under a linked home or not", async () => {
+	const { home, put } = setup();
+	put("elsewhere/rollout-a.jsonl");
+	put(`${ARCHIVED}/rollout-b.jsonl`);
+	symlinkSync(join(home, "elsewhere"), join(home, CODEX));
+	symlinkSync(home, `${home}-link`);
+	for (const from of [home, `${home}-link`]) {
+		const { items, unreadable } = await list("codex", roots(from).codex);
+		expect([items.length, unreadable]).toEqual([1, 1]);
+	}
+});
+
+test("a link that cannot be followed is counted, a missing target is not", async () => {
+	const { home, put, listed } = setup();
+	put("closed/inside/x");
+	mkdirSync(join(home, CLAUDE), { recursive: true });
+	symlinkSync(join(home, "nowhere"), join(home, CLAUDE, "gone"));
+	expect(await listed("claude_code")).toEqual({ items: [], unreadable: 0 });
+	symlinkSync(join(home, "closed/inside"), join(home, CLAUDE, "shut"));
+	chmodSync(join(home, "closed"), 0o000);
+	expect(await listed("claude_code")).toEqual({ items: [], unreadable: 1 });
+	chmodSync(join(home, "closed"), 0o700);
+});

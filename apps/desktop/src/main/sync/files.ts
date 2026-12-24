@@ -4,7 +4,7 @@
  * by the reader.
  */
 import type { Dirent } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Job } from "./protocol.ts";
 
@@ -59,10 +59,14 @@ export async function list(kind: Watched, roots: string[]): Promise<Listing> {
 		}
 	}
 	/** A linked folder is not entered, so it is counted. */
-	async function linked(entry: Dirent, path: string) {
+	async function linked(entry: Pick<Dirent, "isSymbolicLink">, path: string) {
 		if (!entry.isSymbolicLink()) return;
-		const info = await stat(path).catch(() => undefined);
-		if (info?.isDirectory()) unreadable.add(path);
+		try {
+			if ((await stat(path)).isDirectory()) unreadable.add(path);
+		} catch (error) {
+			// A target that is gone holds nothing.
+			if (code(error) !== "ENOENT") unreadable.add(path);
+		}
 	}
 	async function add(root: string, path: string, ...also: string[]) {
 		const infos = await Promise.all([path, ...also].map(look));
@@ -87,6 +91,12 @@ export async function list(kind: Watched, roots: string[]): Promise<Listing> {
 	}
 
 	for (const root of roots) {
+		// Only the folder itself: the home folder may be a link.
+		const info = await lstat(root).catch(() => undefined);
+		if (info?.isSymbolicLink()) {
+			await linked(info, root);
+			continue;
+		}
 		if (kind === "codex") {
 			await walk(root, root);
 			continue;
