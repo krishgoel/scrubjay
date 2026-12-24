@@ -56,6 +56,12 @@ begin
 end;
 $$;
 
+-- Waits for imports under way and holds off new ones, by the lock each takes on its source before anything
+-- else. So a run's records cannot change while it is handed out or closed, and the two cannot deadlock.
+create function private.hold_imports(owner uuid) returns void
+language sql set search_path = ''
+as $$ select 1 from public.sources s where s.owner_id = owner order by s.id for no key update $$;
+
 create function public.get_pending(input jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -68,6 +74,7 @@ declare
   related jsonb;
 begin
   perform private.lock_writes(owner);
+  perform private.hold_imports(owner);
   select (array_agg(r.id order by r.started_at, r.id))[1:least(greatest(coalesce((input ->> 'limit')::int, 10), 1), 20)],
       count(*)
     into ids, total
@@ -75,9 +82,6 @@ begin
     where r.owner_id = owner and r.processed_at is null and r.origin <> 'routine'
       and exists (select 1 from public.parts p where p.record_id = r.id and p.superseded_at is null);
   ids := coalesce(ids, '{}');
-  -- An import does not take the lock above, so hold the records: one that gains a message from here on waits,
-  -- and one that just has is seen to have lost its run.
-  perform 1 from public.records r where r.owner_id = owner and r.id = any (ids) for update;
   -- Asking again with nothing changed adds no rows. A different batch is a new run: an earlier chat of the
   -- same client may still submit the old one, and must not mark what it never saw.
   select r.id into run from public.runs r
@@ -193,6 +197,7 @@ declare
   notes jsonb := '[]';
 begin
   perform private.lock_writes(owner);
+  perform private.hold_imports(owner);
   if not exists (select 1 from public.runs r
     where r.owner_id = owner and r.id = run and r.actor = private.writer() and r.status = 'open') then
     raise sqlstate 'PT404' using message = 'No open run with that id. Call get_pending.';

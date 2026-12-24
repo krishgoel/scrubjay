@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(7);
+select plan(8);
 
 select dblink_connect(name, format('host=%s port=%s dbname=%s user=%s password=postgres',
   host(inet_server_addr()), inet_server_port(), current_database(), current_user))
@@ -91,6 +91,39 @@ select pg_temp.run('second', format('select public.submit_run(%L)::text',
 select ok((select waiting from dblink('first', $$select processed_at is null from public.records
   where owner_id = 'cccccccc-0000-0000-0000-00000000000c' and external_id = 'z'$$) as t(waiting boolean)),
   'so the earlier one cannot mark it done');
+
+-- An import holding one record and reaching for another, while a run is handed out: neither may be aborted.
+create function pg_temp.y(name text) returns text language sql as $$
+  select pg_temp.import(format('[{"externalId":"%s","kind":"conversation","title":"Y","startedAt":"2030-02-01T00:00:00Z",
+    "parts":[{"externalId":"%s","role":"user","text":"hi"}]}]', name, gen_random_uuid()), '[]')
+$$;
+select pg_temp.run('first', pg_temp.y('y1')), pg_temp.run('first', pg_temp.y('y2'));
+-- Highest id first, the reverse of the order rows are locked in.
+create temp table ys as select row_number() over (order by id desc) as n, external_id from dblink('first', $$
+  select id, external_id from public.records where owner_id = 'cccccccc-0000-0000-0000-00000000000c'
+    and external_id in ('y1', 'y2')$$) as t(id text, external_id text);
+create function pg_temp.crossing(query text) returns text language plpgsql as $$
+declare
+  answer text;
+begin
+  perform dblink_exec('first', 'begin');
+  perform pg_temp.run('first', pg_temp.y(external_id)) from ys where n = 1;
+  perform dblink_send_query('second', query);
+  for i in 1..500 loop
+    exit when dblink_is_busy('second') = 0
+      or exists (select 1 from pg_stat_activity a join second_pid s using (pid) where a.wait_event_type = 'Lock');
+    perform pg_sleep(0.01);
+  end loop;
+  perform pg_temp.run('first', pg_temp.y(external_id)) from ys where n = 2;
+  perform dblink_exec('first', 'commit');
+  select t.x into answer from dblink_get_result('second', false) as t(x text);
+  answer := coalesce(answer, dblink_error_message('second'));
+  perform * from dblink_get_result('second', false) as t(x text);
+  return answer;
+exception when others then
+  return sqlerrm;
+end $$;
+select alike(pg_temp.crossing($$select public.get_pending('{}')::text$$), '{%', 'neither side of a crossing is aborted');
 
 select dblink_exec('first', $$delete from auth.users where id = 'cccccccc-0000-0000-0000-00000000000c'$$);
 select dblink_disconnect(name) from unnest(array['first', 'second']) name;
