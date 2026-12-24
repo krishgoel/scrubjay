@@ -20,21 +20,23 @@ test.each([
 	expect(html).not.toMatch(/<a\b/);
 });
 
-// The renderer lets some of these through, and record addresses skip it.
-test.each(["javascript:alert(1)", "xmpp:a@evil.example", "irc://evil.example"])(
-	"only web and mail addresses are links: %s",
-	(href) => {
-		const link = <ExternalLink href={href}>x</ExternalLink>;
-		expect(renderToStaticMarkup(link)).not.toMatch(/<a\b/);
-		expect(render(`[x](${href})`)).not.toMatch(/<a\b/);
-	},
-);
+// The app opens http and https, and nothing with a name or password in it.
+test.each([
+	"javascript:alert(1)",
+	"mailto:a@evil.example",
+	"xmpp:a@evil.example",
+	"irc://evil.example",
+	"https://bank.example@evil.example/a",
+	"https://:secret@evil.example/a",
+])("is written out, never linked: %s", (href) => {
+	const link = <ExternalLink href={href}>x</ExternalLink>;
+	expect(renderToStaticMarkup(link)).not.toMatch(/<a\b/);
+	expect(render(`[x](${href})`)).not.toMatch(/<a\b/);
+});
 
 test("a link says where it really goes", () => {
-	const html = render("[bank.example](https://bank.example@evil.example/a)");
-	expect(html).toContain("(<bdi>evil.example</bdi>)");
-	expect(render("[here](mailto:a@evil.example)")).toContain(
-		"(<bdi>a@evil.example</bdi>)",
+	expect(render("[bank.example](https://evil.example/a)")).toContain(
+		"(<bdi>evil.example</bdi>)",
 	);
 	// A look-alike letter shows as punycode.
 	expect(render("[x](https://bаnk.example)")).toContain("(<bdi>xn--");
@@ -69,13 +71,6 @@ test("link text cannot reorder the address shown after it", () => {
 	expect(html).toContain("<bdi>moc.knab.example</bdi>");
 });
 
-test.each([
-	"mailto:help@bank.example?bcc=b@evil.example",
-	"mailto:?to=thief@evil.example",
-])("a mail link cannot carry hidden recipients: %s", (href) => {
-	expect(render(`[mail](${href})`)).not.toMatch(/<a\b/);
-});
-
 test("the link goes to the address that was checked", () => {
 	expect(render("[w](http:evil.example)")).toContain(
 		'href="http://evil.example/"',
@@ -86,6 +81,8 @@ test("the link goes to the address that was checked", () => {
 test.each([
 	`${"- ".repeat(1000)}a\n${"\n".repeat(47_000)}`,
 	`${"- ".repeat(1000)}a\n${"\n".repeat(17_000)}`,
+	// The parser skips a byte order mark, so the guard has to as well.
+	`\uFEFF${"- ".repeat(1000)}a\n${"\n".repeat(17_000)}`,
 	"> - ".repeat(4900),
 	"1. ".repeat(4166),
 	`${"*a ".repeat(8000)}b${" a*".repeat(8000)}`,

@@ -3,25 +3,23 @@ import Markdown, { type Components, type Options } from "react-markdown";
 /** The parser's time grows with the square of some inputs, so longer text stays plain. */
 const MAX_FORMATTED = 20_000;
 /** Twenty quote or list markers on one line stall the parser at any length. */
-const DEEPLY_NESTED = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){20}/m;
+const DEEPLY_NESTED = /^\uFEFF?(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){20}/m;
 
 /** Deeper trees than this overflow the stack while being drawn. */
 const MAX_DEPTH = 100;
 
-/** Only web and mail addresses become links. Anything else could act inside the window. */
+/**
+ * The addresses that become links: the web, which is all the app opens. A name or
+ * password in one can make it pose as another site.
+ */
 function destination(address: string) {
-	let url: URL;
 	try {
-		url = new URL(address);
+		const url = new URL(address);
+		const web = url.protocol === "http:" || url.protocol === "https:";
+		return web && !url.username && !url.password ? url : null;
 	} catch {
 		return null;
 	}
-	if (url.protocol === "http:" || url.protocol === "https:")
-		return { href: url.href, where: url.host };
-	// `?bcc=` and the like would add recipients that are never shown.
-	const oneRecipient =
-		url.protocol === "mailto:" && !url.search && url.pathname.includes("@");
-	return oneRecipient ? { href: url.href, where: url.pathname } : null;
 }
 
 /**
@@ -57,7 +55,7 @@ export function ExternalLink({
 			</a>
 			<span className="text-tertiary">
 				{" "}
-				(<bdi>{to.where}</bdi>)
+				(<bdi>{to.host}</bdi>)
 			</span>
 		</>
 	);
