@@ -1044,3 +1044,19 @@ test("half a record confirmed does not finish it", async () => {
 		"assistant",
 	]);
 });
+
+// The old lines stay, hidden; `import_state` must not count them.
+test("after a new transcription there is nothing more to send", async () => {
+	const db = fakeDatabase();
+	const first = await send(db.call, "codex", file(meeting()));
+	const again = meeting(many(3).map((p) => ({ ...p, text: `new ${p.text}` })));
+	const second = await send(db.call, "codex", file(again), first.memory);
+	expect(db.hidden("codex", "m")).toHaveLength(3);
+	db.calls.length = 0;
+	for (const memory of [second.memory, undefined]) {
+		const sent = await send(db.call, "codex", file(again), memory);
+		expect(sent).toMatchObject({ refused: 0, later: 0 });
+		if (memory) expect(db.calls).toEqual([]);
+	}
+	expect(db.hidden("codex", "m")).toHaveLength(3);
+});
