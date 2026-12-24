@@ -79,13 +79,35 @@ BrowserWindow.prototype.isVisible = function () {
 };
 BrowserWindow.prototype.isFocused = () => focused;
 
-// Nothing answers questions yet, so starting one is made up here.
+// Nothing answers questions yet, so starting one is made up here, as is a
+// meeting with a memory nobody has approved.
+const at = "2026-03-01T10:00:00Z";
+const meeting = {
+	id: "rec_000000000001",
+	source: "pocket",
+	started_at: at,
+	ended_at: null,
+	title: "Invented",
+	participants: [],
+	url: null,
+	parts: [],
+};
+const memory = {
+	id: "mem_000000000001",
+	statement: "Unsure",
+	status: "proposed",
+};
 const calls = [];
 const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 electron.ipcMain.handle = (channel, listener) =>
 	handle(channel, (event, name, input) => {
 		calls.push(name);
 		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
+		if (name === "record.get")
+			return {
+				ok: true,
+				value: { record: meeting, notes: [], memories: [memory] },
+			};
 		return listener(event, name, input);
 	});
 
@@ -370,6 +392,11 @@ async function probe() {
 			await text()
 		).includes("Continue with ChatGPT");
 	}
+	// A memory beside a meeting says when it isn't approved.
+	await below.webContents.executeJavaScript(
+		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "record", id: "${meeting.id}" }))`,
+	);
+	result.screens.unapproved = (await text()).includes("Unsure\nNew");
 	result.screens.blocked = await js("return window.blocked");
 
 	// Escape empties the search, cancels a running answer and puts the dropdown

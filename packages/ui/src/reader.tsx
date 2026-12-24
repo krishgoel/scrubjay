@@ -10,6 +10,7 @@ import {
 } from "./format.ts";
 import { BackIcon } from "./icons.tsx";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
+import { STATUS } from "./memory.tsx";
 import { Notice, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -133,6 +134,7 @@ export function Reader({
 						<li key={memory.id}>
 							<Row
 								title={memory.statement}
+								detail={STATUS[memory.status]}
 								onClick={() => onOpen({ view: "memory", id: memory.id })}
 							/>
 						</li>
