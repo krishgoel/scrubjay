@@ -153,7 +153,7 @@ begin
 
     with incoming as (
       select p.value ->> 'externalId' as external_id,
-        row_number() over (order by max(p.ordinality)) - 1 as batch_position,
+        row_number() over (order by min(p.ordinality)) - 1 as batch_position,
         (array_agg(p.value ->> 'role' order by p.ordinality desc))[1] as role,
         (array_agg(p.value ->> 'speaker' order by length(private.comparable(p.value ->> 'text')) desc nulls last,
           (p.value ->> 'speaker' <> '') desc nulls last, p.ordinality desc))[1] as speaker,

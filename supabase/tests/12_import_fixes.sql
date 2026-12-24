@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(25);
 
 insert into auth.users (id, email) values ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com');
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-00000000000a","role":"authenticated"}', true);
@@ -72,6 +72,11 @@ select is(pg_temp.said('tw'), 'assistant|Bot|one / assistant|Bot|two', 'keeping 
 select throws_ok($$select pg_temp.import(pg_temp.rec('tw2', array[pg_temp.part('walnut')]),
   pg_temp.rec('tw2', array[pg_temp.part('cedar')]))$$, 'PT400', 'A record holds two different messages with one id.',
   'two listings that disagree are refused');
+
+-- Overlapping listings keep the order the messages came in, not the order of their last mention.
+select pg_temp.import(pg_temp.rec('over', array[pg_temp.part('a', id => 'a'), pg_temp.part('b', id => 'b'),
+  pg_temp.part('c', id => 'c')]), pg_temp.rec('over', array[pg_temp.part('a', id => 'a'), pg_temp.part('b', id => 'b')]));
+select is(pg_temp.said('over'), 'assistant|Bot|a / assistant|Bot|b / assistant|Bot|c', 'order holds');
 
 -- A recording with no speech can still be renamed.
 select pg_temp.import(pg_temp.rec('mute', '{}', '{"kind":"meeting","title":"Recording 1"}'));

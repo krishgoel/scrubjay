@@ -42,4 +42,4 @@ Access tokens already issued work until they expire, one hour by default. Don't 
 
 ## Imports
 
-A note or meeting title is whatever the last import said.
+Titles: between imports holding the same messages, the last one wins. A partial export does not rename a fuller record, and a note you or an AI edited keeps its title.
