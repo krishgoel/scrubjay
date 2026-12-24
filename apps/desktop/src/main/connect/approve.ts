@@ -26,7 +26,7 @@ const details = z.union([
 	z.object({ redirect_uri: z.string(), client }),
 ]);
 const consented = z.object({ redirect_url: z.string() });
-const grants = z.array(z.object({ client }));
+const grants = z.array(z.object({ client, granted_at: z.string().optional() }));
 const health = z.object({ version: z.string() });
 
 /**
@@ -85,12 +85,16 @@ type Pending = {
 	/** Set when the person had let this app in before: there is nothing to consent to. */
 	answer?: string;
 	since: number;
+	/** The sign-in that fetched it. It ends with that sign-in. */
+	session: object;
+	/** An answer is on its way. */
+	busy?: boolean;
 };
 
 export function createApproval(options: {
 	serverUrl: string | null;
 	account: {
-		state(): { signedIn: boolean };
+		session(): object | null;
 		/** Asks the auth server, as the signed-in person. */
 		auth(path: AuthPath, init?: RequestInit): Promise<Response>;
 	};
@@ -108,15 +112,38 @@ export function createApproval(options: {
 	/** Ids already fetched, so none is offered twice. */
 	const seen = new Set<string>();
 	const current = () => {
-		if (pending && now() - pending.since >= LIFETIME) pending = null;
+		if (
+			pending &&
+			(pending.session !== account.session() ||
+				now() - pending.since >= LIFETIME)
+		)
+			pending = null;
 		return pending;
 	};
 
-	function take(requestId: string) {
+	/**
+	 * Answers the request shown. A try that didn't get through leaves it there to
+	 * be answered again.
+	 */
+	async function decide(
+		requestId: string,
+		answer: (found: Pending) => Promise<void>,
+	) {
 		const found = current();
-		if (found?.request.requestId !== requestId) throw new UserError(GONE);
-		pending = null;
-		return found;
+		if (found?.request.requestId !== requestId || found.busy)
+			throw new UserError(GONE);
+		found.busy = true;
+		try {
+			await answer(found);
+			if (pending === found) pending = null;
+		} catch (error) {
+			found.busy = false;
+			if ((error as Error).message === GONE && pending === found)
+				pending = null;
+			throw error;
+		} finally {
+			options.changed();
+		}
 	}
 
 	/** The answer to an auth call, or the reason there is none. */
@@ -151,7 +178,7 @@ export function createApproval(options: {
 			body: JSON.stringify({ action }),
 		});
 
-	async function fetchRequest(authorizationId: string) {
+	async function fetchRequest(authorizationId: string, session: object) {
 		const found = await ask(details, `oauth/authorizations/${authorizationId}`);
 		seen.add(authorizationId);
 		let to: URL | null;
@@ -175,7 +202,8 @@ export function createApproval(options: {
 			clientName: name,
 			redirectTo: to.href,
 		};
-		pending = { request, authorizationId, to, since: now() };
+		if (session !== account.session()) throw new SignedOut();
+		pending = { request, authorizationId, to, since: now(), session };
 		if (answer) pending.answer = answer;
 		options.show(request);
 	}
@@ -184,7 +212,8 @@ export function createApproval(options: {
 	async function open(link: string) {
 		const id = LINK.exec(link)?.[1];
 		if (!id || seen.has(id)) return;
-		if (!account.state().signedIn)
+		const session = account.session();
+		if (!session)
 			return options.tell(
 				"Sign in to Scrubjay first, then connect the AI again.",
 			);
@@ -194,7 +223,7 @@ export function createApproval(options: {
 			);
 		fetching = true;
 		try {
-			await fetchRequest(id);
+			await fetchRequest(id, session);
 		} catch (error) {
 			// The id is never logged, and neither is what the server said.
 			options.tell(
@@ -212,8 +241,7 @@ export function createApproval(options: {
 			return { serverUrl: options.serverUrl };
 		},
 		"connect.list": async () => {
-			if (!account.state().signedIn) {
-				pending = null;
+			if (!account.session()) {
 				return { requests: [], clients: [] };
 			}
 			const waiting = current();
@@ -221,37 +249,39 @@ export function createApproval(options: {
 			return {
 				requests: waiting ? [waiting.request] : [],
 				// Nothing records an AI's calls yet, so there are no times to give.
-				clients: list.map(({ client }) => ({
+				clients: list.map(({ client, granted_at }) => ({
 					clientId: client.id,
 					name: client.name,
+					connectedAt: granted_at ?? null,
 					firstCallAt: null,
 					lastCallAt: null,
 				})),
 			};
 		},
 		"connect.approve": async ({ requestId }) => {
-			const { authorizationId, to, answer } = take(requestId);
-			try {
+			await decide(requestId, async (found) => {
 				const url =
-					answer ?? (await consent(authorizationId, "approve")).redirect_url;
-				if (!leadsTo(to, url))
+					found.answer ??
+					(await consent(found.authorizationId, "approve")).redirect_url;
+				// Signed out, or someone else, while the server was answering.
+				if (found.session !== account.session()) throw new SignedOut();
+				if (!leadsTo(found.to, url)) {
+					pending = null;
 					throw new UserError(
 						"Your server answered with a different address, so Scrubjay didn't open it. Disconnect the app below.",
 					);
+				}
+				// The server has its yes, so another try only has to open this.
+				found.answer = url;
 				await options.openBrowser(url);
-			} finally {
-				options.changed();
-			}
+			});
 			return {};
 		},
 		"connect.deny": async ({ requestId }) => {
-			const { authorizationId, answer } = take(requestId);
 			// Its address isn't opened: the person said no to being sent there.
-			try {
+			await decide(requestId, async ({ authorizationId, answer }) => {
 				if (!answer) await consent(authorizationId, "deny");
-			} finally {
-				options.changed();
-			}
+			});
 			return {};
 		},
 		"connect.revoke": async ({ clientId }) => {
@@ -269,12 +299,12 @@ export function createApproval(options: {
 
 	const describe: Describers = {
 		"connect.approve": async ({ requestId }) => {
-			const found = current();
-			if (found?.request.requestId !== requestId) {
-				if (!account.state().signedIn) throw new SignedOut();
-				throw new UserError(GONE);
-			}
+			if (!account.session()) throw new SignedOut();
+			if (current()?.request.requestId !== requestId) throw new UserError(GONE);
 			await checkServer();
+			// It may have ended while the server was asked.
+			const found = current();
+			if (found?.request.requestId !== requestId) throw new UserError(GONE);
 			return {
 				message: found.answer
 					? "Let an app you approved before use Scrubjay again?"

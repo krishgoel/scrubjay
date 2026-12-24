@@ -33,6 +33,18 @@ Do this in order. The guards go on first, because until they exist anyone could 
    OpenAI gives a different subject for each client id. So if the app registers again, update both values, not only the client id.
 7. Sign in again.
 
+## Connecting an AI: the OAuth server
+
+Do this in the dashboard after the steps above. Turn dynamic registration on last, after "Before connecting an AI": it lets anyone on the internet register an app.
+
+1. Project Settings > JWT signing keys: the current key is ES256 or RS256.
+2. Access token (JWT) expiry: `600` seconds, so a disconnected AI loses access within 10 minutes.
+3. Authentication > URL Configuration: Site URL `https://krishgoel.github.io`.
+4. Authentication > OAuth Server: enable it, with authorization path `/scrubjay/`.
+5. MFA stays off.
+6. The Auth version is 2.198.0 or newer.
+7. Authentication > OAuth Server: allow dynamic client registration.
+
 ## Before connecting an AI
 
 An AI you approve holds a token for your account, so check all of these first:

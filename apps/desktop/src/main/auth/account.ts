@@ -324,6 +324,8 @@ export function createAccount(options: {
 
 	return {
 		state,
+		/** The sign-in in use, only to tell it apart from a later one. */
+		session: (): object | null => current,
 		signIn,
 		cancel() {
 			attempt?.abort();

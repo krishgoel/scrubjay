@@ -91,11 +91,13 @@ export function ConnectedAI({
 					<li key={ai.clientId} className="list-row">
 						<span className="min-w-0 flex-1">
 							<bdi>{visible(ai.name)}</bdi>
-							<span className="block text-secondary">
-								{ai.lastCallAt
-									? `Last used ${ago(ai.lastCallAt, now)}`
-									: "Not used yet"}
-							</span>
+							{(ai.lastCallAt || ai.connectedAt) && (
+								<span className="block text-secondary">
+									{ai.lastCallAt
+										? `Last used ${ago(ai.lastCallAt, now)}`
+										: `Connected ${ago(ai.connectedAt as string, now)}`}
+								</span>
+							)}
 						</span>
 						<button
 							type="button"

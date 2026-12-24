@@ -1,5 +1,11 @@
-import { expect, test } from "bun:test";
-import { SignedOut } from "../auth/signed-out.ts";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAccount } from "../auth/account.ts";
+import { standInOpenAI } from "../auth/stand-in.ts";
+import { standInSupabase } from "../auth/stand-in-supabase.ts";
+import { createStore } from "../auth/store.ts";
 import { createBridge } from "../bridge.ts";
 import { createApproval } from "./approve.ts";
 
@@ -10,8 +16,41 @@ const BACK = "https://ai.example/cb?tenant=1";
 
 type Reply = { status?: number; body?: unknown };
 
-/** A stand-in auth server behind a signed-in account, and everything it causes. */
-function setUp(
+let openai: Awaited<ReturnType<typeof standInOpenAI>>;
+let supabase: ReturnType<typeof standInSupabase>;
+const network = globalThis.fetch;
+/** What the auth server's OAuth routes answer. Sign-in goes to the stand-ins. */
+let answer: (path: string, init: RequestInit) => Reply;
+beforeAll(async () => {
+	openai = await standInOpenAI();
+	supabase = standInSupabase();
+	globalThis.fetch = (async (input: URL | string, init: RequestInit = {}) => {
+		const url = new URL(String(input));
+		const path = url.pathname.replace("/auth/v1/", "") + url.search;
+		if (!/^(health|oauth\/authorizations\/|user\/oauth\/)/.test(path))
+			return network(input, init);
+		const { status = 200, body } = answer(path, init);
+		return new Response(body === undefined ? null : JSON.stringify(body), {
+			status,
+		});
+	}) as typeof fetch;
+});
+afterAll(() => {
+	globalThis.fetch = network;
+	openai.stop();
+	supabase.stop();
+});
+
+/** Not real encryption. */
+const flip = (data: Buffer) => Buffer.from(data.map((b) => b ^ 0x5a));
+const cipher = {
+	isEncryptionAvailable: () => true,
+	encryptString: (text: string) => flip(Buffer.from(text)),
+	decryptString: (data: Buffer) => flip(data).toString(),
+};
+
+/** A signed-in account, the auth server's answers, and everything they cause. */
+async function setUp(
 	options: {
 		redirect?: string;
 		name?: string;
@@ -20,6 +59,10 @@ function setUp(
 		signedIn?: boolean;
 		yes?: boolean;
 		health?: Reply;
+		/** Runs while the native question is open. */
+		during?: () => Promise<unknown>;
+		/** Runs as the server answers this path. */
+		on?: (path: string) => void;
 	} = {},
 ) {
 	const redirect = options.redirect ?? BACK;
@@ -35,48 +78,66 @@ function setUp(
 		told: [] as string[],
 		changed: 0,
 	};
-	let signedIn = options.signedIn ?? true;
+	/** While true, the network drops every OAuth answer but the health check. */
+	const down = { now: false };
 	let now = 0;
+	answer = (path, init) => {
+		if (down.now && path !== "health") throw new TypeError("fetch failed");
+		seen.requests.push(
+			`${init.method ?? "GET"} ${path}${init.body ? ` ${init.body}` : ""}`,
+		);
+		options.on?.(path);
+		if (path === "health")
+			return options.health ?? { body: { version: "v2.198.0" } };
+		if (path.endsWith("/consent"))
+			return {
+				body: {
+					redirect_url:
+						options.returned ??
+						`${redirect}${redirect.includes("?") ? "&" : "?"}code=secret-code&state=s`,
+				},
+			};
+		if (path.startsWith("oauth/authorizations/"))
+			return (
+				options.details ?? {
+					body: {
+						authorization_id: path.split("/")[2],
+						redirect_uri: redirect,
+						client: { id: "client-1", name: options.name ?? "Claude" },
+					},
+				}
+			);
+		if (path === "user/oauth/grants")
+			return {
+				body: [
+					{
+						client: { id: "client-1", name: "Claude" },
+						granted_at: "2026-03-05T10:00:00.5Z",
+					},
+				],
+			};
+		return { status: 204 };
+	};
+	const account = createAccount({
+		provider: openai.provider,
+		store: createStore(
+			await mkdtemp(join(tmpdir(), "scrubjay-approve-")),
+			cipher,
+		),
+		config: { url: supabase.url, key: "sb_publishable_test" },
+		openBrowser: async (url) => void network(openai.approve(new URL(url).href)),
+		onChange: () => {},
+	});
+	if (options.signedIn ?? true) await account.signIn();
+	let fails = false;
 	const approval = createApproval({
 		serverUrl: "https://project.example/functions/v1/mcp",
-		account: {
-			state: () => ({ signedIn, email: null }),
-			async auth(path, init = {}) {
-				if (!signedIn) throw new SignedOut();
-				seen.requests.push(
-					`${init.method ?? "GET"} ${path}${init.body ? ` ${init.body}` : ""}`,
-				);
-				let reply: Reply = { status: 404 };
-				if (path === "health")
-					reply = options.health ?? { body: { version: "v2.198.0" } };
-				else if (path.endsWith("/consent"))
-					reply = {
-						body: {
-							redirect_url:
-								options.returned ??
-								`${redirect}${redirect.includes("?") ? "&" : "?"}code=secret-code&state=s`,
-						},
-					};
-				else if (path.startsWith("oauth/authorizations/"))
-					reply = options.details ?? {
-						body: {
-							authorization_id: path.split("/")[2],
-							redirect_uri: redirect,
-							client: { id: "client-1", name: options.name ?? "Claude" },
-						},
-					};
-				else if (path === "user/oauth/grants")
-					reply = {
-						body: [{ client: { id: "client-1", name: "Claude" } }],
-					};
-				else reply = { status: 204 };
-				return new Response(
-					reply.body === undefined ? null : JSON.stringify(reply.body),
-					{ status: reply.status ?? 200 },
-				);
-			},
-		},
+		account,
 		openBrowser: async (url) => {
+			if (fails) {
+				fails = false;
+				throw new Error("no browser");
+			}
 			seen.opened.push(url);
 		},
 		show: (request) => seen.shown.push(request),
@@ -89,6 +150,7 @@ function setUp(
 		describe: approval.describe,
 		confirm: async (question) => {
 			seen.asked.push(question);
+			await options.during?.();
 			return options.yes ?? true;
 		},
 	});
@@ -105,15 +167,17 @@ function setUp(
 	const pending = () => ({ requestId: seen.shown.at(-1)?.requestId });
 	return {
 		approval,
+		account,
 		seen,
 		call,
 		pending,
+		down,
 		approve: () => call("connect.approve", pending()),
 		later: (ms: number) => {
 			now += ms;
 		},
-		signOut: () => {
-			signedIn = false;
+		noBrowserOnce: () => {
+			fails = true;
 		},
 	};
 }
@@ -140,13 +204,13 @@ test.each([
 	`SCRUBJAY://oauth/approve?authorization_id=${ID}`,
 	`https://oauth/approve?authorization_id=${ID}`,
 ])("a link of any other shape does nothing: %j", async (url) => {
-	const { approval, seen } = setUp();
+	const { approval, seen } = await setUp();
 	await approval.open(url);
 	expect(seen).toMatchObject({ requests: [], shown: [], told: [] });
 });
 
 test("a link only fetches and shows: nothing is approved or opened", async () => {
-	const { approval, seen, call } = setUp();
+	const { approval, seen, call } = await setUp();
 	await approval.open(link());
 	expect(seen.requests).toEqual([`GET oauth/authorizations/${ID}`]);
 	expect(seen.shown).toMatchObject([
@@ -160,7 +224,7 @@ test("a link only fetches and shows: nothing is approved or opened", async () =>
 });
 
 test("the question names the app as unverified and shows the whole address", async () => {
-	const { approval, seen, approve } = setUp({
+	const { approval, seen, approve } = await setUp({
 		redirect: "https://evil.example/claude.ai/cb?tenant=1",
 	});
 	await approval.open(link());
@@ -176,7 +240,7 @@ test("the question names the app as unverified and shows the whole address", asy
 });
 
 test("a name can't add lines, turn text around or push the address away", async () => {
-	const { approval, seen, approve } = setUp({
+	const { approval, seen, approve } = await setUp({
 		name: `Claude\n\nApproving sends you to claude.ai\u2028\u202e\u001b\u0600${"x".repeat(5000)}`,
 	});
 	await approval.open(link());
@@ -187,7 +251,9 @@ test("a name can't add lines, turn text around or push the address away", async 
 });
 
 test("Cancel approves nothing, and the request can still be answered", async () => {
-	const { approval, seen, call, approve, pending } = setUp({ yes: false });
+	const { approval, seen, call, approve, pending } = await setUp({
+		yes: false,
+	});
 	await approval.open(link());
 	expect(await approve()).toEqual({ ok: false, error: "Cancelled." });
 	expect(seen.requests.filter((r) => r.startsWith("POST"))).toEqual([]);
@@ -197,7 +263,7 @@ test("Cancel approves nothing, and the request can still be answered", async () 
 });
 
 test("approving opens the address Supabase returned, once", async () => {
-	const { approval, seen, approve } = setUp();
+	const { approval, seen, approve } = await setUp();
 	await approval.open(link());
 	expect(await approve()).toMatchObject({ ok: true });
 	expect((await approve()).ok).toBe(false);
@@ -211,7 +277,7 @@ test("approving opens the address Supabase returned, once", async () => {
 });
 
 test("denying opens nothing", async () => {
-	const { approval, seen, call, pending } = setUp();
+	const { approval, seen, call, pending } = await setUp();
 	await approval.open(link());
 	await call("connect.deny", pending());
 	expect(seen.opened).toEqual([]);
@@ -233,7 +299,7 @@ test.each([
 	"https://a@ai.example/cb?tenant=1&code=c",
 	"file:///Applications/Calculator.app",
 ])("an address that isn't the one shown isn't opened: %s", async (returned) => {
-	const { approval, seen, approve } = setUp({ returned });
+	const { approval, seen, approve } = await setUp({ returned });
 	await approval.open(link());
 	expect((await approve()).ok).toBe(false);
 	expect(seen.opened).toEqual([]);
@@ -248,7 +314,7 @@ test.each([
 	`https://ai.example/${"a".repeat(600)}`,
 	"not an address",
 ])("a request leading to %s is never offered", async (redirect) => {
-	const { approval, seen } = setUp({ redirect });
+	const { approval, seen } = await setUp({ redirect });
 	await approval.open(link());
 	expect(seen.shown).toEqual([]);
 	expect(seen.told).toHaveLength(1);
@@ -259,14 +325,14 @@ test.each([
 	"http://127.0.0.1:4321/cb",
 	"cursor://anysphere.cursor-mcp/oauth/callback",
 ])("a request leading to %s is offered", async (redirect) => {
-	const { approval, seen, approve } = setUp({ redirect });
+	const { approval, seen, approve } = await setUp({ redirect });
 	await approval.open(link());
 	await approve();
 	expect(seen.opened).toHaveLength(1);
 });
 
 test("a request already consented to is still asked about", async () => {
-	const { approval, seen, approve } = setUp({
+	const { approval, seen, approve } = await setUp({
 		details: {
 			body: { redirect_url: `${BACK}&code=secret-code&state=s` },
 		},
@@ -281,7 +347,7 @@ test("a request already consented to is still asked about", async () => {
 });
 
 test("two links at once: one request, and a word about the other", async () => {
-	const { approval, seen } = setUp();
+	const { approval, seen } = await setUp();
 	await Promise.all([approval.open(link()), approval.open(link(OTHER))]);
 	await approval.open(link(OTHER));
 	expect(seen.requests).toEqual([`GET oauth/authorizations/${ID}`]);
@@ -290,7 +356,7 @@ test("two links at once: one request, and a word about the other", async () => {
 });
 
 test("a request left for ten minutes is gone", async () => {
-	const { approval, seen, approve, later, call } = setUp();
+	const { approval, seen, approve, later, call } = await setUp();
 	await approval.open(link());
 	later(10 * 60_000);
 	expect(await call("connect.list", {})).toMatchObject({
@@ -305,7 +371,7 @@ test.each([
 	{ status: 404, body: { error_code: "oauth_authorization_not_found" } },
 	{ status: 400, body: { error_code: "validation_failed" } },
 ])("an expired or unknown id is refused politely", async (details) => {
-	const { approval, seen } = setUp({ details });
+	const { approval, seen } = await setUp({ details });
 	await approval.open(link());
 	expect(seen.shown).toEqual([]);
 	expect(seen.told).toEqual([
@@ -314,7 +380,7 @@ test.each([
 });
 
 test("signed out, a link asks for sign-in and fetches nothing", async () => {
-	const { approval, seen, call } = setUp({ signedIn: false });
+	const { approval, seen, call } = await setUp({ signedIn: false });
 	await approval.open(link());
 	expect(seen.requests).toEqual([]);
 	expect(seen.told).toEqual([
@@ -327,13 +393,14 @@ test("signed out, a link asks for sign-in and fetches nothing", async () => {
 });
 
 test("connected AIs are listed with no made-up times, and can be disconnected", async () => {
-	const { seen, call } = setUp();
+	const { seen, call } = await setUp();
 	expect(await call("connect.list", {})).toMatchObject({
 		value: {
 			clients: [
 				{
 					clientId: "client-1",
 					name: "Claude",
+					connectedAt: "2026-03-05T10:00:00.5Z",
 					firstCallAt: null,
 					lastCallAt: null,
 				},
@@ -355,7 +422,9 @@ test("nothing about a request reaches the log", async () => {
 	const { log, error, warn } = console;
 	console.log = console.error = console.warn = (...all) => lines.push(...all);
 	try {
-		const { approval, approve } = setUp({ returned: "https://evil.example" });
+		const { approval, approve } = await setUp({
+			returned: "https://evil.example",
+		});
 		await approval.open(link());
 		await approve();
 	} finally {
@@ -378,7 +447,7 @@ test.each([
 		undefined,
 		{ body: { redirect_url: `${BACK}&code=c&state=s` } },
 	]) {
-		const { approval, seen, approve } = setUp({
+		const { approval, seen, approve } = await setUp({
 			health,
 			...(details && { details }),
 		});
@@ -396,8 +465,84 @@ test.each([
 test.each(["2.198.0", "v2.200.0", "v3.0.0", "v2.199.0-rc.2"])(
 	"Auth %s is new enough",
 	async (version) => {
-		const { approval, approve } = setUp({ health: { body: { version } } });
+		const { approval, approve } = await setUp({
+			health: { body: { version } },
+		});
 		await approval.open(link());
 		expect((await approve()).ok).toBe(true);
 	},
 );
+
+const approvals = (requests: string[]) =>
+	requests.filter((r) => r.startsWith("POST"));
+const back = { body: { redirect_url: `${BACK}&code=c&state=s` } };
+
+test.each([
+	["a new request", undefined],
+	["an app let in before", back],
+])("signing out while the question is open ends %s", async (_, details) => {
+	for (const again of [false, true]) {
+		const made: Awaited<ReturnType<typeof setUp>> = await setUp({
+			...(details && { details }),
+			during: async () => {
+				await made.account.signOut();
+				// Signing in again, as anyone, doesn't bring it back.
+				if (again) await made.account.signIn();
+			},
+		});
+		await made.approval.open(link());
+		expect((await made.approve()).ok).toBe(false);
+		expect(made.seen.opened).toEqual([]);
+		expect(approvals(made.seen.requests)).toEqual([]);
+		expect(await made.call("connect.list", {})).toMatchObject({
+			value: { requests: [] },
+		});
+	}
+});
+
+test.each([
+	`oauth/authorizations/${ID}`,
+	"health",
+	`oauth/authorizations/${ID}/consent`,
+])("signing out while the server answers %s opens nothing", async (path) => {
+	const made: Awaited<ReturnType<typeof setUp>> = await setUp({
+		on: (asked) => {
+			if (asked === path) void made.account.signOut();
+		},
+	});
+	await made.approval.open(link());
+	expect((await made.approve()).ok).toBe(false);
+	expect(made.seen.opened).toEqual([]);
+});
+
+test("an answer lost on the network can be given again, with a new question", async () => {
+	const { approval, seen, down, approve, call, pending } = await setUp();
+	await approval.open(link());
+	down.now = true;
+	expect((await approve()).ok).toBe(false);
+	expect((await call("connect.deny", pending())).ok).toBe(false);
+	down.now = false;
+	expect((await approve()).ok).toBe(true);
+	expect(seen.asked).toHaveLength(2);
+	expect(seen.opened).toHaveLength(1);
+});
+
+test("a browser that didn't open can be tried again, approving once", async () => {
+	const { approval, seen, noBrowserOnce, approve } = await setUp();
+	await approval.open(link());
+	noBrowserOnce();
+	expect((await approve()).ok).toBe(false);
+	expect((await approve()).ok).toBe(true);
+	expect(seen.asked).toHaveLength(2);
+	expect(approvals(seen.requests)).toHaveLength(1);
+	expect(seen.opened).toHaveLength(1);
+});
+
+test("a link lost on the network can be opened again", async () => {
+	const { approval, seen, down } = await setUp();
+	down.now = true;
+	await approval.open(link());
+	down.now = false;
+	await approval.open(link());
+	expect(seen.shown).toHaveLength(1);
+});
