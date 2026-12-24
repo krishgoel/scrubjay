@@ -37,6 +37,7 @@ export function SearchResults({
 	);
 	const { data, failed, retry } = useLoad(client, load);
 	const [asked, setAsked] = useState<string>();
+	const [attempt, setAttempt] = useState(0);
 	return (
 		<>
 			<Row
@@ -44,7 +45,14 @@ export function SearchResults({
 				detail="↵"
 				onClick={() => setAsked(query)}
 			/>
-			{asked === query && <Answer client={client} question={asked} />}
+			{asked === query && (
+				<Answer
+					key={attempt}
+					client={client}
+					question={asked}
+					onRetry={() => setAttempt(attempt + 1)}
+				/>
+			)}
 			{failed && <Notice onRetry={retry}>Search didn't work.</Notice>}
 			{!failed && !data && <Notice>Searching…</Notice>}
 			{data?.results.length === 0 && <Notice>Nothing matches.</Notice>}
@@ -71,7 +79,15 @@ interface Reply {
 const waiting: Reply = { text: "", done: false, error: null };
 
 /** Streams one answer, and stops it if the question goes away. */
-function Answer({ client, question }: { client: Client; question: string }) {
+function Answer({
+	client,
+	question,
+	onRetry,
+}: {
+	client: Client;
+	question: string;
+	onRetry: () => void;
+}) {
 	const [reply, setReply] = useState(waiting);
 	useEffect(() => {
 		// Pieces can arrive before `ask.start` says which id is ours.
@@ -113,9 +129,14 @@ function Answer({ client, question }: { client: Client; question: string }) {
 			{reply.text && <SafeMarkdown text={reply.text} />}
 			{!reply.done && !reply.text && <p role="status">Thinking…</p>}
 			{reply.error && (
-				<p role="alert" className="text-danger">
-					{reply.error}
-				</p>
+				<div className="flex items-center gap-3">
+					<p role="alert" className="text-danger">
+						{reply.error}
+					</p>
+					<button type="button" className="button" onClick={onRetry}>
+						Try again
+					</button>
+				</div>
 			)}
 		</section>
 	);

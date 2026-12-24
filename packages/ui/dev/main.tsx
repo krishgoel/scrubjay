@@ -16,13 +16,14 @@ const client = sampleClient(
 	Number(params.get("rows")),
 );
 
-// ?broken=empty|error makes opening a record fail or come back with nothing in it.
+// ?broken=empty|error makes opening a record come back with nothing, or it and Ask fail.
 const broken = params.get("broken");
 const call = client.call;
 if (broken)
 	client.call = async (name, input) => {
+		if (broken === "error" && (name === "record.get" || name === "ask.start"))
+			throw new Error("broken");
 		if (name !== "record.get") return call(name, input);
-		if (broken === "error") throw new Error("broken");
 		const found = (await call(name, input)) as DesktopOutput<"record.get">;
 		return { ...found, record: { ...found.record, parts: [] } } as never;
 	};
