@@ -428,9 +428,12 @@ export async function send(
 		});
 	}
 
+	// A record the database lacked means its notes may be missing too: they
+	// are not remembered as saved until they are confirmed again.
+	const lacked = good.some((record) => !held.has(record.externalId));
 	const snapshot = (): Memory => ({
 		records: { ...before.records, ...Object.fromEntries(done) },
-		...(before.notes && { notes: before.notes }),
+		...(before.notes && !lacked && { notes: before.notes }),
 	});
 	const confirmed = new Set<string>();
 	const rejected = new Set<string>();
@@ -530,8 +533,6 @@ export async function send(
 	}
 	const all = [...paged.values()];
 	const notes = all.length ? digest(all) : undefined;
-	// A record the database lacked means its notes may be missing too.
-	const lacked = good.some((record) => !held.has(record.externalId));
 	let wrote = false;
 	let unsaved = 0;
 	if (notes && (notes !== before.notes || lacked)) {

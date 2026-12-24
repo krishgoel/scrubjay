@@ -1060,3 +1060,25 @@ test("after a new transcription there is nothing more to send", async () => {
 	}
 	expect(db.hidden("codex", "m")).toHaveLength(3);
 });
+
+test("a restored meeting gets its notes back after a lost connection", async () => {
+	const db = fakeDatabase();
+	const both = { records: [meeting()], notes: [note("m:notes", "one")] };
+	const first = await send(db.call, "codex", both);
+	db.records.clear();
+	db.notes.clear();
+	let kept = first.memory;
+	const cut: Call = async (name, args) => {
+		if ((args as { notes?: unknown[] }).notes?.length) throw new Error("down");
+		return db.call(name, args);
+	};
+	await expect(
+		send(cut, "codex", both, first.memory, {
+			keep: (memory) => {
+				kept = memory;
+			},
+		}),
+	).rejects.toThrow("down");
+	await send(db.call, "codex", both, kept);
+	expect(db.notes.size).toBe(1);
+});
