@@ -1,0 +1,159 @@
+[
+	{
+		"conversation_id": "c-beans",
+		"title": "Beans",
+		"create_time": 1772614800.0,
+		"update_time": 1772614805.0,
+		"mapping": {
+			"root": {
+				"id": "root",
+				"message": null,
+				"parent": null,
+				"children": ["s1"]
+			},
+			"s1": {
+				"id": "s1",
+				"message": {
+					"id": "s1",
+					"author": {
+						"role": "system"
+					},
+					"create_time": null,
+					"content": {
+						"content_type": "text",
+						"parts": [""]
+					},
+					"metadata": {
+						"is_visually_hidden_from_conversation": true
+					}
+				},
+				"parent": "root",
+				"children": ["h1"]
+			},
+			"h1": {
+				"id": "h1",
+				"message": {
+					"id": "h1",
+					"author": {
+						"role": "user"
+					},
+					"create_time": 1772614800.0,
+					"content": {
+						"content_type": "user_editable_context",
+						"user_profile": "invented profile"
+					},
+					"metadata": {
+						"is_visually_hidden_from_conversation": true
+					}
+				},
+				"parent": "s1",
+				"children": ["u1"]
+			},
+			"u1": {
+				"id": "u1",
+				"message": {
+					"id": "u1",
+					"author": {
+						"role": "user"
+					},
+					"create_time": 1772614801.0,
+					"content": {
+						"content_type": "text",
+						"parts": ["How deep do I sow beans?"]
+					}
+				},
+				"parent": "h1",
+				"children": ["r1"]
+			},
+			"r1": {
+				"id": "r1",
+				"message": {
+					"id": "r1",
+					"author": {
+						"role": "assistant"
+					},
+					"create_time": 1772614802.0,
+					"content": {
+						"content_type": "thoughts",
+						"thoughts": [
+							{
+								"summary": "x",
+								"content": "private reasoning"
+							}
+						]
+					}
+				},
+				"parent": "u1",
+				"children": ["c1"]
+			},
+			"c1": {
+				"id": "c1",
+				"message": {
+					"id": "c1",
+					"author": {
+						"role": "assistant"
+					},
+					"create_time": 1772614803.0,
+					"content": {
+						"content_type": "code",
+						"text": "search(private)"
+					},
+					"recipient": "web.run"
+				},
+				"parent": "r1",
+				"children": ["o1"]
+			},
+			"o1": {
+				"id": "o1",
+				"message": {
+					"id": "o1",
+					"author": {
+						"role": "tool"
+					},
+					"create_time": 1772614804.0,
+					"content": {
+						"content_type": "execution_output",
+						"text": "private output"
+					}
+				},
+				"parent": "c1",
+				"children": ["a1"]
+			},
+			"a1": {
+				"id": "a1",
+				"message": {
+					"id": "a1",
+					"author": {
+						"role": "assistant"
+					},
+					"create_time": 1772614805.0,
+					"content": {
+						"content_type": "text",
+						"parts": [
+							"About 5 cm. \ue200cite\ue202turn0search1\ue201Ask \ue200entity\ue202[\"person\",\"Ada Fern\"]\ue201."
+						]
+					},
+					"recipient": "all"
+				},
+				"parent": "o1"
+			},
+			"old": {
+				"id": "old",
+				"parent": "u1",
+				"message": {
+					"id": "old",
+					"author": {
+						"role": "assistant"
+					},
+					"create_time": 1772614801.5,
+					"content": {
+						"content_type": "text",
+						"parts": ["a discarded answer"]
+					}
+				}
+			}
+		},
+		"current_node": "a1",
+		"gizmo_id": "g-p-allotment"
+	}
+]
