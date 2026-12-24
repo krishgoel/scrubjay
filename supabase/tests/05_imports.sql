@@ -94,7 +94,7 @@ select is(pg_temp.import(array[pg_temp.rec('x1', array[pg_temp.part('p1', 'one')
   #>> '{records,0,result}', 'updated', 'a new title is an update');
 select is((select content_changed_at from public.records), '2000-01-01'::timestamptz, 'but not a content change');
 select is(pg_temp.import(array[pg_temp.rec('x1', array[pg_temp.part('p1', 'one!'), pg_temp.part('p2', 'two'), pg_temp.part('p3', 'three')])])
-  #> '{records,0,parts}', '{"added":1,"updated":1,"unchanged":1}'::jsonb, 'changed and new messages are counted');
+  #> '{records,0,parts}', '{"added":1,"updated":1,"unchanged":1,"superseded":0}'::jsonb, 'changed and new messages are counted');
 select ok((select content_changed_at > '2000-01-01' from public.records), 'which is a content change');
 select is_empty($$select 1 from ids i left join public.parts p using (id, external_id) where p.id is null$$,
   'no part was deleted or reinserted');
@@ -115,8 +115,8 @@ begin
 end $$;
 select is(pg_temp.halves('h1', 1, 2), 'w x y z Fence t 2', 'two halves join');
 select is(pg_temp.halves('h2', 2, 1), 'w x y z Fence t 2', 'in either order');
-select is(pg_temp.import(array[pg_temp.rec('h3', array[pg_temp.part('a', '1')]), pg_temp.rec('h3', array[pg_temp.part('b', '2')])])
-  #>> '{records,1,result}', 'updated', 'two halves in one batch join too');
+select throws_ok($$select pg_temp.import(array[pg_temp.rec('h3', array[pg_temp.part('a', '1')]), pg_temp.rec('h3', array[pg_temp.part('b', '2')])])$$,
+  'PT400', 'A record is listed twice. Send each listing in its own call.', 'two halves in one batch are refused');
 
 -- Notes the owner or an AI has edited stay edited.
 reset role;
