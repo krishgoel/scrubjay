@@ -272,7 +272,7 @@ test("the Pause tick shows what is really paused", async () => {
 		sources: sourceKind.options.map((kind) => ({
 			kind,
 			paused: paused.has(kind),
-			lastSyncedAt: null,
+			lastSyncedAt: "2026-03-01T09:00:00Z",
 			lastError: null,
 		})),
 	});
@@ -288,15 +288,20 @@ test("the Pause tick shows what is really paused", async () => {
 		confirm: async () => true,
 	});
 	const call = (name: DesktopCall, input: unknown) =>
-		bridge({ url: "app://scrubjay/", isMainFrame: true }, name, input);
+		bridge(
+			{ url: "app://scrubjay/", isMainFrame: true, spendInput: () => true },
+			name,
+			input,
+		);
 
 	for (canList of [true, false]) {
 		failOn = null;
 		expect((await setPaused(call, true)).checked).toBe(true);
 		failOn = "claude";
-		// Unpausing stops halfway: not everything is paused any more.
+		// Unpausing stops halfway: not everything is paused any more. Without a
+		// list it does not start.
 		expect(await setPaused(call, false)).toEqual({
-			checked: false,
+			checked: !canList,
 			error: "Something went wrong.",
 		});
 		paused.clear();
@@ -305,4 +310,55 @@ test("the Pause tick shows what is really paused", async () => {
 		for (const kind of sourceKind.options) paused.add(kind);
 		expect((await setPaused(call, true)).checked).toBe(canList);
 	}
+});
+
+// The menu's Pause is one tick for all, so unticking must not turn on a new one.
+test("resuming turns on only what has synced before", async () => {
+	const asked: unknown[] = [];
+	const source = (kind: "codex" | "pocket", lastSyncedAt: string | null) => ({
+		kind,
+		paused: true,
+		lastSyncedAt,
+		lastError: null,
+	});
+	await setPaused(async (name, input) => {
+		if (name === "sources.pause") asked.push(input);
+		const sources = [
+			source("codex", "2026-03-01T09:00:00Z"),
+			source("pocket", null),
+		];
+		return { ok: true, value: { sources } };
+	}, false);
+	expect(asked).toEqual([{ kind: "codex", paused: false }]);
+});
+
+test("resuming without a list turns nothing on", async () => {
+	const asked: string[] = [];
+	const result = await setPaused(async (name) => {
+		asked.push(name);
+		return { ok: false, error: "no list" };
+	}, false);
+	expect(result).toEqual({ checked: true, error: "no list" });
+	expect(asked).toEqual(["sources.list"]);
+});
+
+test("one pause that fails doesn't leave the other sources on", async () => {
+	const asked: unknown[] = [];
+	const result = await setPaused(async (name, input) => {
+		if (name !== "sources.pause") return { ok: false, error: "no list" };
+		asked.push(input);
+		return { ok: false, error: `failed ${asked.length}` };
+	}, true);
+	expect(asked).toEqual(
+		sourceKind.options.map((kind) => ({ kind, paused: true })),
+	);
+	expect(result).toEqual({ checked: false, error: "failed 1" });
+});
+
+test("resuming when nothing has synced yet says why nothing happens", async () => {
+	const result = await setPaused(
+		async () => ({ ok: true, value: { sources: [] } }),
+		false,
+	);
+	expect(result.error).toContain("Turn a source on");
 });
