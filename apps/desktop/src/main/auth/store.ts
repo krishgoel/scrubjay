@@ -39,6 +39,8 @@ export function createStore(file: string, cipher: Cipher) {
 	let current: Saved = { supabase: {} };
 	let unreadable = false;
 	let loaded = false;
+	/** Memory is ahead of the file, because a write failed. */
+	let ahead = false;
 	let queue: Promise<unknown> = Promise.resolve();
 
 	function read(): Saved {
@@ -54,7 +56,7 @@ export function createStore(file: string, cipher: Cipher) {
 		return current;
 	}
 
-	return {
+	const store = {
 		read,
 		/** Throws if nothing can safely be saved. */
 		check() {
@@ -74,14 +76,23 @@ export function createStore(file: string, cipher: Cipher) {
 		 */
 		update(change: (saved: Saved) => Saved, always = false) {
 			const done = queue.then(async () => {
-				this.check();
+				store.check();
 				const next = change(current);
-				if (always) current = next;
+				if (always) {
+					current = next;
+					ahead = true;
+				}
 				await writePrivate(file, cipher.encryptString(JSON.stringify(next)));
 				current = next;
+				ahead = false;
 			});
 			queue = done.catch(() => {});
 			return done;
 		},
+		/** Tries again to write what only memory holds. */
+		async flush() {
+			if (ahead) await store.update((s) => s).catch(() => {});
+		},
 	};
+	return store;
 }

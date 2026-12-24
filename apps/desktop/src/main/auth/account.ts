@@ -283,6 +283,7 @@ export function createAccount(options: {
 		async accessToken(): Promise<string | null> {
 			const { tokens } = store.read();
 			if (!tokens || !hasSession()) return null;
+			await store.flush();
 			if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
 			refreshing ??= refresh().finally(() => {
 				refreshing = null;

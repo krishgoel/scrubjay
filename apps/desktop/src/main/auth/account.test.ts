@@ -276,7 +276,7 @@ test("a sign-in that can't be saved leaves no access behind", async () => {
 
 test("rotated tokens that can't be saved are not thrown away", async () => {
 	let refused: RegExp | null = null;
-	const { account } = await setUp({ cipher: failing(() => refused) });
+	const { account, saved } = await setUp({ cipher: failing(() => refused) });
 	openai.state.expiresIn = 30;
 	await account.signIn();
 	openai.state.expiresIn = 3600;
@@ -284,6 +284,10 @@ test("rotated tokens that can't be saved are not thrown away", async () => {
 	await expect(account.accessToken()).rejects.toThrow("disk full");
 	// The old refresh token is spent, so the new one is all there is.
 	expect(await account.accessToken()).toBe(`access-${openai.state.issued}`);
+	// Once the disk takes writes again, the next use saves them for a restart.
+	refused = null;
+	await account.accessToken();
+	expect(await saved()).toContain(`"refreshToken":"${latest()}"`);
 });
 
 test("signing out during the server sign-in wins", async () => {
