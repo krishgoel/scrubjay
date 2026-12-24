@@ -32,8 +32,12 @@ Parts are in time order, and in file order where times are equal. A repeated id 
 
 Everything left out is counted, as `skipped:<why>` among the unknown events. A line that cannot be read fails alone.
 
-A session that ran the Scrubjay routine is not told apart: every record has origin `main`.
+A session is the daily routine's (origin `routine`) when both are true: core's `ROUTINE_MARKER` is on a line of its own in something sent to the model up to the person's first words, and the session called Scrubjay's `get_pending`. The call is a `tool_use` named `mcp__<server>__get_pending`, under any server name. Pasting the prompt is therefore not enough. Anything typed inside a routine run stays with the routine.
+
+Not confirmed: how a real scheduled task stores its first message, and its call.
 
 ## Known limits
 
 A message another agent sent through Conductor is stored as the person's: the file has no reliable marker for it. The sync will handle this later.
+
+A routine run is missed when the marker shares its line with other text (a wrapper tag, a prompt flattened to one line, escaped brackets) or when another message of the person's comes first. A session where the person pastes the prompt and has it run is taken for the routine's.

@@ -1,23 +1,47 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
-import { BackIcon } from "./icons.tsx";
+import { ConnectedAI } from "./connected.tsx";
+import { MemoryList, MemoryPage } from "./memory.tsx";
+import { NoteList, NotePage } from "./notes.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
+import { Settings } from "./settings.tsx";
+import { Sources } from "./sources.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** The places with a list of their own. Anything else opens over one. */
-const SECTIONS = ["today", "meetings", "conversations", "project"];
-const isPage = (route: Route) => !SECTIONS.includes(route.view);
+const SECTIONS = [
+	"today",
+	"meetings",
+	"conversations",
+	"project",
+	"notes",
+	"memory",
+	"sources",
+	"connected",
+	"settings",
+];
+// A memory with an id is one memory's page, not the Memory section.
+const isPage = (route: Route) =>
+	!SECTIONS.includes(route.view) || (route.view === "memory" && "id" in route);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
 	today: "Today",
 	meetings: "Meetings",
 	conversations: "Conversations",
+	notes: "Notes",
+	memory: "Memory",
+	sources: "Sources",
+	connected: "Connected AI",
+	settings: "Settings",
 };
 
 const loadProjects = (client: Client) => client.call("projects.list", {});
+const loadProposed = (client: Client) =>
+	client.call("memories.list", { status: "proposed" });
 
 /** The full window. The caller holds the route, so the menu can open it anywhere. */
 export function AppWindow({
@@ -45,10 +69,27 @@ export function AppWindow({
 	}
 
 	const projects = useLoad(client, loadProjects);
+	const proposed = useLoad(client, loadProposed).data;
 	const project =
 		list.view === "project"
 			? projects.data?.projects.find((p) => p.id === list.id)
 			: undefined;
+
+	// The sheet keeps the request it opened with: a newer one must not take its
+	// place under the pointer.
+	const [requests, setRequests] = useState<ConnectRequest[]>([]);
+	const asking = requests[0];
+	/** Puts a request on the sheet, or behind the one already there. */
+	const ask = useCallback(
+		(request: ConnectRequest) =>
+			setRequests((queue) =>
+				queue.some((r) => r.requestId === request.requestId)
+					? queue
+					: [...queue, request],
+			),
+		[],
+	);
+	useEffect(() => client.on("connect.requested", ask), [client, ask]);
 
 	const search = useRef<HTMLInputElement>(null);
 	useEffect(() => {
@@ -66,7 +107,9 @@ export function AppWindow({
 	// Going back returns focus to the row that was opened.
 	const opener = useRef<HTMLElement>(null);
 	const open = (next: Route) => {
-		if (isPage(next)) opener.current = document.activeElement as HTMLElement;
+		// Jumping between pages keeps the row in the list as the way back.
+		if (isPage(next) && !isPage(route))
+			opener.current = document.activeElement as HTMLElement;
 		setQuery("");
 		onRoute(next);
 	};
@@ -79,7 +122,7 @@ export function AppWindow({
 		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
-	const nav = (to: Route, label: string) => (
+	const nav = (to: Route, label: string, badge?: string) => (
 		<button
 			key={label}
 			type="button"
@@ -92,7 +135,10 @@ export function AppWindow({
 			}
 			onClick={() => open(to)}
 		>
-			<span className="truncate">{label}</span>
+			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{badge && (
+				<span className="text-accent-text tabular-nums">{badge} new</span>
+			)}
 		</button>
 	);
 
@@ -101,7 +147,8 @@ export function AppWindow({
 		<div
 			className="flex h-screen"
 			onKeyDown={(event) => {
-				if (event.key !== "Escape") return;
+				// The sheet closes itself; the same key must not also leave the page.
+				if (event.key !== "Escape" || asking) return;
 				if (query) {
 					setQuery("");
 					// The focused result is about to go.
@@ -120,6 +167,14 @@ export function AppWindow({
 					{nav({ view: "today" }, "Today")}
 					{nav({ view: "meetings" }, "Meetings")}
 					{nav({ view: "conversations" }, "Conversations")}
+					{nav({ view: "notes" }, "Notes")}
+					{nav(
+						{ view: "memory" },
+						"Memory",
+						proposed?.memories.length
+							? `${proposed.memories.length}${proposed.nextCursor ? "+" : ""}`
+							: undefined,
+					)}
 					<h2 className="label">Projects</h2>
 					{projects.failed && (
 						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
@@ -130,6 +185,10 @@ export function AppWindow({
 					{projects.data?.projects.map((p) =>
 						nav({ view: "project", id: p.id }, p.name),
 					)}
+					<div className="mt-auto pt-4">
+						{nav({ view: "sources" }, "Sources")}
+						{nav({ view: "connected" }, "Connected AI")}
+					</div>
 				</nav>
 			</div>
 			<main className="flex min-w-0 flex-1 flex-col">
@@ -158,21 +217,45 @@ export function AppWindow({
 						<h1 className="mx-auto w-full max-w-[712px] px-3 pt-2 font-bold text-[26px] tracking-tight">
 							{project?.name ?? TITLES[list.view]}
 						</h1>
-						<Timeline
-							client={client}
-							filter={{
-								kind:
-									list.view === "meetings"
-										? "meeting"
-										: list.view === "conversations"
-											? "conversation"
-											: undefined,
-								project: list.view === "project" ? list.id : undefined,
-							}}
-							daily={list.view === "today"}
-							now={now}
-							onOpen={open}
-						/>
+						{list.view === "sources" ||
+						list.view === "connected" ||
+						list.view === "settings" ? (
+							<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8">
+								<div className="mx-auto max-w-[712px] px-3">
+									{list.view === "sources" ? (
+										<Sources client={client} now={now} />
+									) : list.view === "connected" ? (
+										<ConnectedAI client={client} now={now} onReview={ask} />
+									) : (
+										<Settings client={client} />
+									)}
+								</div>
+							</div>
+						) : list.view === "notes" ? (
+							<NoteList client={client} onOpen={open} />
+						) : list.view === "memory" ? (
+							<MemoryList
+								client={client}
+								projects={projects.data?.projects ?? []}
+								onOpen={open}
+							/>
+						) : (
+							<Timeline
+								client={client}
+								filter={{
+									kind:
+										list.view === "meetings"
+											? "meeting"
+											: list.view === "conversations"
+												? "conversation"
+												: undefined,
+									project: list.view === "project" ? list.id : undefined,
+								}}
+								daily={list.view === "today"}
+								now={now}
+								onOpen={open}
+							/>
+						)}
 					</div>
 					{covered && (
 						<div className="absolute inset-0 flex flex-col">
@@ -194,27 +277,40 @@ export function AppWindow({
 									client={client}
 									id={route.id}
 									now={now}
+									onOpen={open}
 									onBack={() => onRoute(list)}
 								/>
-							) : (
-								<div className="px-6 py-3">
-									<button
-										type="button"
-										className="button button-ghost"
-										// biome-ignore lint/a11y/noAutofocus: keyboard users land inside the page they opened.
-										autoFocus
-										onClick={() => onRoute(list)}
-									>
-										<BackIcon />
-										Back
-									</button>
-									<Notice>This screen isn't built yet.</Notice>
-								</div>
-							)}
+							) : route.view === "note" ? (
+								<NotePage
+									key={route.id}
+									client={client}
+									id={route.id}
+									now={now}
+									onBack={() => onRoute(list)}
+								/>
+							) : route.view === "memory" && "id" in route ? (
+								<MemoryPage
+									key={route.id}
+									client={client}
+									id={route.id}
+									now={now}
+									onOpen={open}
+									onBack={() => onRoute(list)}
+								/>
+							) : null}
 						</div>
 					)}
 				</div>
 			</main>
+			{asking && (
+				<ApprovalSheet
+					key={asking.requestId}
+					client={client}
+					request={asking}
+					another={requests.length > 1}
+					onClose={() => setRequests((queue) => queue.slice(1))}
+				/>
+			)}
 		</div>
 	);
 }
