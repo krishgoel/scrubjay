@@ -1,7 +1,9 @@
 // Reads and writes the two instruction files, and no others.
 import { randomUUID } from "node:crypto";
 import {
+	access,
 	chmod,
+	constants,
 	lstat,
 	mkdir,
 	readFile,
@@ -89,6 +91,9 @@ async function readTarget(home: string, target: Target): Promise<Snapshot> {
 		throw new UserError(`${name} ${reason}, so Scrubjay won't touch it.`);
 	};
 	if (!info.isFile()) refuse("isn't a file");
+	// Asked first, so an unreadable file gets the same answer everywhere: Bun on macOS already fails at
+	// realpath, Node and Linux only when something tries to read.
+	await access(path, constants.R_OK);
 	if (info.nlink > 1)
 		refuse(
 			"has another hard link, which replacing it would leave with the old text",

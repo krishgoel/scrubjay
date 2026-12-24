@@ -311,8 +311,9 @@ test("a hard-linked file is left joined to its other name", async () => {
 });
 
 test.each([
-	["round in a circle", () => symlink(claude(), claude())],
+	["a link to itself", "round in a circle", () => symlink(claude(), claude())],
 	[
+		"a file nobody may read",
 		"permissions",
 		async () => {
 			await writeFile(claude(), "# Mine\n");
@@ -320,14 +321,19 @@ test.each([
 		},
 	],
 	[
+		"a file marked read-only",
 		"read-only",
 		async () => {
 			await writeFile(claude(), "# Mine\n");
 			await chmod(claude(), 0o444);
 		},
 	],
-	["too large", () => writeFile(claude(), "x".repeat(1_000_001))],
-])("says in plain words that a file is %s", async (words, arrange) => {
+	[
+		"an oversized file",
+		"too large",
+		() => writeFile(claude(), "x".repeat(1_000_001)),
+	],
+])("%s is refused, saying why", async (_, words, arrange) => {
 	await arrange();
 	const { preview } = app();
 	expect(await preview()).toMatchObject({
