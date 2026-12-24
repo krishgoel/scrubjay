@@ -12,6 +12,11 @@ const MAX_ENTRY = 500_000_000;
 const MAX_RATIO = 200;
 /** Tiny files compress far past any ratio without being a threat. */
 const RATIO_FLOOR = 1_000_000;
+/**
+ * Parsed objects cost far more than their bytes, and running out of heap cannot
+ * be caught. Real exports sit well under this.
+ */
+const MAX_VALUES = 25_000_000;
 
 export interface ZipEntry {
 	/** The last segment of the path. */
@@ -48,8 +53,15 @@ const u64 = (buffer: Buffer, at: number) => Number(buffer.readBigUInt64LE(at));
 function findDirectory(path: string, fileSize: number) {
 	const tailSize = Math.min(fileSize, 22 + 0xffff);
 	const tail = readAt(path, fileSize - tailSize, tailSize);
-	const at = tail.lastIndexOf("PK\x05\x06");
-	check(at >= 0 && at + 22 <= tail.length, "end record is missing");
+	// A comment may hold the signature, so the record must also end the file.
+	let at = tail.length - 22;
+	while (
+		at >= 0 &&
+		(tail.readUInt32LE(at) !== 0x06054b50 ||
+			at + 22 + tail.readUInt16LE(at + 20) !== tail.length)
+	)
+		at--;
+	check(at >= 0, "end record is missing");
 	const found = {
 		count: tail.readUInt16LE(at + 10),
 		size: tail.readUInt32LE(at + 12),
@@ -61,8 +73,10 @@ function findDirectory(path: string, fileSize: number) {
 		found.offset !== 0xffffffff
 	)
 		return found;
-	const locator = readAt(path, fileSize - tailSize + at - 20, 20);
-	check(locator.readUInt32LE(0) === 0x07064b50, "64-bit record is missing");
+	const before = fileSize - tailSize + at - 20;
+	const locator = before >= 0 ? readAt(path, before, 20) : undefined;
+	// Exactly 65,535 entries fills the field without needing the wide record.
+	if (locator?.readUInt32LE(0) !== 0x07064b50) return found;
 	const end = readAt(path, u64(locator, 8), 56);
 	check(end.readUInt32LE(0) === 0x06064b50, "64-bit record is missing");
 	return { count: u64(end, 32), size: u64(end, 40), offset: u64(end, 48) };
@@ -121,7 +135,11 @@ export function listZip(path: string): ZipEntry[] {
 			read() {
 				check((flags & 1) === 0, "entry is encrypted");
 				check(method === 0 || method === 8, "compression is unsupported");
-				check(unpacked <= MAX_ENTRY, "entry is too large");
+				// Both are allocated, so both are capped.
+				check(
+					unpacked <= MAX_ENTRY && packed <= MAX_ENTRY,
+					"entry is too large",
+				);
 				check(
 					unpacked <= Math.max(RATIO_FLOOR, packed * MAX_RATIO),
 					"entry is compressed suspiciously well",
@@ -154,6 +172,13 @@ export function listZip(path: string): ZipEntry[] {
 
 /** `JSON.parse` quotes the input in its errors, which must not reach a log. */
 export function parseJson(data: Buffer): unknown {
+	// Every value follows one of `{` `[` `,`. Those in strings count too.
+	let values = 0;
+	for (let at = 0; at < data.length; at++) {
+		const byte = data[at];
+		if (byte === 0x7b || byte === 0x5b || byte === 0x2c) values++;
+	}
+	if (values > MAX_VALUES) throw new Error("JSON has too many values");
 	try {
 		return JSON.parse(new TextDecoder().decode(data));
 	} catch {

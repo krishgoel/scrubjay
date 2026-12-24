@@ -9,6 +9,8 @@ export interface TestEntry {
 		compressed?: number;
 		offset?: number;
 		mode?: number;
+		flags?: number;
+		method?: number;
 	};
 }
 
@@ -27,7 +29,8 @@ export function buildZip(entries: TestEntry[]): Buffer {
 		local.writeUInt16LE(path.length, 26);
 		const central = Buffer.alloc(46);
 		central.writeUInt32LE(0x02014b50, 0);
-		central.writeUInt16LE(8, 10);
+		central.writeUInt16LE(claim.flags ?? 0, 8);
+		central.writeUInt16LE(claim.method ?? 8, 10);
 		central.writeUInt32LE(crc32(raw), 16);
 		central.writeUInt32LE(claim.compressed ?? packed.length, 20);
 		central.writeUInt32LE(claim.size ?? raw.length, 24);
