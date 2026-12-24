@@ -39,7 +39,7 @@ test("every row of a table is read once, by primary key", async () => {
 		["a", "b", "c"].map((id) => ({ id, superseded_at: null })),
 	);
 	expect(await rows("note_versions")).toEqual(
-		tables().note_versions?.reverse(),
+		tables().note_versions?.reverse() ?? [],
 	);
 	expect(
 		(await rows("parts")).map((row) => (row as { id: number }).id),
