@@ -21,17 +21,24 @@ export function createReader({
 	timeoutMs = 120_000,
 	// Killed by us well before the heap runs out, which macOS would report.
 	maxMemory = 1_500_000_000,
+	// What one file may send back, all of which main holds at once.
+	maxResult = 500_000_000,
 	pollMs = 100,
 }: {
 	spawn: () => Child;
 	timeoutMs?: number;
 	maxMemory?: number;
+	maxResult?: number;
 	pollMs?: number;
 }) {
 	let child: Child | undefined;
-	let waiting: { message(data: unknown): void; exit(): void } | undefined;
+	let waiting:
+		| { message(data: unknown): void; end(result: Read): void }
+		| undefined;
 	let queue: Promise<unknown> = Promise.resolve();
 	let last = 0;
+	/** Raised by `close`, so that reads asked for before it do not start. */
+	let closed = 0;
 
 	function start() {
 		const started = spawn();
@@ -43,32 +50,37 @@ export function createReader({
 			() => {
 				if (child !== started) return;
 				child = undefined;
-				waiting?.exit();
+				waiting?.end({ error: "The reader stopped on this file." });
 			},
 		);
 		return started;
 	}
 
-	function close() {
+	function drop() {
 		const old = child;
 		child = undefined;
-		old?.kill();
+		try {
+			old?.kill();
+		} catch {
+			// It had already gone.
+		}
 	}
 
 	function one(job: Omit<Job, "id">): Promise<Read> {
 		const id = ++last;
 		const reader = child ?? start();
 		const events: SourceEvent[] = [];
+		let held = 0;
 		return new Promise((resolve) => {
-			const finish = (result: Read) => {
+			const end = (result: Read) => {
 				clearTimeout(timer);
 				clearInterval(watch);
 				waiting = undefined;
 				resolve(result);
 			};
 			const fail = (error: string) => {
-				close();
-				finish({ error });
+				drop();
+				end({ error });
 			};
 			const timer = setTimeout(
 				() => fail("Reading this file took too long."),
@@ -79,29 +91,39 @@ export function createReader({
 					fail("This file needs too much memory to read.");
 			}, pollMs);
 			waiting = {
+				end,
 				message(data) {
 					const parsed = reply.safeParse(data);
 					if (!parsed.success || parsed.data.id !== id)
-						fail("The file could not be read.");
+						return fail("The file could not be read.");
+					if ("done" in parsed.data) return end({ events });
+					if ("error" in parsed.data) return end({ error: parsed.data.error });
+					held += JSON.stringify(parsed.data.event).length;
+					if (held > maxResult)
+						return fail("This file holds too much to import at once.");
 					// Zod types an absent field as possibly `undefined`; it is the same.
-					else if ("event" in parsed.data)
-						events.push(parsed.data.event as SourceEvent);
-					else if ("done" in parsed.data) finish({ events });
-					else finish({ error: parsed.data.error });
+					events.push(parsed.data.event as SourceEvent);
 				},
-				exit: () => finish({ error: "The reader stopped on this file." }),
 			};
 			reader.send({ ...job, id });
 		});
 	}
 
+	const stopped: Read = { error: "Reading was stopped." };
+
 	return {
 		read(job: Omit<Job, "id">): Promise<Read> {
-			const next = queue.then(() => one(job));
+			const asked = closed;
+			const next = queue.then(() => (asked === closed ? one(job) : stopped));
 			// A spawn that throws must not stop the files after it.
 			queue = next.catch(() => {});
 			return next.catch(() => ({ error: "The reader could not start." }));
 		},
-		close,
+		/** Ends the read under way and any waiting, and stops the process. */
+		close() {
+			closed++;
+			drop();
+			waiting?.end(stopped);
+		},
 	};
 }

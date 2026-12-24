@@ -1,5 +1,5 @@
 /** One job, inside the reader process: open the files, parse, send what comes. */
-import { existsSync, statSync } from "node:fs";
+import { closeSync, existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { SourceEvent } from "@scrubjay/core";
 import { chatgpt } from "@scrubjay/sources/chatgpt";
@@ -7,15 +7,25 @@ import { claudeCode } from "@scrubjay/sources/claude_code";
 import { codex } from "@scrubjay/sources/codex";
 import { pocket } from "@scrubjay/sources/pocket";
 import { listZip } from "@scrubjay/sources/zip";
-import { inside, Refused, readInside, unzstd } from "./open.ts";
+import { openInside, Refused, readInside, unzstd } from "./open.ts";
 import type { Job, Reply } from "./protocol.ts";
+
+/** The ZIP reader takes a path, so it is given the file already checked. */
+function* exported(root: string, path: string) {
+	const file = openInside(root, path);
+	try {
+		yield* chatgpt.parse(listZip(`/dev/fd/${file}`)) as Iterable<SourceEvent>;
+	} finally {
+		closeSync(file);
+	}
+}
 
 async function events({
 	source,
 	root,
 	path,
 }: Job): Promise<Iterable<SourceEvent> | AsyncIterable<SourceEvent>> {
-	if (source === "chatgpt") return chatgpt.parse(listZip(inside(root, path)));
+	if (source === "chatgpt") return exported(root, path);
 	if (source === "pocket") {
 		const at = (name: string) => join(path, name);
 		const text = (name: string) => readInside(root, at(name)).toString("utf8");

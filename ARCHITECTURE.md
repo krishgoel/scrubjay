@@ -8,7 +8,7 @@ Scrubjay has three parts: a Mac app on the user's machine, a Supabase project th
 
 | Path | Holds |
 | --- | --- |
-| `apps/desktop` | The Electron app: menu bar, window, collectors, login and routine. `src/main` is the main process; `src/renderer` is the window. |
+| `apps/desktop` | The Electron app: menu bar, window, collectors, login and routine. `src/main` is the main process, except `src/main/sync/worker.ts`: a utility process that runs the parsers, whose replies main checks. `src/renderer` is the window. |
 | `packages/core` | Schemas and tool contracts. |
 | `packages/sources` | One folder per source: `FORMAT.md`, schema, fixtures and a pure parser. |
 | `packages/ui` | Screens. |

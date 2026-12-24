@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
 	mkdirSync,
 	mkdtempSync,
+	openSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -10,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { buildZip } from "../../../../../packages/sources/src/testing/zip.ts";
-import { readInside, unzstd } from "./open.ts";
+import { openInside, readInside, unzstd } from "./open.ts";
 import { type Child, createReader, type Read } from "./reader.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "reader-"));
@@ -193,3 +195,71 @@ test.each([
 	},
 	30_000,
 );
+
+// Another program replaces a parent folder between the check and the open.
+test("a folder swapped for a link after the check opens nothing", () => {
+	const elsewhere = join(dir, "elsewhere");
+	mkdirSync(elsewhere);
+	writeFileSync(join(elsewhere, "s.jsonl"), "not yours");
+	const path = file("swapped/s.jsonl", "mine");
+	const swapping: typeof openSync = (opened, flags) => {
+		renameSync(join(root, "swapped"), join(root, "moved"));
+		symlinkSync(elsewhere, join(root, "swapped"));
+		return openSync(opened, flags);
+	};
+	expect(() => openInside(root, path, swapping)).toThrow("changed");
+});
+
+test("an export is read through the file that was checked", async () => {
+	const chats = await fixture("chatgpt", "v1.json");
+	const zip = buildZip([{ name: "conversations.json", data: chats }]);
+	const result = await read(file("export.zip", zip), "chatgpt");
+	expect(records(result).length).toBeGreaterThan(0);
+});
+
+test("results past the budget fail the file, however small the reader", async () => {
+	const tight = createReader({ spawn: real.start, maxResult: 100 });
+	const path = file("s.jsonl", await session());
+	expect(await tight.read({ source: "claude_code", root, path })).toEqual({
+		error: "This file holds too much to import at once.",
+	});
+	tight.close();
+});
+
+const silent = (kill: () => void): Child => ({
+	send() {},
+	listen() {},
+	kill,
+	memory: () => 0,
+});
+const job = { source: "codex" as const, root, path: "x" };
+
+test("a reader that is already gone when stopped costs one file", async () => {
+	const gone = createReader({
+		spawn: () =>
+			silent(() => {
+				throw new Error("kill ESRCH");
+			}),
+		timeoutMs: 50,
+	});
+	expect(await gone.read(job)).toEqual({
+		error: "Reading this file took too long.",
+	});
+});
+
+test("closing ends the read under way and those waiting", async () => {
+	let started = 0;
+	const idle = createReader({
+		spawn: () => {
+			started++;
+			return silent(() => {});
+		},
+		timeoutMs: 60_000,
+	});
+	const both = Promise.all([idle.read(job), idle.read(job)]);
+	await Bun.sleep(20);
+	idle.close();
+	const stopped = { error: "Reading was stopped." };
+	expect(await both).toEqual([stopped, stopped]);
+	expect(started).toBe(1);
+});

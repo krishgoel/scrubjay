@@ -31,18 +31,46 @@ export function inside(root: string, path: string): string {
 	return real;
 }
 
-export function readInside(root: string, path: string, max = MAX_BYTES) {
-	// The flags cover a file swapped for a link or a pipe since the check.
-	const file = openSync(
-		inside(root, path),
+const whereNow = (root: string, path: string) => {
+	try {
+		return statSync(inside(root, path));
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * Opens a regular file inside `root` for reading. A folder above it can be
+ * swapped for a link after the check, so what opened is checked against what
+ * the path still leads to. The caller closes it.
+ */
+export function openInside(root: string, path: string, open = openSync) {
+	const real = inside(root, path);
+	// The flags cover the file itself becoming a link or a pipe.
+	const file = open(
+		real,
 		constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
 	);
 	try {
-		const stat = fstatSync(file);
-		if (!stat.isFile()) throw new Refused("That is not a file.");
-		if (stat.size > max) throw new Refused(TOO_LARGE);
+		const opened = fstatSync(file);
+		const there = whereNow(root, real);
+		if (opened.dev !== there?.dev || opened.ino !== there.ino)
+			throw new Refused("The file changed while it was being opened.");
+		if (!opened.isFile()) throw new Refused("That is not a file.");
+		return file;
+	} catch (error) {
+		closeSync(file);
+		throw error;
+	}
+}
+
+export function readInside(root: string, path: string, max = MAX_BYTES) {
+	const file = openInside(root, path);
+	try {
+		const { size } = fstatSync(file);
+		if (size > max) throw new Refused(TOO_LARGE);
 		// Only as much as there was: a file still being written keeps growing.
-		const data = Buffer.alloc(stat.size);
+		const data = Buffer.alloc(size);
 		let done = 0;
 		while (done < data.length) {
 			const read = readSync(file, data, done, data.length - done, done);
