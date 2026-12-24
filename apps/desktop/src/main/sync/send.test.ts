@@ -888,6 +888,48 @@ test("a meeting named like a prototype still has its owning file", async () => {
 	expect(texts(db, "__proto__")).toEqual(ids(0, 4));
 });
 
+test("a partly read meeting is sent only where nothing is stored", async () => {
+	const db = fakeDatabase();
+	const both = (turns: number) => ({
+		records: [meeting(many(turns))],
+		notes: [{ ...note("m:notes", `${turns}`), recordExternalId: "m" }],
+	});
+	const partly = { partial: true };
+	const first = await send(db.call, "codex", both(3), undefined, partly);
+	expect(first.memory).toEqual({ records: {} });
+	expect(texts(db, "m")).toEqual(ids(0, 3));
+	const again = await send(db.call, "codex", both(1), first.memory, partly);
+	expect(again).toMatchObject({ saved: false, refused: 0, later: 0 });
+	expect(texts(db, "m")).toEqual(ids(0, 3));
+	expect(db.pages("codex", "m").map((n) => n.body)).toEqual(["3"]);
+});
+
+test("a partly read conversation is sent as usual", async () => {
+	const db = fakeDatabase();
+	await send(db.call, "codex", file(record("a", many(1))));
+	const sent = await send(db.call, "codex", file(record("a")), undefined, {
+		partial: true,
+	});
+	expect(texts(db, "a")).toEqual(["p0", "p1"]);
+	expect(Object.keys(sent.memory.records)).toEqual(["a"]);
+});
+
+test("a partly read meeting owns nothing and is never handed back to keep", async () => {
+	const db = fakeDatabase();
+	const held: Record<string, { from: string; at: number }> = {};
+	const kept: Memory[] = [];
+	const whole = file(meeting(many(3)));
+	const before = (await send(db.call, "codex", whole)).memory;
+	db.records.clear();
+	await send(db.call, "codex", file(meeting(many(1))), before, {
+		partial: true,
+		keep: (memory) => kept.push(memory),
+		meetings: { from: "new", at: 2, held },
+	});
+	expect(kept.map((memory) => memory.records)).toEqual([{}, {}]);
+	expect(held).toEqual({});
+});
+
 // Until the database says what it holds, nobody knows whose notes are newer.
 test("notes wait with a meeting the database was too slow to describe", async () => {
 	const db = fakeDatabase();

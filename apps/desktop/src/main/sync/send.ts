@@ -31,6 +31,11 @@ type Sent = Memory["records"][string];
 export interface Options {
 	/** Whom `call` is signed in as. Memory belongs to one account. */
 	account?: () => string;
+	/**
+	 * The file was only partly read. Its meetings are sent only where nothing is
+	 * stored, and not remembered, so that a good read sends them whole.
+	 */
+	partial?: boolean;
 	/** After each confirmed batch, so a lost answer keeps what was saved. */
 	keep?: (memory: Memory) => void;
 	/** Which file supplied each meeting, shared by all of a source's files. */
@@ -282,7 +287,7 @@ export async function send(
 	kind: SourceKind,
 	file: { records: ImportedRecord[]; notes: ImportedNote[] },
 	remembered?: Memory,
-	{ account, keep = () => {}, meetings }: Options = {},
+	{ account, keep = () => {}, meetings, partial }: Options = {},
 ): Promise<{
 	memory: Memory;
 	/** Records and notes the database would not take. */
@@ -318,10 +323,22 @@ export async function send(
 	]);
 	later += unknown.size;
 
+	const partly = new Set(
+		storable
+			.filter((record) => partial && record.kind === "meeting")
+			.map((record) => record.externalId),
+	);
+	/** What may be remembered of `records`: nothing of a partly read meeting. */
+	const remember = (records: Memory["records"]) =>
+		Object.fromEntries(
+			Object.entries(records).filter(([id]) => !partly.has(id)),
+		);
 	// A meeting that a newer file has supplied is that file's to send.
-	const older = new Set(
+	const left = new Set(
 		storable
 			.filter(({ kind, externalId: id }) => {
+				// What was read in part could hide what was stored whole.
+				if (partly.has(id) && held.has(id)) return true;
 				const winner = own(meetings?.held, id);
 				return (
 					kind === "meeting" &&
@@ -334,10 +351,11 @@ export async function send(
 			.map((record) => record.externalId),
 	);
 	const good = storable.filter(
-		({ externalId: id }) => !older.has(id) && !unknown.has(id),
+		({ externalId: id }) => !left.has(id) && !unknown.has(id),
 	);
 	const claim = (record: ImportedRecord | undefined) => {
 		if (!meetings || record?.kind !== "meeting") return;
+		if (partly.has(record.externalId)) return;
 		const winner = own(meetings.held, record.externalId);
 		if (!winner || winner.from === meetings.from || meetings.at >= winner.at)
 			// Plain assignment would set the prototype for an id of `__proto__`.
@@ -453,7 +471,7 @@ export async function send(
 	// are not remembered as saved until they are confirmed again.
 	const lacked = good.some((record) => !held.has(record.externalId));
 	const snapshot = (): Memory => ({
-		records: { ...before.records, ...Object.fromEntries(done) },
+		records: remember({ ...before.records, ...Object.fromEntries(done) }),
 		...(before.notes && !lacked && { notes: before.notes }),
 	});
 	const confirmed = new Set<string>();
@@ -550,7 +568,7 @@ export async function send(
 	for (const note of notable) {
 		const owner = note.recordExternalId ?? "";
 		// Nor are those of a meeting whose stored state could not be asked.
-		if (older.has(owner) || unknown.has(owner)) continue;
+		if (left.has(owner) || unknown.has(owner)) continue;
 		const name = note.externalId.replace(/:\d+$/, "");
 		const key = JSON.stringify([note.recordExternalId, name]);
 		paged.set(key, [...(paged.get(key) ?? []), note]);
@@ -582,8 +600,8 @@ export async function send(
 
 	return {
 		memory: {
-			records: Object.fromEntries(done),
-			...(notes && !unsaved && { notes }),
+			records: remember(Object.fromEntries(done)),
+			...(notes && !unsaved && !partly.size && { notes }),
 		},
 		refused,
 		later,
