@@ -99,16 +99,17 @@ const tables = (): Tables => ({
 	records: Array.from({ length: 120 }, (_, i) =>
 		record(i + 1, i < 2 ? 0 : i % 70, i % 3 ? "meeting" : "conversation"),
 	),
+	// Positions don't follow the ids.
 	parts: [
-		part(3, 2, false),
-		part(1, 0, false),
-		part(2, 1, false),
+		part(3, 0, false),
+		part(1, 1, false),
+		part(2, 2, false),
 		part(4, 1, true),
 	],
 	notes: [
 		note(1, {}),
 		note(2, { superseded_at: at(2) }),
-		note(3, { kind: "daily", day: "2026-03-01", record_id: null }),
+		note(3, { kind: "daily", day: "2026-03-01" }),
 		note(4, {
 			kind: "daily",
 			day: "2026-03-02",
@@ -190,18 +191,43 @@ test("the timeline pages newest first, losing and repeating nothing", async () =
 	expect(first?.source).toBe("pocket");
 });
 
+test("a server that gives fewer rows than asked doesn't end a list", async () => {
+	const { get } = app(7);
+	expect(new Set(await everyPage(get, {})).size).toBe(120);
+});
+
+test("a change between two requests loses and repeats nothing", async () => {
+	const rows = ["b", "c", "a"].map((name, i) => ({
+		id: id("proj", i + 1),
+		name,
+		folders: [],
+	}));
+	const fake = fakePostgrest({ projects: rows }, 1);
+	const library = database(async (path, init) => {
+		const response = await fake.send(path, init);
+		// The first project is renamed to sort last, while the rest are still unread.
+		if (rows[0]) rows[0].name = "z";
+		return response;
+	});
+	const found = await reads(library)["projects.list"]?.({});
+	expect(found?.projects.map((p) => `${p.name}`)).toEqual(["a", "b", "c"]);
+});
+
 test("a record comes with its current parts, notes and memories only", async () => {
 	// A server that gives two rows at a time.
 	const { get } = app(2);
 	const found = await get("record.get", { id: id("rec", 1) });
 	expect(found.record.parts.map((p) => [p.part_id, p.speaker, p.text])).toEqual(
 		[
+			["part_3", "Asha", "line 3"],
 			["part_1", "Asha", "line 1"],
 			["part_2", "speaker", "line 2"],
-			["part_3", "Asha", "line 3"],
 		],
 	);
-	expect(found.notes.map((n) => `${n.id}`)).toEqual([id("note", 1)]);
+	expect(found.notes.map((n) => `${n.id}`)).toEqual([
+		id("note", 3),
+		id("note", 1),
+	]);
 	expect(found.memories.map((m) => `${m.id}`)).toEqual([id("mem", 1)]);
 });
 

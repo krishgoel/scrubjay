@@ -44,19 +44,51 @@ const source = ({ sources, ...row }: Row) => ({
 	source: (sources as Row | null)?.kind,
 });
 
+// Timestamps come back in one format, so as text they sort by time.
+const newestFirst = (a: Row, b: Row) =>
+	String(b.updated_at).localeCompare(String(a.updated_at));
+const inOrder = (a: Row, b: Row) =>
+	(a.position as number) - (b.position as number) ||
+	(a.id as number) - (b.id as number);
+
 export function reads(library: Library): Handlers {
-	/** Every match, however few rows the server gives at a time. */
-	async function all(table: Table, params: Record<string, string>) {
+	/**
+	 * Rows in key order, continuing from the last key until a page comes back empty:
+	 * a server may give fewer than asked, and an offset would shift if rows changed.
+	 */
+	async function walk(
+		table: Table,
+		params: Record<string, string>,
+		key: readonly string[],
+		direction: "gt" | "lt",
+		{ from = {}, enough = Number.POSITIVE_INFINITY } = {},
+	) {
 		const rows: Row[] = [];
-		for (;;) {
+		const way = direction === "gt" ? "asc" : "desc";
+		let next: Record<string, string> = from;
+		while (rows.length < enough) {
 			const page = await library.select(table, {
 				...params,
-				offset: String(rows.length),
+				...next,
+				order: key.map((column) => `${column}.${way}`).join(),
+				...(Number.isFinite(enough)
+					? { limit: String(enough - rows.length) }
+					: {}),
 			});
-			if (!page.length) return rows;
+			const last = page.at(-1);
+			if (!last) break;
 			rows.push(...page);
+			const values = key.map((column) => last[column] as string | number);
+			next = after(key, values, direction);
 		}
+		return rows;
 	}
+
+	/**
+	 * Every match. It walks a column that never changes; sort the result afterwards.
+	 */
+	const all = (table: Table, params: Record<string, string>, column = "id") =>
+		walk(table, params, [column], "gt");
 
 	async function one(table: Table, params: Record<string, string>) {
 		const [row] = await library.select(table, params);
@@ -85,11 +117,9 @@ export function reads(library: Library): Handlers {
 						decodeCursor(cursor, by.tag, [is(by.value), is(by.id)]),
 						"lt",
 					);
-		const found = await library.select(table, {
-			...query,
-			...from,
-			order: `${by.column}.desc,id.desc`,
-			limit: String(PAGE + 1),
+		const found = await walk(table, query, key, "lt", {
+			from,
+			enough: PAGE + 1,
 		});
 		const rows = found.slice(0, PAGE);
 		const last = rows.at(-1);
@@ -131,21 +161,18 @@ export function reads(library: Library): Handlers {
 			const [record, parts, notes, proof] = await Promise.all([
 				one("records", { select: RECORD, id: `eq.${id}` }),
 				all("parts", {
-					select: PART,
+					select: `position,${PART}`,
 					record_id: `eq.${id}`,
 					superseded_at: "is.null",
-					order: "position.asc,id.asc",
 				}),
 				all("notes", {
 					...current,
 					select: NOTE,
 					record_id: `eq.${id}`,
-					order: "updated_at.desc,id.desc",
 				}),
 				all("memory_evidence", {
-					select: `version,memory:memories(${MEMORY})`,
+					select: `id,version,memory:memories(${MEMORY})`,
 					record_id: `eq.${id}`,
-					order: "id.asc",
 				}),
 			]);
 			// Proof of an earlier wording doesn't link today's memory to this record.
@@ -158,14 +185,14 @@ export function reads(library: Library): Handlers {
 			return {
 				record: {
 					...source(record),
-					parts: parts.map((part) => ({
+					parts: parts.sort(inOrder).map((part) => ({
 						part_id: formatPartId(part.id as number),
 						speaker: part.speaker ?? part.role,
 						at: part.said_at,
 						text: part.text,
 					})),
 				},
-				notes,
+				notes: notes.sort(newestFirst),
 				memories: [...memories.values()],
 			};
 		},
@@ -189,11 +216,11 @@ export function reads(library: Library): Handlers {
 		"notes.get": async ({ id }) => {
 			const [note, history] = await Promise.all([
 				one("notes", { ...current, select: NOTE, id: `eq.${id}` }),
-				all("note_versions", {
-					select: NOTE_VERSION,
-					note_id: `eq.${id}`,
-					order: "version.asc",
-				}),
+				all(
+					"note_versions",
+					{ select: NOTE_VERSION, note_id: `eq.${id}` },
+					"version",
+				),
 			]);
 			return { note: { ...note, history } };
 		},
@@ -215,20 +242,19 @@ export function reads(library: Library): Handlers {
 			const [memory, evidence, versions] = await Promise.all([
 				one("memories", { select: MEMORY, id: `eq.${id}` }),
 				all("memory_evidence", {
-					select: EVIDENCE,
+					select: `id,${EVIDENCE}`,
 					memory_id: `eq.${id}`,
-					order: "id.asc",
 				}),
-				all("memory_versions", {
-					select: MEMORY_VERSION,
-					memory_id: `eq.${id}`,
-					order: "version.asc",
-				}),
+				all(
+					"memory_versions",
+					{ select: MEMORY_VERSION, memory_id: `eq.${id}` },
+					"version",
+				),
 			]);
 			return {
 				memory: {
 					...memory,
-					evidence: evidence.map((row) => ({
+					evidence: evidence.map(({ id: _, ...row }) => ({
 						...row,
 						part_id:
 							row.part_id === null ? null : formatPartId(row.part_id as number),
@@ -255,10 +281,9 @@ export function reads(library: Library): Handlers {
 			return { runs, nextCursor };
 		},
 		"projects.list": async () => ({
-			projects: await all("projects", {
-				select: "id,name,folders",
-				order: "name.asc,id.asc",
-			}),
+			projects: (await all("projects", { select: "id,name,folders" })).sort(
+				(a, b) => String(a.name).localeCompare(String(b.name)),
+			),
 		}),
 	} satisfies { [Name in keyof Handlers]: (input: Input<Name>) => unknown };
 	// The rows are unchecked here; the bridge checks every answer against core.
