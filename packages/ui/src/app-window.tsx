@@ -172,7 +172,10 @@ export function AppWindow({
 	const startNote = () => newNote[1](newNote[0] ?? { title: "", body: "" });
 	/** What was just made opens, unless they have gone elsewhere. */
 	const made = (section: Route["view"], next: Route) => {
-		if (latest.current.view === section) open(next);
+		if (latest.current.view !== section) return;
+		// Back returns to Add: the form, and what had focus in it, are gone.
+		opener.current = add.current;
+		onRoute(next);
 	};
 	const nav = (
 		to: Route,
