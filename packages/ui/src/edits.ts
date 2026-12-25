@@ -1,17 +1,31 @@
 import type { DesktopInput, Memory, Note } from "@scrubjay/core";
+import type { MemoryText } from "./memory-fields.tsx";
+
+/** What a form holds, as a save takes it: an empty field is left out. */
+export const memoryInput = ({
+	statement,
+	kind,
+	about,
+	project,
+	appliesWhen,
+}: MemoryText) => ({
+	kind,
+	statement: statement.trim(),
+	about: about.trim() || undefined,
+	project: (project || undefined) as
+		| NonNullable<Memory["project_id"]>
+		| undefined,
+	appliesWhen: appliesWhen.trim() || undefined,
+});
 
 /** A save replaces the whole thing, so all that wasn't edited is sent back. */
 export const memoryEdit = (
 	base: Memory,
-	statement: string,
+	text: MemoryText,
 ): DesktopInput<"memories.save"> => ({
 	id: base.id,
 	version: base.version,
-	kind: base.kind,
-	statement: statement.trim(),
-	about: base.about ?? undefined,
-	project: base.project_id ?? undefined,
-	appliesWhen: base.applies_when ?? undefined,
+	...memoryInput(text),
 	validFrom: base.valid_from ?? undefined,
 });
 

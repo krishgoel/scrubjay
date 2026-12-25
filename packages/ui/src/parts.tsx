@@ -5,9 +5,11 @@ import { MoreIcon } from "./icons.tsx";
 export function Notice({
 	children,
 	onRetry,
+	onAdd,
 }: {
 	children: React.ReactNode;
 	onRetry?: (() => void) | undefined;
+	onAdd?: () => void;
 }) {
 	return (
 		<div role={onRetry ? "alert" : "status"} className="notice px-3 py-6">
@@ -15,6 +17,11 @@ export function Notice({
 			{onRetry && (
 				<button type="button" className="button mt-3" onClick={onRetry}>
 					Try again
+				</button>
+			)}
+			{onAdd && (
+				<button type="button" className="button mt-3" onClick={onAdd}>
+					Add
 				</button>
 			)}
 		</div>

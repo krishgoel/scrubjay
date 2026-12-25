@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { desktopContract } from "@scrubjay/core";
 import { sample } from "@scrubjay/core/sample";
 import { memoryEdit, noteEdit, unlessDeclined } from "./edits.ts";
+import { textFrom } from "./memory-fields.tsx";
 
 test("an edited memory keeps everything that wasn't edited", () => {
 	const base = {
@@ -11,7 +12,7 @@ test("an edited memory keeps everything that wasn't edited", () => {
 		valid_from: "2026-03-01",
 	};
 	const input = desktopContract["memories.save"].input.parse(
-		memoryEdit(base, " New words "),
+		memoryEdit(base, { ...textFrom(base), statement: " New words " }),
 	);
 	expect(input).toEqual({
 		id: base.id,

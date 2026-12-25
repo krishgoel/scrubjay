@@ -193,16 +193,58 @@ function handlers(
 			return { note };
 		},
 		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
-		"memories.save": ({ id, version, statement }) => {
-			if (!id || find(id).version !== version)
+		"memories.save": ({ id, version, statement, kind }) => {
+			if (!id) {
+				const like = memories[0] as (typeof memories)[number];
+				const made = {
+					...structuredClone(like),
+					id: `mem_${"f".repeat(11)}${memories.length % 10}` as typeof like.id,
+					kind,
+					statement,
+					status: "active" as const,
+					about: null,
+					project_id: null,
+					applies_when: null,
+					version: 1,
+					evidence: [],
+					history: [],
+				};
+				memories.unshift(made);
+				const { evidence: _, history: __, ...memory } = made;
+				emit("data.changed", {});
+				return { memory };
+			}
+			if (find(id).version !== version)
 				throw new Error("It changed since you opened it.");
-			return change(id, { statement });
+			return change(id, { statement, kind });
 		},
 		"memories.forget": ({ id }) =>
 			saved(() => {
 				memories.splice(memories.indexOf(find(id)), 1);
 			}),
 		"notes.save": ({ id, version, title, body }) => {
+			if (!id) {
+				const made = {
+					id: `note_${"f".repeat(12)}` as (typeof notes)[number]["id"],
+					kind: "note" as const,
+					title,
+					body,
+					day: null,
+					record_id: null,
+					project_id: null,
+					version: 1,
+					written_by: "you",
+					...prepare({
+						created_at: "2026-03-06T09:00:00Z",
+						updated_at: "2026-03-06T09:00:00Z",
+					}),
+					history: [],
+				};
+				notes.unshift(made);
+				emit("data.changed", {});
+				const { history: _, ...fields } = made;
+				return { note: fields };
+			}
 			const note = notes.find((note) => note.id === id);
 			if (!note || note.version !== version)
 				throw new Error("It changed since you opened it.");
