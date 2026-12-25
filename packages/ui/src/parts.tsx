@@ -10,13 +10,24 @@ export function Notice({
 	onRetry?: (() => void) | undefined;
 }) {
 	return (
-		<div role={onRetry ? "alert" : "status"} className="px-3 py-6 text-center">
+		<div role={onRetry ? "alert" : "status"} className="notice px-3 py-6">
 			<p className="text-secondary">{children}</p>
 			{onRetry && (
 				<button type="button" className="button mt-3" onClick={onRetry}>
 					Try again
 				</button>
 			)}
+		</div>
+	);
+}
+
+/** A notice in place of a list, on the same edge as the page title. */
+export function ListNotice(props: React.ComponentProps<typeof Notice>) {
+	return (
+		<div className="page-gutter shrink-0 overflow-hidden">
+			<div className="column">
+				<Notice {...props} />
+			</div>
 		</div>
 	);
 }

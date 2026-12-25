@@ -6,7 +6,7 @@ import { noteEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { SafeMarkdown } from "./markdown.tsx";
 import { usePages } from "./pages.ts";
-import { Notice, Page, Row } from "./parts.tsx";
+import { ListNotice, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -27,13 +27,13 @@ export function NoteList({
 }) {
 	const pages = usePages(client, loadNotes);
 	if (pages.failed && !pages.items?.length)
-		return <Notice onRetry={pages.retry}>Couldn't load notes.</Notice>;
-	if (!pages.items) return <Notice>Loading…</Notice>;
-	if (pages.items.length === 0) return <Notice>No notes yet.</Notice>;
+		return <ListNotice onRetry={pages.retry}>Couldn't load notes.</ListNotice>;
+	if (!pages.items) return <ListNotice>Loading…</ListNotice>;
+	if (pages.items.length === 0) return <ListNotice>No notes yet.</ListNotice>;
 	return (
 		<>
 			{pages.failed && (
-				<Notice onRetry={pages.retry}>Couldn't load more.</Notice>
+				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
 			)}
 			<VirtualList
 				label="Notes"

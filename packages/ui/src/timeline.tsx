@@ -11,7 +11,7 @@ import {
 } from "./format.ts";
 import { SafeMarkdown } from "./markdown.tsx";
 import { usePages } from "./pages.ts";
-import { Notice, Row } from "./parts.tsx";
+import { ListNotice, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
@@ -104,25 +104,33 @@ export function Timeline({
 	}, [loaded, noted, pages.hasMore, pages.more, notesFailed, more]);
 
 	if (pages.failed && !pages.items?.length)
-		return <Notice onRetry={pages.retry}>Couldn't load your timeline.</Notice>;
+		return (
+			<ListNotice onRetry={pages.retry}>
+				Couldn't load your timeline.
+			</ListNotice>
+		);
 	if (!pages.items || (!notes.items && !notes.failed))
-		return <Notice>Loading…</Notice>;
+		return <ListNotice>Loading…</ListNotice>;
 	const records = daily
 		? pages.items.filter((record) => record.origin !== "routine")
 		: pages.items;
 	const items = byDay(records, notes.items ?? [], !pages.hasMore);
 	if (items.length === 0 && !pages.hasMore && !notes.hasMore && !notes.failed)
 		return (
-			<Notice>Nothing here yet. Meetings and chats appear as they sync.</Notice>
+			<ListNotice>
+				Nothing here yet. Meetings and chats appear as they sync.
+			</ListNotice>
 		);
 
 	return (
 		<>
 			{notes.failed && (
-				<Notice onRetry={notes.retry}>Couldn't load daily notes.</Notice>
+				<ListNotice onRetry={notes.retry}>
+					Couldn't load daily notes.
+				</ListNotice>
 			)}
 			{pages.failed && (
-				<Notice onRetry={pages.retry}>Couldn't load more.</Notice>
+				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
 			)}
 			<VirtualList
 				label="Timeline"

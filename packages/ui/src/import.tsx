@@ -92,13 +92,28 @@ export function ImportExport({ of }: { of: ReturnType<typeof useImport> }) {
 		</button>
 	);
 	return (
-		<section>
-			<h2 className="label">Import an export</h2>
-			{!busy && (!preview || result) && (
-				<button type="button" className="button" onClick={of.choose}>
-					Choose ZIPs from ChatGPT, Claude or Grok…
-				</button>
-			)}
+		<section className="pt-3">
+			<div className="grouped">
+				<div className="list-row">
+					<span className="min-w-0 flex-1">
+						<h2>Import an export</h2>
+						<span className="block text-[12px] text-secondary">
+							ZIPs from ChatGPT, Claude or Grok
+						</span>
+					</span>
+					<button
+						type="button"
+						className="button"
+						aria-label="Choose ZIPs to import"
+						disabled={busy || (!!preview && !result)}
+						onClick={of.choose}
+					>
+						Choose…
+					</button>
+					{/* A source's menu is here, so the buttons end on one edge. */}
+					<span aria-hidden="true" className="button icon-button invisible" />
+				</div>
+			</div>
 			{phase === "reading" && (
 				<div
 					ref={focus}

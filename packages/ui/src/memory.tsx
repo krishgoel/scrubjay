@@ -11,7 +11,7 @@ import { EditForm, useDraft } from "./editor.tsx";
 import { memoryEdit, unlessDeclined } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { usePages } from "./pages.ts";
-import { Menu, Notice, Page, Row } from "./parts.tsx";
+import { ListNotice, Menu, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -63,18 +63,20 @@ export function MemoryList({
 }) {
 	const pages = usePages(client, loadMemories);
 	if (pages.failed && !pages.items?.length)
-		return <Notice onRetry={pages.retry}>Couldn't load memories.</Notice>;
-	if (!pages.items) return <Notice>Loading…</Notice>;
+		return (
+			<ListNotice onRetry={pages.retry}>Couldn't load memories.</ListNotice>
+		);
+	if (!pages.items) return <ListNotice>Loading…</ListNotice>;
 	if (pages.items.length === 0)
 		return (
-			<Notice>
+			<ListNotice>
 				Nothing remembered yet. What your AI learns about you appears here.
-			</Notice>
+			</ListNotice>
 		);
 	return (
 		<>
 			{pages.failed && (
-				<Notice onRetry={pages.retry}>Couldn't load more.</Notice>
+				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
 			)}
 			<VirtualList
 				label="Memories"
