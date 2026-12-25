@@ -50,6 +50,7 @@ const Part = memo(function Part({
 	);
 });
 
+/** How sources name a voice they could not tell, such as "Speaker 2". */
 const GENERIC = /^speaker \d+$/i;
 
 /** Who was there: real names, and only a count of the unnamed. */

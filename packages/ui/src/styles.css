@@ -343,7 +343,14 @@ body {
 		background: var(--surface);
 	}
 
-	/* A padded column already sets the edge. */
+	/*
+	 * In a list, a notice lines up with the rows' text. A padded column already
+	 * sets that edge. Both are here, as a utility would beat the second.
+	 */
+	.notice {
+		padding-inline: 0.75rem;
+	}
+
 	.column.px-3 .notice {
 		padding-inline: 0;
 	}

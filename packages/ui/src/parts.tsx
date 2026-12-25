@@ -10,7 +10,7 @@ export function Notice({
 	onRetry?: (() => void) | undefined;
 }) {
 	return (
-		<div role={onRetry ? "alert" : "status"} className="notice px-3 py-6">
+		<div role={onRetry ? "alert" : "status"} className="notice py-6">
 			<p className="text-secondary">{children}</p>
 			{onRetry && (
 				<button type="button" className="button mt-3" onClick={onRetry}>
