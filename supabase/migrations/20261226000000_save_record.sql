@@ -67,7 +67,8 @@ begin
   select p.id into source_project from public.projects p where p.owner_id = owner
     and p.id = case when stored.project_by_owner then stored.imported_project_id else stored.project_id end;
   chosen := private.project_id(owner, nullif(input ->> 'project', ''));
-  own := input ->> 'project' is not null and chosen is distinct from source_project;
+  own := coalesce(input ->> 'project' = '' or (input ->> 'project' is not null and chosen is distinct from source_project),
+    false);
   update public.records r set title = coalesce(typed, source_title),
     imported_title = case when typed <> source_title then source_title end,
     project_id = case when own then chosen else source_project end,

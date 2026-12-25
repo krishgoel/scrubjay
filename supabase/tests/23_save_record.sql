@@ -1,7 +1,7 @@
 -- The owner's title and project for a meeting or chat: who may set them, and that no import takes them back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(21);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -82,6 +82,18 @@ select public.save_note(jsonb_build_object('request_id', gen_random_uuid(), 'kin
   'title', 'Mine', 'body', 'Bring twine', 'record_id', r.id)) from n, r;
 select is((select string_agg(concat_ws(' ', x.kind, x.body, x.version), ', ') from public.notes x, r where x.record_id = r.id),
   'note Bring twine 2', 'is created, edited and listed by its record');
+
+-- "None" on a record the source never placed is still the owner's choice.
+create function pg_temp.bare(hint jsonb) returns text language sql as $$
+  select public.import_records('codex', jsonb_build_array(jsonb_build_object('externalId', 'x2', 'kind', 'conversation',
+    'title', 'Chat', 'startedAt', '2026-01-02T10:00:00Z', 'projectHint', hint, 'parts', '[]'::jsonb))) #>> '{records,0,id}'
+$$;
+create temp table bare as select pg_temp.bare('{}') as id;
+select public.save_record(jsonb_build_object('request_id', gen_random_uuid(), 'id', id, 'version', 1, 'project', ''))
+  from bare;
+select pg_temp.bare('{"name":"Garden"}');
+select ok((select x.project_id is null and x.project_by_owner from public.records x, bare where x.id = bare.id),
+  'no import places a record the owner left in none');
 
 select * from finish();
 rollback;
