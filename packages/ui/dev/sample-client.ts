@@ -82,6 +82,9 @@ function handlers(
 				},
 			];
 	let settings = { openAtLogin: true, searchShortcut: null };
+	let count = 0;
+	/** An id no sample row has. */
+	const invented = () => `f${(++count).toString(16).padStart(11, "0")}`;
 	/** Applies a change and tells the screens, as the app would. */
 	const saved = (change: () => void) => {
 		change();
@@ -193,30 +196,40 @@ function handlers(
 			return { note };
 		},
 		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
-		"memories.save": ({ id, version, statement, kind }) => {
-			if (!id) {
-				const like = memories[0] as (typeof memories)[number];
-				const made = {
-					...structuredClone(like),
-					id: `mem_${"f".repeat(11)}${memories.length % 10}` as typeof like.id,
-					kind,
-					statement,
-					status: "active" as const,
-					about: null,
-					project_id: null,
-					applies_when: null,
-					version: 1,
-					evidence: [],
-					history: [],
-				};
-				memories.unshift(made);
-				const { evidence: _, history: __, ...memory } = made;
-				emit("data.changed", {});
-				return { memory };
+		"memories.save": ({ id, version, kind, statement, ...rest }) => {
+			const fields = {
+				kind,
+				statement,
+				about: rest.about ?? null,
+				project_id: rest.project ?? null,
+				applies_when: rest.appliesWhen ?? null,
+			};
+			if (id) {
+				if (find(id).version !== version)
+					throw new Error("It changed since you opened it.");
+				return change(id, fields);
 			}
-			if (find(id).version !== version)
-				throw new Error("It changed since you opened it.");
-			return change(id, { statement, kind });
+			const times = prepare({
+				created_at: "2026-03-06T09:00:00Z",
+				updated_at: "2026-03-06T09:00:00Z",
+			});
+			const made = {
+				...fields,
+				id: `mem_${invented()}` as (typeof memories)[number]["id"],
+				status: "active" as const,
+				basis: "entered" as const,
+				valid_from: null,
+				valid_until: null,
+				written_by: "owner",
+				version: 1,
+				...times,
+				evidence: [],
+				history: [],
+			};
+			memories.unshift(made);
+			emit("data.changed", {});
+			const { evidence: _, history: __, ...memory } = made;
+			return { memory };
 		},
 		"memories.forget": ({ id }) =>
 			saved(() => {
@@ -225,7 +238,7 @@ function handlers(
 		"notes.save": ({ id, version, title, body }) => {
 			if (!id) {
 				const made = {
-					id: `note_${"f".repeat(12)}` as (typeof notes)[number]["id"],
+					id: `note_${invented()}` as (typeof notes)[number]["id"],
 					kind: "note" as const,
 					title,
 					body,

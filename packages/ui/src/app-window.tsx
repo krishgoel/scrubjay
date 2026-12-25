@@ -171,8 +171,8 @@ export function AppWindow({
 	const startMemory = () => newMemory[1](newMemory[0] ?? BLANK);
 	const startNote = () => newNote[1](newNote[0] ?? { title: "", body: "" });
 	/** What was just made opens, unless they have gone elsewhere. */
-	const made = (next: Route) => {
-		if (latest.current.view === next.view) open(next);
+	const made = (section: Route["view"], next: Route) => {
+		if (latest.current.view === section) open(next);
 	};
 	const nav = (
 		to: Route,
@@ -339,7 +339,7 @@ export function AppWindow({
 								client={client}
 								draft={newNote}
 								onClose={() => add.current?.focus()}
-								onMade={(id) => made({ view: "note", id })}
+								onMade={(id) => made("notes", { view: "note", id })}
 							/>
 						) : list.view === "memory" && newMemory[0] ? (
 							<NewMemory
@@ -347,7 +347,7 @@ export function AppWindow({
 								projects={projects.data?.projects ?? []}
 								draft={newMemory}
 								onClose={() => add.current?.focus()}
-								onMade={(id) => made({ view: "memory", id })}
+								onMade={(id) => made("memory", { view: "memory", id })}
 							/>
 						) : list.view === "notes" ? (
 							<NoteList client={client} onOpen={open} />
