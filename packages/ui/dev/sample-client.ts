@@ -219,7 +219,6 @@ function handlers(
 				status: "active" as const,
 				basis: "entered" as const,
 				valid_from: null,
-				valid_until: null,
 				written_by: "owner",
 				version: 1,
 				...times,
