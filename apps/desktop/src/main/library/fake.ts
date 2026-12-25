@@ -35,6 +35,7 @@ function test(row: Row, name: string, filter: string): boolean {
 	if (op === "is" && raw === "null") return value === null;
 	const wanted = typeof value === "number" ? Number(raw) : raw;
 	if (op === "eq") return value === wanted;
+	if (op === "neq") return value !== wanted;
 	if (op === "gt") return compare(value, wanted) > 0;
 	if (op === "lt") return compare(value, wanted) < 0;
 	if (op === "in")

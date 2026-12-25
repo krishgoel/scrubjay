@@ -154,8 +154,8 @@ const tables = (): Tables => ({
 	],
 });
 
-function app(maxRows?: number) {
-	const fake = fakePostgrest(tables(), maxRows);
+function app(maxRows?: number, data = tables()) {
+	const fake = fakePostgrest(data, maxRows);
 	const library = database(fake.send);
 	const bridge = createBridge({
 		handlers: reads(library),
@@ -300,6 +300,18 @@ test("a chat whose later half was imported first reads in time order", async () 
 	}
 });
 
+test("the notes list holds only notes that stand alone", async () => {
+	const data = tables();
+	data.notes?.push(
+		note(5, { record_id: null }),
+		note(6, { record_id: null, kind: "summary" }),
+	);
+	const { get } = app(undefined, data);
+	const { notes } = await get("notes.list", {});
+	// Not the summary, nor notes 1 and 3, which belong to a meeting.
+	expect(notes.map((n) => `${n.id}`)).toEqual([id("note", 5), id("note", 4)]);
+});
+
 test("notes hide replaced ones, and daily notes come by day", async () => {
 	const { get, ask } = app();
 	const daily = await get("notes.list", { kind: "daily" });
@@ -406,7 +418,7 @@ test("a row that isn't as expected is left out, not the whole list", async () =>
 	all.memories?.push({ ...memory(5), statement: "" });
 	all.runs?.push({ ...all.runs[0], id: id("run", 2), started_at: far });
 	// Beside the meeting and in the histories too.
-	all.notes?.push(note(5, { title: "" }));
+	all.notes?.push(note(5, { title: "", record_id: null }));
 	all.memories?.push({ ...memory(6), statement: "x".repeat(301) });
 	all.memory_evidence?.push(evidence(5, 6, 2), {
 		...evidence(6, 1, 2),
@@ -448,7 +460,7 @@ test("a row that isn't as expected is left out, not the whole list", async () =>
 	expect(first.nextCursor).toBeNull();
 	expect((await get("projects.list", {})).projects).toHaveLength(1);
 	expect((await get("memories.list", {})).memories).toHaveLength(4);
-	expect((await get("notes.list", {})).notes).toHaveLength(3);
+	expect((await get("notes.list", {})).notes).toHaveLength(1);
 	const beside = (await get("record.get", { id: id("rec", 1) })) as unknown as {
 		record: { parts: unknown[] };
 		notes: unknown[];
