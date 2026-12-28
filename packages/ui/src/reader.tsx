@@ -80,11 +80,11 @@ function called(speaker: string, record: Found["record"]) {
 	return speaker === "assistant" ? SOURCE_NAMES[record.source] : speaker;
 }
 
-/** Kept on this Mac, for every transcript. */
 /** Only what ChatGPT itself wrote carries its layout tags. */
 export const drawsTags = (source: string, speaker: string) =>
 	source === "chatgpt" && speaker === "assistant";
 
+/** Kept on this Mac, for every transcript. */
 const SPEAKERS = "speakers";
 
 /** The parts, each with a colour where its speaker starts talking. */

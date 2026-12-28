@@ -158,3 +158,9 @@ test("a link's words lose a tag that never closed", () => {
 	const html = render('<Link href="https://a.example"><text>here</Link>');
 	expect(words(html)).not.toContain("<text>");
 });
+
+test("a row with no leading pipe stays in its table", () => {
+	const html = render("a | b\n--|--\n<card>Kite</card> | flies");
+	expect(html.match(/<tr/g)).toHaveLength(2);
+	expect(html).toMatch(/flies<\/td>/);
+});

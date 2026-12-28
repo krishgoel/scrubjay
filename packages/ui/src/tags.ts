@@ -403,7 +403,7 @@ export function parse(text: string, say = literal): Node[] | null {
 			!["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"].includes(
 				name,
 			) &&
-			text.slice(text.lastIndexOf("\n", start) + 1, start).includes("|")
+			/^[^\n]*\|/.test(text.slice(text.lastIndexOf("\n", start) + 1))
 		)
 			continue;
 		if (++tags > MAX_TAGS) return null;
