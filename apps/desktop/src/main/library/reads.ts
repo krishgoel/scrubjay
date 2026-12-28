@@ -1,4 +1,5 @@
 import {
+	activityEntry,
 	evidence as evidenceShape,
 	formatPartId,
 	memoryId,
@@ -263,6 +264,17 @@ export function reads(library: Library): Handlers {
 				},
 				notes: usable("note", noteShape, notes.sort(newestFirst)),
 				memories: usable("memory", memoryShape, [...memories.values()]),
+			};
+		},
+		"activity.list": async (input) => {
+			// The database pages it, and checks the cursor it made.
+			const found = (await library.call("activity", { input })) as {
+				entries: unknown[];
+				next_cursor: string | null;
+			};
+			return {
+				entries: usable("activity", activityEntry, found.entries),
+				nextCursor: found.next_cursor,
 			};
 		},
 		"search.query": async (input) => {

@@ -10,8 +10,9 @@ import {
 	memoryVersion,
 	statement,
 	version,
+	writtenBy,
 } from "./memory.ts";
-import { note, noteKind, noteVersion } from "./notes.ts";
+import { note, noteKind, noteTitle, noteVersion } from "./notes.ts";
 import {
 	httpUrl,
 	pageCursor,
@@ -58,6 +59,45 @@ export const run = z.strictObject({
 	startedAt: timestamp,
 	finishedAt: timestamp.nullable(),
 });
+/**
+ * A meeting or chat when it happened, or a change to a memory or a note. `by`
+ * is as `written_by`; a change carries the statement or title of today.
+ */
+export const activityEntry = z.discriminatedUnion("type", [
+	record
+		.pick({
+			kind: true,
+			title: true,
+			source: true,
+			started_at: true,
+			ended_at: true,
+		})
+		.extend({ type: z.literal("record"), at: timestamp, id: recordId }),
+	z.strictObject({
+		type: z.literal("memory"),
+		at: timestamp,
+		id: memoryId,
+		statement,
+		what: z.enum([
+			"added",
+			"edited",
+			"suggested",
+			"approved",
+			"withdrawn",
+			"restored",
+		]),
+		by: writtenBy,
+	}),
+	z.strictObject({
+		type: z.literal("note"),
+		at: timestamp,
+		id: noteId,
+		title: noteTitle,
+		what: z.enum(["added", "edited"]),
+		by: writtenBy,
+		record_id: recordId.nullable(),
+	}),
+]);
 const memoryFull = z.strictObject({
 	memory: memory.extend({
 		evidence: z.array(evidence),
@@ -117,6 +157,10 @@ export const desktopContract = {
 			notes: z.array(note),
 			memories: z.array(memory),
 		}),
+	),
+	"activity.list": call(
+		z.strictObject({ cursor, project: projectId.optional() }),
+		z.strictObject({ entries: z.array(activityEntry), nextCursor }),
 	),
 	"search.query": call(tools.search.input, tools.search.output),
 	"notes.list": call(

@@ -569,3 +569,25 @@ test("a history that can't be read isn't shown as an empty one", async () => {
 		).toEqual({ ok: false, error: "Couldn't reach your library." });
 	}
 });
+
+test("activity passes the database's page on, without rows core can't show", async () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	const { get, state } = app();
+	const entry = {
+		type: "memory",
+		at: at(1),
+		id: id("mem", 1),
+		statement: "The gate is blue",
+		what: "added",
+		by: "owner",
+	};
+	state.rpc.activity = {
+		entries: [entry, { ...entry, what: "shredded" }],
+		next_cursor: "later",
+	};
+	expect(await get("activity.list", {})).toEqual({
+		entries: [entry],
+		nextCursor: "later",
+	} as never);
+	log.mockRestore();
+});
