@@ -22,7 +22,10 @@ const Part = memo(function Part({
 	part,
 	name,
 	colour,
+	layout,
 }: {
+	/** ChatGPT's own answers carry its layout tags. */
+	layout: boolean;
 	part: RecordPart;
 	name: string;
 	/** Set where the speaker changes, which is where the name is written. */
@@ -44,7 +47,7 @@ const Part = memo(function Part({
 			)}
 			{/* Room at the right for the time, which shows on hover. */}
 			<div className={colour ? "reading" : "reading pr-20"}>
-				<SafeMarkdown text={part.text} />
+				<SafeMarkdown text={part.text} layout={layout} />
 			</div>
 			{!colour && time && (
 				<span className="absolute top-1.5 right-3 text-[12px] text-tertiary tabular-nums opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
@@ -76,6 +79,10 @@ function called(speaker: string, record: Found["record"]) {
 	if (speaker === "user") return "You";
 	return speaker === "assistant" ? SOURCE_NAMES[record.source] : speaker;
 }
+
+/** Only what ChatGPT itself wrote carries its layout tags. */
+export const drawsTags = (source: string, speaker: string) =>
+	source === "chatgpt" && speaker === "assistant";
 
 /** Kept on this Mac, for every transcript. */
 const SPEAKERS = "speakers";
@@ -371,6 +378,7 @@ function Opened({
 								<Part
 									part={part}
 									name={called(part.speaker, record)}
+									layout={drawsTags(record.source, part.speaker)}
 									// A chat's two sides are always told apart.
 									colour={named || !meeting ? colour : undefined}
 								/>
