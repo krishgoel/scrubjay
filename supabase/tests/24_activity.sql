@@ -1,7 +1,7 @@
 -- The app's Activity list: who may read it, what is an entry, and pages that neither skip nor repeat.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(23);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -139,6 +139,36 @@ set local role authenticated;
 select is(pg_temp.said(jsonb_build_object('entries',
   jsonb_path_query_array(pg_temp.page() -> 'entries', '$[*] ? (@.type == "memory")'))), 'mem_000000000001 withdrawn owner',
   'one entry at the boundary');
+
+-- An approved withdrawal says so.
+reset role;
+delete from public.operations;
+insert into public.memory_versions (memory_id, version, kind, statement, basis, status, written_by)
+  select id, 5, kind, statement, basis, 'withdrawn', 'owner' from public.memories where id = 'mem_000000000002';
+select pg_temp.op('2030-05-01T10:00Z', 'mem_000000000002', 'approve', 5);
+set local role authenticated;
+select is(pg_temp.said(jsonb_build_object('entries',
+  jsonb_path_query_array(pg_temp.page() -> 'entries', '$[*] ? (@.type == "memory")'))), 'mem_000000000002 withdrawn owner',
+  'an approval that leaves it withdrawn');
+
+-- What was undone is not listed, and undoing between two pages moves nothing: each run's changes are its own.
+reset role;
+delete from public.operations;
+delete from public.records;
+delete from public.notes;
+insert into public.runs (id, actor) values ('run_000000000002', 'c1');
+select pg_temp.op('2030-06-01T10:00Z', 'mem_000000000001', 'replace', 2, 'c1', 'run_000000000001');
+select pg_temp.op('2030-06-01T10:05Z', 'mem_000000000001', 'replace', 3, 'c1', 'run_000000000002');
+select pg_temp.op('2030-06-01T10:03Z', 'mem_000000000002', 'approve', 2);
+set local role authenticated;
+create temp table first as select public.activity('{"limit":1}') as page;
+reset role;
+update public.operations set undone_at = now() where run_id = 'run_000000000001';
+set local role authenticated;
+select is(pg_temp.said(page) || ' | ' || pg_temp.said(public.activity(jsonb_build_object('cursor', page ->> 'next_cursor'))),
+  'mem_000000000001 edited routine | mem_000000000002 approved owner', 'nothing skipped or repeated') from first;
+select is(pg_temp.said(pg_temp.page()), 'mem_000000000001 edited routine, mem_000000000002 approved owner',
+  'and the undone change is gone');
 
 select * from finish();
 rollback;

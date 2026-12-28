@@ -5,7 +5,8 @@ create index operations_recent_idx on public.operations (owner_id, created_at de
 create index operations_target_idx on public.operations (target_id, created_at, id);
 
 -- App only. Quick changes to one thing by one writer are one entry, dated by the first of them, so later ones
--- never move it between pages. A cursor is the time and key of the last entry given.
+-- never move it between pages. Each routine run's are its own, as an undo takes back a run's together.
+-- What was undone is left out. A cursor is the time and key of the last entry given.
 create function public.activity(input jsonb) returns jsonb
 language plpgsql stable security definer set search_path = ''
 as $$
@@ -40,20 +41,21 @@ begin
     order by r.started_at desc, r.id collate "C" desc limit wanted + 1
   ), changes as (
     select o.created_at as at, ('op_' || lpad(o.id::text, 19, '0')) collate "C" as key, o.id, o.target_type,
-      o.target_id, case when o.run_id is null then o.actor else 'routine' end as writer, m.statement, n.title,
+      o.target_id, o.run_id, case when o.run_id is null then o.actor else 'routine' end as writer, m.statement, n.title,
       n.record_id
     from public.operations o
     left join public.memories m on o.target_type = 'memory' and m.id = o.target_id and m.owner_id = owner
     left join public.notes n on o.target_type = 'note' and n.id = o.target_id and n.owner_id = owner
       and n.kind <> 'summary' and n.superseded_at is null
     left join public.records r on r.id = n.record_id
-    where o.owner_id = owner and o.action = any (actions) and (m.id is not null or n.id is not null)
+    where o.owner_id = owner and o.action = any (actions) and o.undone_at is null and (m.id is not null or n.id is not null)
       and (project is null or coalesce(m.project_id, n.project_id, r.project_id) = project)
       and o.created_at <= cursor_at
       and (o.created_at, ('op_' || lpad(o.id::text, 19, '0')) collate "C") < (cursor_at, cursor_key)
       -- Only the first of a group: nothing by this writer on this thing in the ten minutes before.
       and not exists (select 1 from public.operations p where p.target_id = o.target_id and p.owner_id = owner
-        and p.action = any (actions) and p.created_at >= o.created_at - interval '10 minutes'
+        and p.action = any (actions) and p.undone_at is null and p.run_id is not distinct from o.run_id
+        and p.created_at >= o.created_at - interval '10 minutes'
         and (p.created_at, p.id) < (o.created_at, o.id)
         and case when p.run_id is null then p.actor else 'routine' end
           = case when o.run_id is null then o.actor else 'routine' end)
@@ -77,7 +79,8 @@ begin
               when g.action in ('remember', 'write_note') and g.from_version is null then
                 case when v.status = 'proposed' then 'suggested' else 'added' end
               when g.action in ('replace', 'write_note') then 'edited'
-              when g.action = 'withdraw' then 'withdrawn'
+              -- An approved withdrawal is a withdrawal.
+              when g.action = 'withdraw' or (g.action = 'approve' and v.status = 'withdrawn') then 'withdrawn'
               when g.action = 'restore' then 'restored'
               when g.action = 'approve' then 'approved'
               else case when v.status = 'proposed' then 'suggested' else 'added' end end as did
@@ -88,6 +91,7 @@ begin
                 p.created_at - lag(p.created_at) over (order by p.created_at, p.id) > interval '10 minutes' as gap
               from public.operations p
               where p.owner_id = owner and p.target_id = c.target_id and p.action = any (actions)
+                and p.undone_at is null and p.run_id is not distinct from c.run_id
                 and (p.created_at, p.id) >= (c.at, c.id)
                 and case when p.run_id is null then p.actor else 'routine' end = c.writer
             ) o
