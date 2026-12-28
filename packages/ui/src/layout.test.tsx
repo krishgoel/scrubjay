@@ -178,3 +178,18 @@ test("a word against a tag stays a word", () => {
 	const html = render("<Entity>see<text>Ada</text></Entity>");
 	expect(words(html)).toContain("see Ada");
 });
+
+test("a list beside a card keeps its shape", () => {
+	const html = render("- Parent\n\n    - Child\n\n      <card>deep</card>");
+	expect(html.match(/<ul>/g)).toHaveLength(2);
+});
+
+test("an indented marker in a paragraph starts no list", () => {
+	const html = render("Steps:\n    1. first\n\n    <card>literal</card>");
+	expect(words(html)).toContain("&lt;card&gt;");
+});
+
+test("a sentence's full stop keeps the next tag's word apart", () => {
+	const html = render("<Entity>Dr.<text>Ada</text></Entity>");
+	expect(words(html)).toContain("Dr. Ada");
+});

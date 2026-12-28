@@ -85,11 +85,12 @@ function wordsOf(nodes: Node[]): string {
 					.filter(Boolean)
 					.join(" ")
 			: node;
-		// A tag's words don't run into the next, and punctuation stays put.
+		// A tag's words stand apart, except from punctuation that closes or opens.
 		const apart =
 			(element || tagged) &&
-			/[\p{L}\p{N}]$/u.test(all) &&
-			/^[\p{L}\p{N}]/u.test(words);
+			/\S$/.test(all) &&
+			!/[([]$/.test(all) &&
+			/^[^\s.,;:!?)\]]/.test(words);
 		all += apart ? ` ${words}` : words;
 		tagged = element;
 	}
@@ -134,7 +135,8 @@ function codeLines(text: string) {
 		else if (may && indent(line) >= listed + 4) found.add(at);
 		else {
 			const item = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
-			if (item) listed = item[0].length;
+			// Four spaces in, a marker starts a list only inside one.
+			if (item && (listed || indent(line) < 4)) listed = item[0].length;
 			else if (/^\S/.test(line)) listed = 0;
 			may = false;
 		}
@@ -267,7 +269,10 @@ const quiet = "text-[12px] text-tertiary";
 export function Layout({
 	nodes,
 	draw,
+	nested = false,
 }: {
+	/** Inside a tag, where the indent is the tag's and not markdown's. */
+	nested?: boolean;
 	nodes: Node[];
 	/** Markdown, as everywhere else. */
 	draw: (text: string) => React.ReactNode;
@@ -276,11 +281,13 @@ export function Layout({
 		// The list never changes, so its place in it is its name.
 		const key = index;
 		if (typeof node === "string") {
-			const said = dedent(node);
+			const said = nested
+				? dedent(node)
+				: node.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 			return said ? <div key={key}>{draw(said)}</div> : null;
 		}
 		const { name, attributes, children } = node;
-		const inner = <Layout nodes={children} draw={draw} />;
+		const inner = <Layout nodes={children} draw={draw} nested />;
 		const says = READABLE.flatMap((word) => attributes[word] || []);
 		const lines = says.map((said) => <div key={said}>{said}</div>);
 		const gap = pick(GAPS, attributes.gap) ?? "gap-2";
