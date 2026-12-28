@@ -148,3 +148,13 @@ test("pipes without a table leave the formatting alone", () => {
 	const text = `**b** ${"|".repeat(300)}\n${"line\n".repeat(100)}`;
 	expect(render(text)).toContain("<strong>b</strong>");
 });
+
+test("an indented card under a list item is still a card", () => {
+	const html = render("1. Open the menu\n\n    <card>Choose Dark</card>");
+	expect(words(html)).not.toContain("&lt;card");
+});
+
+test("an entity's separate words stay separate", () => {
+	const html = render("<Entity><text>Ada</text><text>Lovelace</text></Entity>");
+	expect(words(html)).toContain("Ada Lovelace");
+});

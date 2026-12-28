@@ -84,7 +84,7 @@ const wordsOf = (nodes: Node[]): string =>
 						.filter(Boolean)
 						.join(" "),
 		)
-		.join("");
+		.join(" ");
 
 /** What stands in a line of text for a tag that belongs inside one. */
 function inline({ name, attributes, children }: Element) {
@@ -103,6 +103,28 @@ function inline({ name, attributes, children }: Element) {
 	// Citations and icons point at things that aren't here.
 	const nothing = ["Cite", "MemoryCite", "FileCite", "icon"].includes(name);
 	return nothing ? "" : undefined;
+}
+
+/**
+ * Where the lines of indented code start. Under a list item the same indent is
+ * more of the item.
+ */
+function codeLines(text: string) {
+	const found = new Set<number>();
+	let at = 0;
+	let listed = false;
+	let may = true;
+	for (const line of text.split("\n")) {
+		if (!line.trim()) may = true;
+		else if (/^(?: {4}| *\t)/.test(line) && may && !listed) found.add(at);
+		else {
+			if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])\s/.test(line)) listed = true;
+			else if (/^\S/.test(line)) listed = false;
+			may = false;
+		}
+		at += line.length + 1;
+	}
+	return found;
 }
 
 /** The text as words and tags, or null if it nests too deep to draw. */
@@ -128,6 +150,7 @@ export function parse(text: string): Node[] | null {
 		for (const child of children) add(child);
 	};
 	const scan = new RegExp(NEXT);
+	const code = codeLines(text);
 	let done = 0;
 	for (let found = scan.exec(text); found; found = scan.exec(text)) {
 		const [whole, fence, ticks] = found;
@@ -144,12 +167,9 @@ export function parse(text: string): Node[] | null {
 			else if (fence) scan.lastIndex = text.length;
 			continue;
 		}
-		// Outside every tag, four spaces still make a line code.
-		const before = text.slice(
-			text.lastIndexOf("\n", found.index) + 1,
-			found.index,
-		);
-		if (!open.length && /^(?: {4}| *\t)/.test(before)) continue;
+		// Outside every tag, an indented block is code.
+		const line = text.lastIndexOf("\n", found.index) + 1;
+		if (!open.length && code.has(line)) continue;
 		TAG.lastIndex = found.index;
 		const tag = TAG.exec(text);
 		if (!tag) continue;
