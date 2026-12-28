@@ -16,6 +16,7 @@ const NAME = /[A-Za-z][\w-]*/y;
 const UNQUOTED = /[^\s"'{}<>/=]+/y;
 /** A string, ending on its own line. */
 const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
+const HOLDS = /\s*[<{]/y;
 const STRING_ALONE = /\{\s*(["'])((?:(?!\1)[^\\\n{}<])*)\1\s*\}/y;
 export const at = (pattern: RegExp, text: string, index: number) => {
 	pattern.lastIndex = index;
@@ -140,12 +141,11 @@ export function wordsIn(source: string, isCode = false): string[] {
 	const found: string[] = [];
 	const budget = { left: source.length * 8 };
 	/** Where we are: among words, or in code until its brace closes. */
-	const frames: ("words" | "code")[] = [isCode ? "code" : "words"];
+	const frames: ("words" | "code" | "fragment")[] = [isCode ? "code" : "words"];
 	let from = 0;
-	let fragments = 0;
 	const keep = (to: number) => {
 		const word = source.slice(from, to).trim();
-		if (frames.at(-1) === "words" && word) found.push(word);
+		if (frames.at(-1) !== "code" && word) found.push(word);
 	};
 	/** Up to where a quote is known not to close. */
 	const open: Record<string, number> = {};
@@ -155,11 +155,12 @@ export function wordsIn(source: string, isCode = false): string[] {
 		const i = next.index;
 		const code = frames.at(-1) === "code";
 		if (c === "<>" || c === "</>") {
-			// In code they hold words as a tag does. In a label they are signs.
-			if (c === "<>" ? !code : !fragments) continue;
+			// A fragment, in code or around tags, holds words as a tag does.
+			// Elsewhere these are signs in a label.
+			const opens = c === "<>" && (code || at(HOLDS, source, mark.lastIndex));
+			if (!opens && !(c === "</>" && frames.at(-1) === "fragment")) continue;
 			keep(i);
-			fragments += c === "<>" ? 1 : -1;
-			if (c === "<>") frames.push("words");
+			if (opens) frames.push("fragment");
 			else frames.pop();
 			from = mark.lastIndex;
 		} else if (c === "<") {

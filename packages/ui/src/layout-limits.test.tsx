@@ -182,3 +182,12 @@ test("an empty pair of signs in a label stays", () => {
 	const html = render("<svg><text>a <> b </> c</text></svg>");
 	expect(words(html)).toContain("a <> b </> c");
 });
+
+test.each([
+	"<svg>{<> </x> }</>kept</svg>",
+	"<svg><><text>kept</text></></svg>",
+])("a fragment, well made or not, loses no words: %s", (text) => {
+	const shown = words(render(text));
+	expect(shown).toContain("kept");
+	expect(shown).not.toContain("<> ·");
+});
