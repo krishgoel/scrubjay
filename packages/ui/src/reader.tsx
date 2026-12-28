@@ -47,7 +47,7 @@ const Part = memo(function Part({
 				<SafeMarkdown text={part.text} />
 			</div>
 			{!colour && time && (
-				<span className="invisible absolute top-1.5 right-3 text-[12px] text-tertiary tabular-nums group-hover:visible">
+				<span className="absolute top-1.5 right-3 text-[12px] text-tertiary tabular-nums opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
 					{time}
 				</span>
 			)}
