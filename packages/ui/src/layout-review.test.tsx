@@ -164,3 +164,10 @@ test("a row with no leading pipe stays in its table", () => {
 	expect(html.match(/<tr/g)).toHaveLength(2);
 	expect(html).toMatch(/flies<\/td>/);
 });
+
+test("a long row full of tags is looked at once", () => {
+	const row = `| ${"<box>".repeat(20_000)} |`;
+	const started = performance.now();
+	render(`| a |\n| - |\n${row}`);
+	expect(performance.now() - started).toBeLessThan(500);
+});

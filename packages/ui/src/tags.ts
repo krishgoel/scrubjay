@@ -57,6 +57,10 @@ const UNQUOTED = /[^\s"'{}<>/=]+/y;
 /** How code starts, as against braces that are only written. */
 const LOOKS_LIKE_CODE =
 	/\{\s*(?:\[|\(|["'`]|\/\*|[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\s*(?:\(|&&|\|\||\?)|[^{}]*=>)/y;
+/** Tags that stand in a line of text, and so cut nothing. */
+const IN_A_LINE = new Set([
+	...["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"],
+]);
 /** A line that starts a list item. */
 const ITEM = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m;
 
@@ -336,6 +340,18 @@ export function parse(text: string, say = literal): Node[] | null {
 		add(written);
 		for (const child of children) add(child);
 	};
+	/** Whether the line at a position has a pipe, looked up once a line. */
+	let lineEnd = -1;
+	let hasPipe = false;
+	const piped = (index: number) => {
+		if (index > lineEnd) {
+			const from = text.lastIndexOf("\n", index) + 1;
+			const to = text.indexOf("\n", index);
+			lineEnd = to < 0 ? text.length : to;
+			hasPipe = text.slice(from, lineEnd).includes("|");
+		}
+		return hasPipe;
+	};
 	let done = 0;
 	/**
 	 * The text before a tag. A tag cuts a list in two, and the rest of an item
@@ -398,14 +414,7 @@ export function parse(text: string, say = literal): Node[] | null {
 		if (!tag) continue;
 		const { closing, name, attributes, selfClosing } = tag;
 		// A block in a table's row would break the table apart.
-		if (
-			inTable(start) &&
-			!["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"].includes(
-				name,
-			) &&
-			/^[^\n]*\|/.test(text.slice(text.lastIndexOf("\n", start) + 1))
-		)
-			continue;
+		if (inTable(start) && !IN_A_LINE.has(name) && piped(start)) continue;
 		if (++tags > MAX_TAGS) return null;
 		const element = { name, attributes, children: [] as Node[] };
 		let { end } = tag;
