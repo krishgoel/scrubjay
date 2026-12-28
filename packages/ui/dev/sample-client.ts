@@ -342,7 +342,7 @@ function handlers(
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
-		"activity.list": () => {
+		"activity.list": ({ cursor }) => {
 			if (empty) return { entries: [], nextCursor: null };
 			const at = (time: string) => prepare({ at: time }).at;
 			const changed = [
@@ -384,7 +384,11 @@ function handlers(
 				}),
 			];
 			entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-			return { entries: entries.slice(0, PAGE), nextCursor: null };
+			const from = Number(cursor ?? 0);
+			return {
+				entries: entries.slice(from, from + PAGE),
+				nextCursor: from + PAGE < entries.length ? String(from + PAGE) : null,
+			};
 		},
 		"sources.list": () => ({ sources }),
 		"search.query": ({ query, limit }) => ({

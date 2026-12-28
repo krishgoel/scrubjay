@@ -1,4 +1,5 @@
 import type { DesktopOutput } from "@scrubjay/core";
+import { useEffect } from "react";
 import { type Client, useLoad } from "./client.ts";
 import {
 	dayKey,
@@ -24,7 +25,7 @@ const loadActivity = async (client: Client, cursor: string | undefined) => {
 const loadClients = (client: Client) => client.call("connect.list", {});
 
 /** What one entry is, what it says about itself, and where it leads. */
-function show(entry: Entry, names: Map<string, string>) {
+function show(entry: Entry, names: Map<string, string> | undefined) {
 	if (entry.type === "record") {
 		const meeting = entry.kind === "meeting";
 		return {
@@ -41,15 +42,16 @@ function show(entry: Entry, names: Map<string, string>) {
 		};
 	}
 	// A client's id means nothing to anyone, so it is never shown.
+	// Until the names are read, who did it is left out rather than guessed.
 	const by =
 		entry.by === "owner" || entry.by === "routine"
 			? writerName(entry.by)
-			: (names.get(entry.by) ?? "an AI");
+			: names && (names.get(entry.by) ?? "an AI");
 	const memory = entry.type === "memory";
 	return {
 		Icon: memory ? MemoryIcon : NoteIcon,
 		title: memory ? entry.statement : entry.title,
-		label: `${memory ? "Memory" : "Note"} ${entry.what} by ${by}`,
+		label: `${memory ? "Memory" : "Note"} ${entry.what}${by ? ` by ${by}` : ""}`,
 		// A meeting's note is read on its meeting.
 		to: (memory
 			? { view: "memory", id: entry.id }
@@ -81,23 +83,30 @@ export function Activity({
 }) {
 	const pages = usePages(client, loadActivity);
 	const connected = useLoad(client, loadClients);
+	// A page can hold nothing this app can show while older ones remain.
+	const hollow = pages.items?.length === 0 && pages.hasMore && !pages.failed;
+	const { more } = pages;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `items` moving asks again.
+	useEffect(() => {
+		if (hollow) more();
+	}, [hollow, more, pages.items]);
 	if (pages.failed && !pages.items?.length)
 		return (
 			<ListNotice onRetry={pages.retry}>
 				Couldn't load your activity.
 			</ListNotice>
 		);
-	if (!pages.items || (!connected.data && !connected.failed))
-		return <ListNotice>Loading…</ListNotice>;
+	if (!pages.items || hollow) return <ListNotice>Loading…</ListNotice>;
 	if (pages.items.length === 0)
 		return (
 			<ListNotice>
 				Nothing here yet. Meetings, chats and memories appear as they arrive.
 			</ListNotice>
 		);
-	const names = new Map(
-		connected.data?.clients.map((c) => [c.clientId, c.name]),
-	);
+	const names =
+		connected.data || connected.failed
+			? new Map(connected.data?.clients.map((c) => [c.clientId, c.name]))
+			: undefined;
 	return (
 		<>
 			{pages.failed && (
