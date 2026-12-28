@@ -1,4 +1,7 @@
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
 import Markdown, { type Components, type Options } from "react-markdown";
+import { Layout, parse } from "./layout.tsx";
 
 /** The parser's time grows with the square of some inputs, so longer text stays plain. */
 const MAX_FORMATTED = 20_000;
@@ -15,6 +18,12 @@ const MAX_IMAGES = 100;
 const DEEPLY_INDENTED = /^\uFEFF?(?:[ \t]*>)*[ \t]{100}/m;
 /** Twenty quote or list markers on one line stall the parser at any length. */
 const DEEPLY_NESTED = /^\uFEFF?(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){20}/m;
+
+/**
+ * Every row of a table is drawn as wide as its widest, so a wide header over
+ * many lines makes far more cells than it has characters.
+ */
+const MAX_CELLS = 20_000;
 
 /** Deeper trees than this overflow the stack while being drawn. */
 const MAX_DEPTH = 100;
@@ -73,6 +82,11 @@ export function ExternalLink({
 }
 
 const components: Components = {
+	table: ({ children }) => (
+		<div className="overflow-x-auto">
+			<table>{children}</table>
+		</div>
+	),
 	a: ({ href, children }) => (
 		<ExternalLink href={href ?? ""}>{children}</ExternalLink>
 	),
@@ -100,6 +114,7 @@ interface Node {
 	lang?: string | null;
 	meta?: string | null;
 	value?: string;
+	align?: (string | null)[];
 	children?: Node[];
 }
 
@@ -110,15 +125,38 @@ function showFenceText(node: Node, depth = 0) {
 		node.value = `${node.lang} ${node.meta}\n${node.value}`;
 		node.lang = null;
 	}
+	// Cells past the header's last column would not be drawn.
+	if (node.type === "table") {
+		const widest = Math.max(
+			...(node.children ?? []).map((row) => row.children?.length ?? 0),
+		);
+		node.align = Array.from(
+			{ length: widest },
+			(_, i) => node.align?.[i] ?? null,
+		);
+	}
 	for (const child of node.children ?? []) showFenceText(child, depth + 1);
 }
 
 /** Markdown hides some of what was written. This keeps it all on screen. */
 function keepEverything(this: unknown) {
 	// A line like `[Ana]: yes` would be taken as a link definition and vanish.
-	const data = (this as { data(): { micromarkExtensions?: unknown[] } }).data();
+	const data = (
+		this as {
+			data(): {
+				micromarkExtensions?: unknown[];
+				fromMarkdownExtensions?: unknown[];
+			};
+		}
+	).data();
 	data.micromarkExtensions ??= [];
-	data.micromarkExtensions.push({ disable: { null: ["definition"] } });
+	// Tables alone: the rest of GitHub's additions can hide what was written.
+	data.micromarkExtensions.push(
+		{ disable: { null: ["definition"] } },
+		gfmTable(),
+	);
+	data.fromMarkdownExtensions ??= [];
+	data.fromMarkdownExtensions.push(gfmTableFromMarkdown());
 	return (tree: Node) => showFenceText(tree);
 }
 
@@ -129,6 +167,13 @@ const options: Options = {
 	urlTransform: (url) => url,
 };
 
+function fewCells(text: string) {
+	const lines = text.split(/\r\n?|\n/);
+	let widest = 0;
+	for (const line of lines) widest = Math.max(widest, line.split("|").length);
+	return widest * lines.length <= MAX_CELLS;
+}
+
 const quickToParse = (text: string) =>
 	text.length <= MAX_FORMATTED &&
 	!DEEPLY_NESTED.test(text) &&
@@ -136,20 +181,38 @@ const quickToParse = (text: string) =>
 	!DEEPLY_INDENTED.test(text.replaceAll("\t", "    ")) &&
 	(text.match(/\*+|_+/g)?.length ?? 0) <= MAX_EMPHASIS_RUNS &&
 	(text.match(/!\[/g)?.length ?? 0) <= MAX_IMAGES &&
+	fewCells(text) &&
 	text.split(/\r\n?|\n/).length <= MAX_LINES;
 
 const plain = (text: string) => <p className="whitespace-pre-wrap">{text}</p>;
 
-/** Markdown from anywhere. Raw HTML is shown as text, never parsed. */
-export function SafeMarkdown({ text }: { text: string }) {
-	let body = plain(text);
+function markdown(text: string) {
+	try {
+		// Called directly (it uses no hooks) so that a failure is caught here.
+		return Markdown({ ...options, children: text });
+	} catch {
+		// Nested too deeply to draw.
+		return plain(text);
+	}
+}
+
+/**
+ * Markdown from anywhere. Raw HTML is shown as text, never parsed. `layout` also
+ * draws ChatGPT's own tags.
+ */
+export function SafeMarkdown({
+	text,
+	layout = false,
+}: {
+	text: string;
+	layout?: boolean;
+}) {
+	let body: React.ReactNode = plain(text);
 	if (quickToParse(text)) {
-		try {
-			// Called directly (it uses no hooks) so that a failure is caught here.
-			body = Markdown({ ...options, children: text });
-		} catch {
-			// Nested too deeply to draw. `body` stays plain.
-		}
+		const nodes = layout ? parse(text) : [text];
+		if (nodes?.length === 1 && typeof nodes[0] === "string")
+			body = markdown(nodes[0]);
+		else if (nodes) body = <Layout nodes={nodes} draw={markdown} />;
 	}
 	return <div className="markdown selectable break-words">{body}</div>;
 }

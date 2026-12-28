@@ -431,6 +431,22 @@ body {
 		padding-left: 1.25em;
 	}
 
+	.markdown table {
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.markdown :is(th, td) {
+		border-bottom: 1px solid var(--line);
+		padding: 0.3em 1.25em 0.3em 0;
+		text-align: left;
+		vertical-align: top;
+	}
+
+	.markdown th {
+		font-weight: 500;
+	}
+
 	.markdown blockquote {
 		border-left: 2px solid var(--line);
 		padding-left: 0.75em;

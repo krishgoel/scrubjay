@@ -22,8 +22,11 @@ const Part = memo(function Part({
 	part,
 	colour,
 	named,
+	layout,
 }: {
 	named: boolean;
+	/** ChatGPT's own answers carry its layout tags. */
+	layout: boolean;
 	part: RecordPart;
 	/** Set where the speaker changes, which is where the name is written. */
 	colour: number | undefined;
@@ -47,7 +50,7 @@ const Part = memo(function Part({
 					</p>
 				)}
 				<div className="reading">
-					<SafeMarkdown text={part.text} />
+					<SafeMarkdown text={part.text} layout={layout} />
 				</div>
 			</div>
 		</div>
@@ -366,6 +369,10 @@ function Opened({
 										part={part}
 										colour={shown ? colour : undefined}
 										named={shown}
+										layout={
+											record.source === "chatgpt" &&
+											part.speaker === "assistant"
+										}
 									/>
 								);
 							}}
