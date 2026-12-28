@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity } from "./activity.tsx";
 import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
@@ -293,19 +294,22 @@ export function AppWindow({
 			<main className="@container flex min-w-0 flex-1 flex-col">
 				{/* Nothing but the way back, and somewhere to drag the window by. */}
 				<header
-					className={`drag flex h-10 shrink-0 items-center border-b pl-6 ${covered && scrolled ? "border-line" : "border-transparent"}`}
+					className={`drag page-gutter flex h-10 shrink-0 items-center overflow-hidden border-b ${covered && scrolled ? "border-line" : "border-transparent"}`}
 				>
 					{!query.trim() && (isPage(route) || inSettings(route)) && (
-						<button
-							type="button"
-							className="button button-ghost -ml-1 pl-1.5"
-							onClick={() =>
-								isPage(route) ? onRoute(list) : open({ view: "settings" })
-							}
-						>
-							<BackIcon />
-							{isPage(route) ? title : "Settings"}
-						</button>
+						<div className="column w-full px-3">
+							{/* The chevron hangs, so the word starts on the page's edge. */}
+							<button
+								type="button"
+								className="button button-ghost -ml-7 pl-1.5"
+								onClick={() =>
+									isPage(route) ? onRoute(list) : open({ view: "settings" })
+								}
+							>
+								<BackIcon />
+								{isPage(route) ? title : "Settings"}
+							</button>
+						</div>
 					)}
 				</header>
 				<div className="relative min-h-0 flex-1">
@@ -395,6 +399,8 @@ export function AppWindow({
 								onOpen={open}
 								onAdd={start}
 							/>
+						) : list.view === "today" ? (
+							<Activity client={client} now={now} onOpen={open} />
 						) : (
 							<Timeline
 								client={client}
@@ -407,7 +413,6 @@ export function AppWindow({
 												: undefined,
 									project: list.view === "project" ? list.id : undefined,
 								}}
-								daily={list.view === "today"}
 								now={now}
 								onOpen={open}
 							/>

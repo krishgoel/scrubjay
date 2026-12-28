@@ -149,20 +149,19 @@ body {
 
 /*
  * The side room of every column in the window. A scrollbar's place is kept on
- * both sides, so titles and rows line up whether or not a column scrolls.
+ * the right only, so the left edge is the same with or without one.
  */
 @utility page-gutter {
-	padding-inline: --spacing(6);
-	scrollbar-gutter: stable both-edges;
+	padding-inline: --spacing(5);
+	scrollbar-gutter: stable;
 }
 
 /*
- * The one column every page is written in. It is placed by the width of the
- * whole page area, so something beside it never moves its left edge.
+ * The one column every page is written in, never centred. With the gutter and a
+ * row's own padding, everything starts 32px from the sidebar.
  */
 @utility column {
 	max-width: 712px;
-	margin-inline-start: max(0px, calc((100cqw - 760px) / 2));
 }
 
 @layer components {
@@ -262,7 +261,9 @@ body {
 		color: var(--secondary);
 	}
 
+	/* Wider than the column by a row's padding, so its text is on the edge. */
 	.grouped {
+		margin-inline: -0.875rem;
 		border-radius: 0.6rem;
 		background: var(--surface);
 	}
@@ -391,6 +392,11 @@ body {
 
 	.column.px-3 .notice {
 		padding-inline: 0;
+	}
+
+	/* Every page's content starts the same way below its header. */
+	li[data-index="0"] > .label {
+		padding-top: 1rem;
 	}
 
 	/* A place in the sidebar. */

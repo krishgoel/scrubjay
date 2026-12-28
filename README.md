@@ -18,3 +18,7 @@ To install on your Mac: copy `apps/desktop/.env.example` to `apps/desktop/.env` 
 To build an app to give to others, run `bun run --filter @scrubjay/desktop package -- --public`: it carries no project, and asks each person for their own ([supabase/README.md](supabase/README.md)).
 Quit Scrubjay if it is running, drag `apps/desktop/dist/Scrubjay.app` into Applications and open it.
 It is signed only for this Mac, so after each rebuild macOS asks for your login password to open "Scrubjay Safe Storage": choose Always Allow.
+
+## License
+
+[MIT](LICENSE)
