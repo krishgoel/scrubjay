@@ -219,7 +219,10 @@ export function reads(library: Library): Handlers {
 		},
 		"record.get": async ({ id }) => {
 			const [record, parts, notes, proof] = await Promise.all([
-				one("records", { select: RECORD, id: `eq.${id}` }),
+				one("records", {
+					select: `${RECORD},version,imported_title,project_by_owner`,
+					id: `eq.${id}`,
+				}),
 				all("parts", {
 					select: `position,${PART}`,
 					record_id: `eq.${id}`,
@@ -287,7 +290,17 @@ export function reads(library: Library): Handlers {
 		"notes.list": async ({ cursor, kind, project }) => {
 			const { rows, nextCursor } = await list(
 				"notes",
-				{ ...current, select: NOTE, ...only({ kind, project_id: project }) },
+				{
+					...current,
+					select: NOTE,
+					...only({ kind, project_id: project }),
+					// With no kind asked for, this is the Notes list: what belongs to a
+					// meeting or chat is shown with it instead.
+					...(kind === undefined && {
+						kind: "neq.summary",
+						record_id: "is.null",
+					}),
+				},
 				cursor,
 				kind === "daily"
 					? { tag: "daily", column: "day", value: when, id: noteId }

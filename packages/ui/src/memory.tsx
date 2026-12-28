@@ -10,8 +10,14 @@ import { type Client, useLoad } from "./client.ts";
 import { EditForm, useDraft } from "./editor.tsx";
 import { memoryEdit, unlessDeclined } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
+import {
+	MemoryFields,
+	type MemoryText,
+	textFrom,
+	textOf,
+} from "./memory-fields.tsx";
 import { usePages } from "./pages.ts";
-import { Menu, Notice, Page, Row } from "./parts.tsx";
+import { ListNotice, Menu, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { useAction } from "./use-action.ts";
 import { VirtualList } from "./virtual-list.tsx";
@@ -56,25 +62,29 @@ export function MemoryList({
 	client,
 	projects,
 	onOpen,
+	onAdd,
 }: {
 	client: Client;
 	projects: Project[];
 	onOpen: (route: Route) => void;
+	onAdd: () => void;
 }) {
 	const pages = usePages(client, loadMemories);
 	if (pages.failed && !pages.items?.length)
-		return <Notice onRetry={pages.retry}>Couldn't load memories.</Notice>;
-	if (!pages.items) return <Notice>Loading…</Notice>;
+		return (
+			<ListNotice onRetry={pages.retry}>Couldn't load memories.</ListNotice>
+		);
+	if (!pages.items) return <ListNotice>Loading…</ListNotice>;
 	if (pages.items.length === 0)
 		return (
-			<Notice>
+			<ListNotice onAdd={onAdd}>
 				Nothing remembered yet. What your AI learns about you appears here.
-			</Notice>
+			</ListNotice>
 		);
 	return (
 		<>
 			{pages.failed && (
-				<Notice onRetry={pages.retry}>Couldn't load more.</Notice>
+				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
 			)}
 			<VirtualList
 				label="Memories"
@@ -106,7 +116,9 @@ export function MemoryPage({
 	now,
 	onOpen,
 	onForgotten,
+	projects,
 }: {
+	projects: Project[];
 	client: Client;
 	id: MemoryId;
 	now: Date;
@@ -120,10 +132,9 @@ export function MemoryPage({
 	const { data, failed, retry } = useLoad(client, load);
 	const action = useAction();
 	// The version the edit started from, so a newer one is never overwritten.
-	const [draft, setDraft, edited, saved] = useDraft<{
-		base: Memory;
-		statement: string;
-	}>(id);
+	const [draft, setDraft, edited, saved] = useDraft<
+		MemoryText & { base: Memory }
+	>(id);
 	const day = (time: string) => dayName(dayKey(new Date(time)), now);
 
 	if (!data)
@@ -187,29 +198,22 @@ export function MemoryPage({
 					busy={action.busy}
 					error={action.error}
 					ready={draft.statement.trim() !== ""}
-					changed={draft.statement !== draft.base.statement}
+					changed={
+						JSON.stringify(textOf(draft)) !==
+						JSON.stringify(textOf(textFrom(draft.base)))
+					}
 					onSave={() =>
 						action.run(async () => {
-							await client.call(
-								"memories.save",
-								memoryEdit(draft.base, draft.statement),
-							);
+							await client.call("memories.save", memoryEdit(draft.base, draft));
 							saved(draft);
 						})
 					}
 					onCancel={() => setDraft(undefined)}
 				>
-					<textarea
-						className="field h-auto! py-2"
-						aria-label="Memory"
-						rows={3}
-						maxLength={300}
-						// biome-ignore lint/a11y/noAutofocus: Edit was just pressed.
-						autoFocus
-						value={draft.statement}
-						onChange={(event) =>
-							setDraft({ ...draft, statement: event.target.value })
-						}
+					<MemoryFields
+						value={draft}
+						projects={projects}
+						onChange={(text) => setDraft({ ...draft, ...text })}
 					/>
 				</EditForm>
 			) : (
@@ -240,9 +244,7 @@ export function MemoryPage({
 								className="button"
 								// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
 								autoFocus={edited}
-								onClick={() =>
-									setDraft({ base: memory, statement: memory.statement })
-								}
+								onClick={() => setDraft({ base: memory, ...textFrom(memory) })}
 							>
 								Edit
 							</button>

@@ -82,6 +82,9 @@ function handlers(
 				},
 			];
 	let settings = { openAtLogin: true, searchShortcut: null };
+	let count = 0;
+	/** An id no sample row has. */
+	const invented = () => `f${(++count).toString(16).padStart(11, "0")}`;
 	/** Applies a change and tells the screens, as the app would. */
 	const saved = (change: () => void) => {
 		change();
@@ -92,6 +95,26 @@ function handlers(
 		saved(() => {
 			requests = requests.filter((r) => r.requestId !== requestId);
 		});
+	/** What `record.save` keeps beside a record. */
+	const choices = new Map<
+		string,
+		{
+			version: number;
+			imported_title: string | null;
+			project_by_owner: boolean;
+			imported_project: (typeof records)[number]["project_id"];
+		}
+	>();
+	const chosen = (id: string) => {
+		const found = choices.get(id) ?? {
+			version: 1,
+			imported_title: null,
+			project_by_owner: false,
+			imported_project: null,
+		};
+		choices.set(id, found);
+		return found;
+	};
 	const signedOut = { signedIn: false, email: null };
 	return {
 		"sources.sync": ({ kind }) =>
@@ -178,7 +201,12 @@ function handlers(
 			const found = records.find((r) => r.id === id);
 			if (!found) throw new Error("No such record");
 			return {
-				record: found,
+				record: {
+					...found,
+					version: chosen(id).version,
+					imported_title: chosen(id).imported_title,
+					project_by_owner: chosen(id).project_by_owner,
+				},
 				notes: notes
 					.filter((note) => note.record_id === id)
 					.map(({ history: _, ...note }) => note),
@@ -187,22 +215,91 @@ function handlers(
 					.map(({ evidence: _, history: __, ...memory }) => memory),
 			};
 		},
+		"record.save": ({ id, version, title, project }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			const mine = chosen(id);
+			if (version !== mine.version)
+				throw new Error("It changed since you opened it.");
+			saved(() => {
+				const theirs = mine.imported_title ?? found.title;
+				found.title = title || theirs;
+				mine.imported_title = found.title === theirs ? null : theirs;
+				if (!mine.project_by_owner) mine.imported_project = found.project_id;
+				mine.project_by_owner = project !== undefined;
+				found.project_id =
+					project === undefined ? mine.imported_project : project || null;
+				mine.version += 1;
+			});
+			return { id, version: mine.version };
+		},
 		"notes.get": ({ id }) => {
 			const note = notes.find((note) => note.id === id);
 			if (!note) throw new Error("No such note");
 			return { note };
 		},
 		"memories.get": ({ id }) => ({ memory: structuredClone(find(id)) }),
-		"memories.save": ({ id, version, statement }) => {
-			if (!id || find(id).version !== version)
-				throw new Error("It changed since you opened it.");
-			return change(id, { statement });
+		"memories.save": ({ id, version, kind, statement, ...rest }) => {
+			const fields = {
+				kind,
+				statement,
+				about: rest.about ?? null,
+				project_id: rest.project ?? null,
+				applies_when: rest.appliesWhen ?? null,
+			};
+			if (id) {
+				if (find(id).version !== version)
+					throw new Error("It changed since you opened it.");
+				return change(id, fields);
+			}
+			const times = prepare({
+				created_at: "2026-03-06T09:00:00Z",
+				updated_at: "2026-03-06T09:00:00Z",
+			});
+			const made = {
+				...fields,
+				id: `mem_${invented()}` as (typeof memories)[number]["id"],
+				status: "active" as const,
+				basis: "entered" as const,
+				valid_from: null,
+				written_by: "owner",
+				version: 1,
+				...times,
+				evidence: [],
+				history: [],
+			};
+			memories.unshift(made);
+			emit("data.changed", {});
+			const { evidence: _, history: __, ...memory } = made;
+			return { memory };
 		},
 		"memories.forget": ({ id }) =>
 			saved(() => {
 				memories.splice(memories.indexOf(find(id)), 1);
 			}),
 		"notes.save": ({ id, version, title, body }) => {
+			if (!id) {
+				const made = {
+					id: `note_${invented()}` as (typeof notes)[number]["id"],
+					kind: "note" as const,
+					title,
+					body,
+					day: null,
+					record_id: null,
+					project_id: null,
+					version: 1,
+					written_by: "you",
+					...prepare({
+						created_at: "2026-03-06T09:00:00Z",
+						updated_at: "2026-03-06T09:00:00Z",
+					}),
+					history: [],
+				};
+				notes.unshift(made);
+				emit("data.changed", {});
+				const { history: _, ...fields } = made;
+				return { note: fields };
+			}
 			const note = notes.find((note) => note.id === id);
 			if (!note || note.version !== version)
 				throw new Error("It changed since you opened it.");
@@ -230,7 +327,12 @@ function handlers(
 		"projects.list": () => ({ projects: empty ? [] : data.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
-				.filter((note) => !kind || note.kind === kind)
+				// As the app does: with no kind, only the notes that stand alone.
+				.filter((note) =>
+					kind
+						? note.kind === kind
+						: note.kind !== "summary" && !note.record_id,
+				)
 				.map(({ history: _, ...note }) => note),
 			nextCursor: null,
 		}),

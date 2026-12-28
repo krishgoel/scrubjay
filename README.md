@@ -1,3 +1,5 @@
+<img src="apps/desktop/resources/icon.png" width="96" alt="">
+
 # Scrubjay
 
 A Mac menu bar app and a Supabase project that keep your meetings and AI conversations in a place you own, searchable, and readable and writable by any AI over MCP.

@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { ConnectedAI } from "./connected.tsx";
+import { useDraft } from "./editor.tsx";
 import {
+	ActivityIcon,
 	BackIcon,
 	ChatIcon,
-	ConnectedIcon,
 	MeetingsIcon,
 	MemoryIcon,
 	NotesIcon,
 	ProjectIcon,
 	SearchIcon,
 	SettingsIcon,
-	SourcesIcon,
-	TodayIcon,
 } from "./icons.tsx";
 import { useImport } from "./import.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
+import { BLANK, type MemoryText } from "./memory-fields.tsx";
 import { NoteList, NotePage } from "./notes.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
@@ -43,15 +44,19 @@ const isPage = (route: Route) =>
 	!SECTIONS.includes(route.view) || (route.view === "memory" && "id" in route);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
-	today: "Today",
+	today: "Activity",
 	meetings: "Meetings",
-	conversations: "Conversations",
+	conversations: "AI chats",
 	notes: "Notes",
 	memory: "Memory",
 	sources: "Sources",
 	connected: "Connected AI",
 	settings: "Settings",
 };
+
+/** The places that are reached through Settings, and go back to it. */
+const inSettings = (route: Route) =>
+	route.view === "sources" || route.view === "connected";
 
 const loadProjects = (client: Client) => client.call("projects.list", {});
 const loadProposed = (client: Client) =>
@@ -71,6 +76,9 @@ export function AppWindow({
 }) {
 	const [query, setQuery] = useState("");
 	const importing = useImport(client);
+	const newMemory = useDraft<MemoryText>("new memory");
+	const newNote = useDraft<NoteText>("new note");
+	const add = useRef<HTMLButtonElement>(null);
 	const [list, setList] = useState<Route>(
 		isPage(route) ? { view: "today" } : route,
 	);
@@ -78,27 +86,13 @@ export function AppWindow({
 
 	// A place opened from outside, such as the menu, must not hide behind a search.
 	const [shown, setShown] = useState(route);
-	// The title bar draws its line only once what is under it has scrolled. A
-	// list keeps its place while a page is over it, and starts afresh otherwise.
-	const section = "id" in list ? `${list.view} ${list.id}` : list.view;
-	const [scrolled, setScrolled] = useState({
-		section,
-		list: false,
-		page: false,
-	});
-	if (scrolled.section !== section)
-		setScrolled({ section, list: false, page: false });
+	// The top strip draws its line only once a page under it has scrolled.
+	const [scrolled, setScrolled] = useState(false);
 	if (route !== shown) {
 		setShown(route);
 		setQuery("");
-		setScrolled((now) => ({ ...now, page: false }));
+		setScrolled(false);
 	}
-	const onScroll = (layer: "list" | "page") => (event: React.UIEvent) => {
-		const box = event.target as HTMLElement;
-		if (box.classList.contains("page-gutter"))
-			setScrolled((now) => ({ ...now, [layer]: box.scrollTop > 0 }));
-	};
-
 	const projects = useLoad(client, loadProjects);
 	const proposed = useLoad(client, loadProposed).data;
 	const project =
@@ -135,6 +129,15 @@ export function AppWindow({
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
 
+	// A way into or out of Settings goes with its screen; keys must still work.
+	const screen = useRef<HTMLDivElement>(null);
+	const last = useRef(list.view);
+	useEffect(() => {
+		// Not as the window opens, so the first Tab still starts at the top.
+		if (last.current === list.view) return;
+		last.current = list.view;
+		if (document.activeElement === document.body) screen.current?.focus();
+	}, [list.view]);
 	// Going back returns focus to the row that was opened.
 	const opener = useRef<HTMLElement>(null);
 	const open = (next: Route) => {
@@ -162,6 +165,15 @@ export function AppWindow({
 	}, [covered]);
 
 	const title = project?.name ?? TITLES[list.view];
+	const startMemory = () => newMemory[1](newMemory[0] ?? BLANK);
+	const startNote = () => newNote[1](newNote[0] ?? { title: "", body: "" });
+	/** What was just made opens, unless they have gone elsewhere. */
+	const made = (section: Route["view"], next: Route) => {
+		if (latest.current.view !== section) return;
+		// Back returns to Add: the form, and what had focus in it, are gone.
+		opener.current = add.current;
+		onRoute(next);
+	};
 	const nav = (
 		to: Route,
 		Icon: () => React.ReactNode,
@@ -173,7 +185,7 @@ export function AppWindow({
 			type="button"
 			className="row nav-row aria-[current=page]:bg-surface-strong"
 			aria-current={
-				to.view === list.view &&
+				to.view === (inSettings(list) ? "settings" : list.view) &&
 				("id" in to ? "id" in list && to.id === list.id : true)
 					? "page"
 					: undefined
@@ -207,19 +219,50 @@ export function AppWindow({
 					// The focused result is about to go.
 					search.current?.focus();
 				} else if (isPage(route)) onRoute(list);
+				else if (inSettings(route)) open({ view: "settings" });
 			}}
 		>
 			<div className="flex w-52 shrink-0 flex-col border-line border-r">
 				{/* Room for the window's traffic lights. */}
 				<div className="drag h-[52px] shrink-0" />
+				<div className="relative shrink-0 px-2 pb-2">
+					<span className="pointer-events-none absolute top-1.5 left-4 text-secondary">
+						<SearchIcon />
+					</span>
+					<input
+						ref={search}
+						type="search"
+						className="field peer block w-full pl-7!"
+						placeholder="Search or ask…"
+						aria-label="Search or ask"
+						aria-keyshortcuts="Meta+K"
+						maxLength={200}
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+						// Tab goes on to the results, not down the sidebar in between.
+						onKeyDown={(event) => {
+							if (event.key !== "Tab" || event.shiftKey || !query.trim())
+								return;
+							const first = page.current?.querySelector("button");
+							if (!first) return;
+							event.preventDefault();
+							first.focus();
+						}}
+					/>
+					{!query && (
+						<kbd className="caption pointer-events-none absolute top-1.5 right-4 font-sans text-tertiary peer-focus:hidden">
+							⌘K
+						</kbd>
+					)}
+				</div>
 				<nav
 					aria-label="Sections"
-					className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2"
+					className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"
 					onKeyDown={arrowKeys}
 				>
-					{nav({ view: "today" }, TodayIcon, "Today")}
+					{nav({ view: "today" }, ActivityIcon, "Activity")}
 					{nav({ view: "meetings" }, MeetingsIcon, "Meetings")}
-					{nav({ view: "conversations" }, ChatIcon, "Conversations")}
+					{nav({ view: "conversations" }, ChatIcon, "AI chats")}
 					{nav({ view: "notes" }, NotesIcon, "Notes")}
 					{nav(
 						{ view: "memory" },
@@ -229,59 +272,37 @@ export function AppWindow({
 							? `${proposed.memories.length}${proposed.nextCursor ? "+" : ""}`
 							: undefined,
 					)}
-					<h2 className="label px-2">Projects</h2>
+					{(projects.failed || !!projects.data?.projects.length) && (
+						<h2 className="label px-2 pt-4">Projects</h2>
+					)}
 					{projects.failed && (
 						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
-					)}
-					{projects.data?.projects.length === 0 && (
-						<p className="px-2 text-secondary">None yet.</p>
 					)}
 					{projects.data?.projects.map((p) =>
 						nav({ view: "project", id: p.id }, ProjectIcon, p.name),
 					)}
-					<div className="mt-auto pt-4">
-						{nav({ view: "sources" }, SourcesIcon, "Sources")}
-						{nav({ view: "connected" }, ConnectedIcon, "Connected AI")}
+					<div className="mt-auto flex flex-col pt-4">
 						{nav({ view: "settings" }, SettingsIcon, "Settings")}
 					</div>
 				</nav>
 			</div>
 			<main className="@container flex min-w-0 flex-1 flex-col">
+				{/* Nothing but the way back, and somewhere to drag the window by. */}
 				<header
-					className={`drag flex h-[52px] shrink-0 items-center gap-2 border-b pr-3 pl-6 ${scrolled[covered ? "page" : "list"] ? "border-line" : "border-transparent"}`}
+					className={`drag flex h-10 shrink-0 items-center border-b pl-6 ${covered && scrolled ? "border-line" : "border-transparent"}`}
 				>
-					{isPage(route) && !query.trim() && (
+					{!query.trim() && (isPage(route) || inSettings(route)) && (
 						<button
 							type="button"
 							className="button button-ghost -ml-1 pl-1.5"
-							onClick={() => onRoute(list)}
+							onClick={() =>
+								isPage(route) ? onRoute(list) : open({ view: "settings" })
+							}
 						>
 							<BackIcon />
-							{title}
+							{isPage(route) ? title : "Settings"}
 						</button>
 					)}
-					<div className="flex-1" />
-					<div className="relative w-60 focus-within:w-80">
-						<span className="pointer-events-none absolute top-1.5 left-2 text-secondary">
-							<SearchIcon />
-						</span>
-						<input
-							ref={search}
-							type="search"
-							className="field peer block w-full pl-7!"
-							placeholder="Search or ask…"
-							aria-label="Search or ask"
-							aria-keyshortcuts="Meta+K"
-							maxLength={200}
-							value={query}
-							onChange={(event) => setQuery(event.target.value)}
-						/>
-						{!query && (
-							<kbd className="caption pointer-events-none absolute top-1.5 right-2 font-sans text-tertiary peer-focus:hidden">
-								⌘K
-							</kbd>
-						)}
-					</div>
 				</header>
 				<div className="relative min-h-0 flex-1">
 					{/*
@@ -289,12 +310,25 @@ export function AppWindow({
 					 * rather than painted over, as the window has no background of its own.
 					 */}
 					<div
-						className={`flex h-full flex-col ${covered ? "invisible" : ""}`}
+						ref={screen}
+						tabIndex={-1}
+						className={`flex h-full flex-col outline-none! ${covered ? "invisible" : ""}`}
 						inert={covered}
-						onScrollCapture={onScroll("list")}
 					>
 						<div className="page-gutter shrink-0 overflow-hidden pt-2">
-							<h1 className="title column px-3">{title}</h1>
+							<div className="column flex items-center gap-3 px-3">
+								<h1 className="title min-w-0 flex-1">{title}</h1>
+								{(list.view === "memory" || list.view === "notes") && (
+									<button
+										ref={add}
+										type="button"
+										className="button"
+										onClick={list.view === "memory" ? startMemory : startNote}
+									>
+										Add
+									</button>
+								)}
+							</div>
 						</div>
 						{list.view === "sources" ||
 						list.view === "connected" ||
@@ -306,10 +340,45 @@ export function AppWindow({
 									) : list.view === "connected" ? (
 										<ConnectedAI client={client} now={now} onReview={ask} />
 									) : (
-										<Settings client={client} />
+										<>
+											<div className="grouped mb-3">
+												{[
+													{ view: "sources" as const },
+													{ view: "connected" as const },
+												].map((to) => (
+													<button
+														key={to.view}
+														type="button"
+														className="list-row w-full text-left"
+														onClick={() => open(to)}
+													>
+														<span className="flex-1">{TITLES[to.view]}</span>
+														<span className="rotate-180 text-secondary">
+															<BackIcon />
+														</span>
+													</button>
+												))}
+											</div>
+											<Settings client={client} />
+										</>
 									)}
 								</div>
 							</div>
+						) : list.view === "notes" && newNote[0] ? (
+							<NewNote
+								client={client}
+								draft={newNote}
+								onClose={() => add.current?.focus()}
+								onMade={(id) => made("notes", { view: "note", id })}
+							/>
+						) : list.view === "memory" && newMemory[0] ? (
+							<NewMemory
+								client={client}
+								projects={projects.data?.projects ?? []}
+								draft={newMemory}
+								onClose={() => add.current?.focus()}
+								onMade={(id) => made("memory", { view: "memory", id })}
+							/>
 						) : list.view === "notes" ? (
 							<NoteList client={client} onOpen={open} />
 						) : list.view === "memory" ? (
@@ -317,6 +386,7 @@ export function AppWindow({
 								client={client}
 								projects={projects.data?.projects ?? []}
 								onOpen={open}
+								onAdd={startMemory}
 							/>
 						) : (
 							<Timeline
@@ -341,7 +411,11 @@ export function AppWindow({
 							ref={page}
 							tabIndex={-1}
 							className="absolute inset-0 flex flex-col outline-none!"
-							onScrollCapture={onScroll("page")}
+							onScrollCapture={(event) => {
+								const box = event.target as HTMLElement;
+								if (box.classList.contains("page-gutter"))
+									setScrolled(box.scrollTop > 0);
+							}}
 						>
 							{query.trim() ? (
 								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
@@ -379,6 +453,7 @@ export function AppWindow({
 									id={route.id}
 									now={now}
 									onOpen={open}
+									projects={projects.data?.projects ?? []}
 									onForgotten={() => {
 										const now = latest.current;
 										// Forgetting is slow to confirm, and they may have moved on.

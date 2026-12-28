@@ -5,18 +5,36 @@ import { MoreIcon } from "./icons.tsx";
 export function Notice({
 	children,
 	onRetry,
+	onAdd,
 }: {
 	children: React.ReactNode;
 	onRetry?: (() => void) | undefined;
+	onAdd?: () => void;
 }) {
 	return (
-		<div role={onRetry ? "alert" : "status"} className="px-3 py-6 text-center">
+		<div role={onRetry ? "alert" : "status"} className="notice py-6">
 			<p className="text-secondary">{children}</p>
 			{onRetry && (
 				<button type="button" className="button mt-3" onClick={onRetry}>
 					Try again
 				</button>
 			)}
+			{onAdd && (
+				<button type="button" className="button mt-3" onClick={onAdd}>
+					Add
+				</button>
+			)}
+		</div>
+	);
+}
+
+/** A notice in place of a list, on the same edge as the page title. */
+export function ListNotice(props: React.ComponentProps<typeof Notice>) {
+	return (
+		<div className="page-gutter shrink-0 overflow-hidden">
+			<div className="column">
+				<Notice {...props} />
+			</div>
 		</div>
 	);
 }

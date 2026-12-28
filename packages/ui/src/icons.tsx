@@ -37,10 +37,9 @@ export const SearchIcon = () => (
 	</Icon>
 );
 
-export const TodayIcon = () => (
+export const ActivityIcon = () => (
 	<Icon>
-		<circle cx="8" cy="8" r="2.75" />
-		<path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
+		<path d="M1.75 8H4.5l2-4.75 3 9.5 2-4.75h2.75" />
 	</Icon>
 );
 
@@ -73,18 +72,6 @@ export const MemoryIcon = () => (
 export const ProjectIcon = () => (
 	<Icon>
 		<path d="M2 4.5a1 1 0 0 1 1-1h3.25l1.5 1.75H13a1 1 0 0 1 1 1v5.25a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
-	</Icon>
-);
-
-export const SourcesIcon = () => (
-	<Icon>
-		<path d="M8 2v7.25M5 6.5 8 9.5l3-3M2.5 10.5v2.25a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V10.5" />
-	</Icon>
-);
-
-export const ConnectedIcon = () => (
-	<Icon>
-		<path d="M5.5 1.75v3M10.5 1.75v3M4 4.75h8V7a4 4 0 0 1-8 0zM8 11v3.25" />
 	</Icon>
 );
 
