@@ -5,6 +5,8 @@ import { defineConfig } from "electron-vite";
 // Everything is bundled, so the built app carries no node_modules.
 export default defineConfig({
 	main: {
+		// A public build reads no MAIN_VITE_ value at all, from .env or anywhere.
+		envPrefix: process.env.SCRUBJAY_PUBLIC ? "NO_PROJECT_" : "MAIN_VITE_",
 		build: {
 			externalizeDeps: false,
 			rollupOptions: {
