@@ -50,6 +50,8 @@ const holdsTag = (code: string) =>
 	[...code.matchAll(/<\/?([A-Za-z][\w-]*)/g)].some(([, name = ""]) =>
 		KNOWN.has(name),
 	);
+/** Tags read whole whose words are picked out when shown. */
+const DRAWN = /^(svg|Chart|MapWidget)/;
 /** A line that starts a list item. */
 const ITEM = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m;
 
@@ -71,7 +73,10 @@ export function wordsOf(nodes: Node[]): string {
 		const words = element
 			? [
 					...READABLE.map((word) => node.attributes[word]),
-					wordsOf(node.children),
+					// A drawing holds its source, not words.
+					DRAWN.test(node.name)
+						? wordsIn(node.children.join("")).join(" ")
+						: wordsOf(node.children),
 				]
 					.filter(Boolean)
 					.join(" ")
@@ -217,6 +222,8 @@ export function parse(
 		tabled === true,
 	);
 	const inCode = within(code);
+	/** Asked about rows, which run ahead of the scan. */
+	const rowInCode = within(code);
 	const inTable = within(tables);
 	const inIndented = within(indented);
 	const root: Element = { name: "", attributes: {}, children: [] };
@@ -265,8 +272,11 @@ export function parse(
 			hasPipe = line.includes("|");
 			closers.clear();
 			opened.clear();
-			for (const [, name = ""] of line.matchAll(/<\/([A-Za-z][\w-]*)\s*>/g))
-				closers.set(name, (closers.get(name) ?? 0) + 1);
+			for (const found of line.matchAll(/<\/([A-Za-z][\w-]*)\s*>/g)) {
+				const [, name = ""] = found;
+				if (!rowInCode(from + found.index))
+					closers.set(name, (closers.get(name) ?? 0) + 1);
+			}
 		}
 		return hasPipe;
 	};

@@ -146,3 +146,18 @@ test("a value cannot open a link that the text after it closes", () => {
 	const html = render('<Entity value="[x"/>](https://a.example)');
 	expect(words(html)).toContain("[x](");
 });
+
+test.each([
+	['<card>{rows.map(() => "$5")}</card>', "$5"],
+	["<Entity><svg><text>Kite</text></svg></Entity>", "Kite"],
+	['<svg><text>{Note: "first\nkept}</text></svg>', "kept"],
+])("labels are kept, and shown without markup: %s", (text, shown) => {
+	const html = words(render(text));
+	expect(html).toContain(shown);
+	expect(html).not.toContain("<");
+});
+
+test("a closing tag in a code span closes nothing in a cell", () => {
+	const html = render("| a | b |\n| - | - |\n| `</box>` | <box>never |");
+	expect(words(html)).toContain("<box>never");
+});

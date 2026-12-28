@@ -166,7 +166,10 @@ export function wordsIn(source: string, isCode = false): string[] {
 			} else if (!tag.selfClosing) frames.push("words");
 			from = mark.lastIndex = tag.end;
 		} else if (c === "{") {
-			if (!code && !expression(source, i, budget)) continue;
+			if (!code) {
+				const read = expression(source, i, budget);
+				if (!read || read.broken) continue;
+			}
 			keep(i);
 			// A string alone in braces is just words.
 			const alone = !code && at(STRING_ALONE, source, i);
@@ -191,7 +194,7 @@ export function wordsIn(source: string, isCode = false): string[] {
 			// Strings in a drawing's code are mostly colours and sizes.
 			if (
 				isCode &&
-				/\p{L}/u.test(word) &&
+				/[\p{L}\p{N}]/u.test(word) &&
 				!/^\s*:/.test(source.slice(STRING.lastIndex, STRING.lastIndex + 8))
 			)
 				found.push(word);
