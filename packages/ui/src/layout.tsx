@@ -186,7 +186,9 @@ export function parse(text: string): Node[] | null {
 			!(
 				typeof last === "string" && /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m.test(last)
 			);
-		return indent(spaces) >= 4 && first && cut && !code.has(done + first)
+		// Spaces midway through a line are only spaces.
+		const starts = first || typeof last !== "string";
+		return indent(spaces) >= 4 && starts && cut && !code.has(done + first)
 			? chunk.slice(0, first) + chunk.slice(first + spaces.length)
 			: chunk;
 	};

@@ -239,3 +239,9 @@ test("spaces in the middle of a line stay a gap", () => {
 	const html = render("<card>a</card>\n\nIs <Entity>42</Entity>    dollars");
 	expect(words(html)).not.toContain("42dollars");
 });
+
+test("words on a card's own line are not code", () => {
+	expect(render("<card>Menu</card>    Then choose Dark.")).not.toContain(
+		"<pre",
+	);
+});
