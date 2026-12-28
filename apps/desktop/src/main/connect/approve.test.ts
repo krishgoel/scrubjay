@@ -125,7 +125,7 @@ async function setUp(
 			await mkdtemp(join(tmpdir(), "scrubjay-approve-")),
 			cipher,
 		),
-		config: { url: supabase.url, key: "sb_publishable_test" },
+		config: () => ({ url: supabase.url, key: "sb_publishable_test" }),
 		openBrowser: async (url) => void network(openai.approve(new URL(url).href)),
 		onChange: () => {},
 	});

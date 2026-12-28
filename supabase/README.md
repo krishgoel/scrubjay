@@ -33,6 +33,8 @@ Do this in order. The guards go on first, because until they exist anyone could 
    OpenAI gives a different subject for each client id. So if the app registers again, update both values, not only the client id.
 7. Sign in again.
 
+The app takes the project's address and publishable key: in Supabase, Project Settings, API. A build with none asks for them before signing in.
+
 ## Connecting an AI: the OAuth server
 
 Do this in the dashboard after the steps above. Turn dynamic registration on last, after "Before connecting an AI": it lets anyone on the internet register an app.

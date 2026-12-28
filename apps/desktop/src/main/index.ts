@@ -11,6 +11,7 @@ import {
 import { CALL } from "../channels.ts";
 import { createAccount, readConfig } from "./auth/account.ts";
 import { OPENAI } from "./auth/openai.ts";
+import { createProject } from "./auth/project.ts";
 import { createStore } from "./auth/store.ts";
 import { createBridge, type Handlers, senderOf } from "./bridge.ts";
 import { createApproval } from "./connect/approve.ts";
@@ -70,15 +71,17 @@ async function start() {
 			},
 		},
 	);
-	// Set at build time (see .env.example); the window can't change them.
-	const config = readConfig(
+	// The build's own (see .env.example), or the one the owner types in.
+	const built = readConfig(
 		import.meta.env.MAIN_VITE_SUPABASE_URL,
 		import.meta.env.MAIN_VITE_SUPABASE_KEY,
 	);
+	const project = createProject(app.getPath("userData"), built);
 	const account = createAccount({
 		provider: OPENAI,
 		store: createStore(app.getPath("userData"), safeStorage),
-		config,
+		config: project.current,
+		builtIn: !!built,
 		openBrowser: (url) => shell.openExternal(url),
 		onChange: (state) => {
 			windows.emit("auth.changed", state);
@@ -113,7 +116,10 @@ async function start() {
 	// One box at a time: a page can send links as fast as it likes.
 	let telling = false;
 	const approval = createApproval({
-		serverUrl: config && `${config.url}/functions/v1/mcp`,
+		get serverUrl() {
+			const now = project.current();
+			return now && `${now.url}/functions/v1/mcp`;
+		},
 		account,
 		openBrowser: (url) => shell.openExternal(url),
 		// The page lists the request, for a window too new to hear the event.
@@ -139,6 +145,7 @@ async function start() {
 		...sync.handlers,
 		...imports.handlers,
 		...approval.handlers,
+		...project.handlers(account),
 		"auth.state": async () => account.state(),
 		"auth.signIn": () => account.signIn(),
 		"auth.cancel": async () => {

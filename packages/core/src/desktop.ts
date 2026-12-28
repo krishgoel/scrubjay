@@ -141,6 +141,19 @@ export const desktopContract = {
 	"auth.signIn": call(none, authState),
 	"auth.cancel": call(none, none),
 	"auth.signOut": call(none, none),
+	// The Supabase project: the build's own, or the one the owner typed in.
+	"server.state": call(
+		none,
+		z.strictObject({
+			from: z.enum(["build", "owner"]).nullable(),
+			host: z.string().nullable(),
+		}),
+	),
+	"server.save": call(
+		z.strictObject({ url: z.string().max(200), key: z.string().max(200) }),
+		none,
+	),
+	"server.forget": call(none, none),
 	"timeline.list": call(
 		z.strictObject({
 			cursor,

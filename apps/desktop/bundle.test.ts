@@ -70,3 +70,30 @@ test("a bundle is made with a usable server", () => {
 		}),
 	).not.toThrow();
 });
+
+test.each([
+	"const url = 'https://abcdefgh.supabase.co';",
+	// Put together here, or the secret scan takes it for a real one.
+	`const key = "${["sb", "publishable", "planted"].join("_")}";`,
+])("a public bundle with a project in it isn't made: %s", async (planted) => {
+	const dir = await mkdtemp(join(tmpdir(), "scrubjay-public-"));
+	const project = join(dir, "project");
+	await mkdir(join(project, "out/main"), { recursive: true });
+	await mkdir(join(project, "resources"), { recursive: true });
+	await writeFile(
+		join(project, "package.json"),
+		JSON.stringify({ name: "n", version: "1.0.0", main: "m" }),
+	);
+	const file = join(project, "out/main/index.js");
+	// What the screens show as examples is fine.
+	await writeFile(
+		file,
+		'"https://your-project.supabase.co sb_publishable_your_key sb_publishable_"',
+	);
+	await pack(project, join(dir, "a.asar"), true);
+	await writeFile(file, planted);
+	await expect(pack(project, join(dir, "b.asar"), true)).rejects.toThrow(
+		"out/main/index.js",
+	);
+	await rm(dir, { recursive: true, force: true });
+});

@@ -53,6 +53,9 @@ const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"auth.signIn",
 	"auth.cancel",
 	"auth.signOut",
+	// Where the next sign-in goes.
+	"server.save",
+	"server.forget",
 	// Saving overwrites the owner's words. A memory save also puts it in force, and
 	// withdrawing a proposal would put it out of the question's reach.
 	"memories.save",
@@ -106,6 +109,7 @@ export function createBridge(options: {
 				(verb) => name === `memories.${verb}`,
 			) ||
 			name.startsWith("auth.") ||
+			name.startsWith("server.") ||
 			resumes;
 		if ((GESTURE.has(name) || resumes) && !spendInput?.(space))
 			throw new UserError("Not allowed.");

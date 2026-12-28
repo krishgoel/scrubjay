@@ -115,6 +115,8 @@ const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 electron.ipcMain.handle = (channel, listener) =>
 	handle(channel, (event, name, input) => {
 		calls.push(name);
+		if (name === "server.state")
+			return { ok: true, value: { from: "build", host: "built.example" } };
 		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
 		if (name === "notes.get") return { ok: true, value: { note: summary } };
 		if (name === "record.get")

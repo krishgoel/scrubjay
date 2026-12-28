@@ -240,6 +240,9 @@ function handlers(
 			});
 			return { id, version: mine.version };
 		},
+		"server.state": () => ({ from: "build", host: null }),
+		"server.save": () => ({}),
+		"server.forget": () => ({}),
 		"notes.get": ({ id }) => {
 			const note = notes.find((note) => note.id === id);
 			if (!note) throw new Error("No such note");
