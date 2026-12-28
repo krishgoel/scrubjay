@@ -168,3 +168,13 @@ test("punctuation stays against the word before it", () => {
 	const html = render("<Entity>see <text>Ada</text>.</Entity>");
 	expect(words(html)).toContain("see Ada.");
 });
+
+test("a card under a nested list item is still a card", () => {
+	const html = render("- Parent\n\n    - Child\n\n      <card>deep</card>");
+	expect(words(html)).not.toContain("&lt;card");
+});
+
+test("a word against a tag stays a word", () => {
+	const html = render("<Entity>see<text>Ada</text></Entity>");
+	expect(words(html)).toContain("see Ada");
+});

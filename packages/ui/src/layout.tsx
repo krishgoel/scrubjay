@@ -73,15 +73,27 @@ const literal = (value: string) =>
 const withoutTags = (text: string) => text.replace(/<[^<>]*>/g, " ");
 /** Every word in what a tag holds, however it is wrapped. */
 function wordsOf(nodes: Node[]): string {
-	return nodes
-		.map((node, index) => {
-			if (typeof node === "string") return node;
-			const said = READABLE.map((word) => node.attributes[word]);
-			const words = [...said, wordsOf(node.children)].filter(Boolean).join(" ");
-			// Two tags side by side are two words.
-			return typeof nodes[index - 1] === "object" ? ` ${words}` : words;
-		})
-		.join("");
+	let all = "";
+	let tagged = false;
+	for (const node of nodes) {
+		const element = typeof node !== "string";
+		const words = element
+			? [
+					...READABLE.map((word) => node.attributes[word]),
+					wordsOf(node.children),
+				]
+					.filter(Boolean)
+					.join(" ")
+			: node;
+		// A tag's words don't run into the next, and punctuation stays put.
+		const apart =
+			(element || tagged) &&
+			/[\p{L}\p{N}]$/u.test(all) &&
+			/^[\p{L}\p{N}]/u.test(words);
+		all += apart ? ` ${words}` : words;
+		tagged = element;
+	}
+	return all;
 }
 
 /** What stands in a line of text for a tag that belongs inside one. */
@@ -121,7 +133,7 @@ function codeLines(text: string) {
 		if (!line.trim()) may = true;
 		else if (may && indent(line) >= listed + 4) found.add(at);
 		else {
-			const item = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
+			const item = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
 			if (item) listed = item[0].length;
 			else if (/^\S/.test(line)) listed = 0;
 			may = false;
