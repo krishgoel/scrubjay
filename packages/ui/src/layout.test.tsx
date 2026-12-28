@@ -131,3 +131,20 @@ test("a table too wide for its length stays text", () => {
 	const wide = `${"a|".repeat(500)}\n${"-|".repeat(500)}\n${"1\n".repeat(500)}`;
 	expect(render(wide)).not.toContain("<table");
 });
+
+test("indented code stays code", () => {
+	const html = render("Intro:\n\n    <card>literal</card>");
+	expect(words(html)).toContain("&lt;card&gt;literal");
+});
+
+test("what a picture or an entity holds is still said", () => {
+	expect(words(render("<AsyncImage>red kite</AsyncImage>"))).toContain(
+		"red kite",
+	);
+	expect(words(render("<Entity><text>Ada</text></Entity>"))).toContain("Ada");
+});
+
+test("pipes without a table leave the formatting alone", () => {
+	const text = `**b** ${"|".repeat(300)}\n${"line\n".repeat(100)}`;
+	expect(render(text)).toContain("<strong>b</strong>");
+});

@@ -169,6 +169,10 @@ const options: Options = {
 
 function fewCells(text: string) {
 	const lines = text.split(/\r\n?|\n/);
+	// Without a line that divides a header from its rows, there is no table.
+	const divides = (line: string) =>
+		/^[>|: \t-]+$/.test(line) && line.includes("-") && /[|:]/.test(line);
+	if (!lines.some(divides)) return true;
 	let widest = 0;
 	for (const line of lines) widest = Math.max(widest, line.split("|").length);
 	return widest * lines.length <= MAX_CELLS;

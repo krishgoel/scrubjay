@@ -71,14 +71,29 @@ function attributesOf(written: string) {
 const literal = (value: string) =>
 	value.replace(/\s+/g, " ").replace(/[\\`*_[\]<>#|~!&]/g, "\\$&");
 const withoutTags = (text: string) => text.replace(/<[^<>]*>/g, " ");
+/** Every word in what a tag holds, however it is wrapped. */
+const wordsOf = (nodes: Node[]): string =>
+	nodes
+		.map((node) =>
+			typeof node === "string"
+				? node
+				: [
+						...READABLE.map((word) => node.attributes[word]),
+						wordsOf(node.children),
+					]
+						.filter(Boolean)
+						.join(" "),
+		)
+		.join("");
 
 /** What stands in a line of text for a tag that belongs inside one. */
 function inline({ name, attributes, children }: Element) {
-	if (name === "Entity") return literal(attributes.value ?? children.join(""));
+	if (name === "Entity")
+		return literal(attributes.value ?? wordsOf(children).trim());
 	if (name === "Link") {
 		const to = attributes.href ?? attributes.url ?? "";
 		const said = literal(
-			withoutTags(children.join("")).trim() || attributes.label || to,
+			withoutTags(wordsOf(children)).trim() || attributes.label || to,
 		);
 		// `ExternalLink` then decides whether it may be a link at all.
 		return to
@@ -129,6 +144,12 @@ export function parse(text: string): Node[] | null {
 			else if (fence) scan.lastIndex = text.length;
 			continue;
 		}
+		// Outside every tag, four spaces still make a line code.
+		const before = text.slice(
+			text.lastIndexOf("\n", found.index) + 1,
+			found.index,
+		);
+		if (!open.length && /^(?: {4}| *\t)/.test(before)) continue;
 		TAG.lastIndex = found.index;
 		const tag = TAG.exec(text);
 		if (!tag) continue;
@@ -234,6 +255,7 @@ export function Layout({
 			return (
 				<div key={key} className={quiet}>
 					Image: {attributes.query ?? attributes.alt ?? says.join(", ")}
+					{inner}
 				</div>
 			);
 		const stands = pick(STANDS_FOR, name);

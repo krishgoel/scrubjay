@@ -20,39 +20,40 @@ import { VirtualList } from "./virtual-list.tsx";
 
 const Part = memo(function Part({
 	part,
+	name,
 	colour,
-	named,
 	layout,
 }: {
-	named: boolean;
 	/** ChatGPT's own answers carry its layout tags. */
 	layout: boolean;
 	part: RecordPart;
+	name: string;
 	/** Set where the speaker changes, which is where the name is written. */
 	colour: number | undefined;
 }) {
+	const time = part.at && timeOfDay(part.at);
 	return (
-		<div
-			className={`grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 px-3 ${named ? "py-2" : "py-0.5"}`}
-		>
-			<span
-				className={`whitespace-nowrap text-right text-[12px] text-tertiary leading-[18px] tabular-nums ${colour ? "" : "pt-[3px]"}`}
-			>
-				{part.at && timeOfDay(part.at)}
-			</span>
-			<div className="min-w-0">
-				{colour && (
-					<p
-						className="font-medium text-[12px] capitalize leading-[18px]"
+		<div className={`group relative px-3 ${colour ? "pt-3 pb-1" : "py-1"}`}>
+			{colour && (
+				<p className="text-[12px] leading-[18px]">
+					<span
+						className="font-medium capitalize"
 						style={{ color: `var(--speaker-${colour})` }}
 					>
-						{part.speaker}
-					</p>
-				)}
-				<div className="reading">
-					<SafeMarkdown text={part.text} layout={layout} />
-				</div>
+						{name}
+					</span>
+					<span className="pl-2 text-tertiary tabular-nums">{time}</span>
+				</p>
+			)}
+			{/* Room at the right for the time, which shows on hover. */}
+			<div className={colour ? "reading" : "reading pr-20"}>
+				<SafeMarkdown text={part.text} layout={layout} />
 			</div>
+			{!colour && time && (
+				<span className="absolute top-1.5 right-3 text-[12px] text-tertiary tabular-nums opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+					{time}
+				</span>
+			)}
 		</div>
 	);
 });
@@ -70,6 +71,13 @@ export function people(participants: string[]) {
 			`${others} ${names.length ? "other " : ""}speaker${others === 1 ? "" : "s"}`,
 		);
 	return names.join(", ");
+}
+
+/** A chat's two sides are the owner and the app. */
+function called(speaker: string, record: Found["record"]) {
+	if (record.kind === "meeting") return speaker;
+	if (speaker === "user") return "You";
+	return speaker === "assistant" ? SOURCE_NAMES[record.source] : speaker;
 }
 
 /** Kept on this Mac, for every transcript. */
@@ -271,7 +279,8 @@ function Opened({
 		SOURCE_NAMES[record.source],
 		`${day}, ${timeOfDay(record.started_at)}`,
 		duration(record),
-		people(record.participants),
+		// A chat's two sides are named in it, and its app is named first.
+		meeting && people(record.participants),
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -279,7 +288,7 @@ function Opened({
 		<div className="flex h-full min-h-0">
 			<div className="flex min-w-0 flex-1 flex-col">
 				{/* The same box as the transcript, so their left edges line up. */}
-				<header className="page-gutter shrink-0 overflow-hidden pt-2 pb-3">
+				<header className="page-gutter shrink-0 overflow-hidden pt-2 pb-1">
 					<div className="column flex flex-col gap-1 px-3">
 						<Heading client={client} record={record} details={details} />
 						{record.url && (
@@ -361,21 +370,17 @@ function Opened({
 							items={labelled(record.parts)}
 							itemKey={({ part }) => part.part_id}
 							estimate={60}
-							render={({ part, colour }) => {
-								// A chat's two sides are always told apart.
-								const shown = named || !meeting;
-								return (
-									<Part
-										part={part}
-										colour={shown ? colour : undefined}
-										named={shown}
-										layout={
-											record.source === "chatgpt" &&
-											part.speaker === "assistant"
-										}
-									/>
-								);
-							}}
+							render={({ part, colour }) => (
+								<Part
+									part={part}
+									name={called(part.speaker, record)}
+									layout={
+										record.source === "chatgpt" && part.speaker === "assistant"
+									}
+									// A chat's two sides are always told apart.
+									colour={named || !meeting ? colour : undefined}
+								/>
+							)}
 						/>
 					)}
 				</div>
