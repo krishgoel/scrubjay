@@ -25,10 +25,12 @@ export function EditForm({
 	error,
 	ready,
 	changed,
+	escapeCancels,
 	onSave,
 	onCancel,
 	children,
 }: {
+	escapeCancels?: boolean;
 	busy: boolean;
 	/** Why the last save was refused, in the app's own words. */
 	error: string | undefined;
@@ -49,11 +51,11 @@ export function EditForm({
 					event.preventDefault();
 					event.currentTarget.requestSubmit();
 				}
-				// Escape would leave the page. Here it closes an untouched form, and
-				// never throws away typing.
-				if (event.key === "Escape") {
+				// Escape would leave the page. Here it closes the form, keeping one
+				// with typing open unless the screen says Escape is Cancel.
+				if (event.key === "Escape" && !event.nativeEvent.isComposing) {
 					event.stopPropagation();
-					if (!changed) onCancel();
+					if (escapeCancels || !changed) onCancel();
 				}
 			}}
 		>
