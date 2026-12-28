@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { ConnectedAI } from "./connected.tsx";
+import { useDraft } from "./editor.tsx";
 import {
 	BackIcon,
 	ChatIcon,
@@ -17,6 +19,7 @@ import {
 } from "./icons.tsx";
 import { useImport } from "./import.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
+import { BLANK, type MemoryText } from "./memory-fields.tsx";
 import { NoteList, NotePage } from "./notes.tsx";
 import { arrowKeys, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
@@ -71,6 +74,9 @@ export function AppWindow({
 }) {
 	const [query, setQuery] = useState("");
 	const importing = useImport(client);
+	const newMemory = useDraft<MemoryText>("new memory");
+	const newNote = useDraft<NoteText>("new note");
+	const add = useRef<HTMLButtonElement>(null);
 	const [list, setList] = useState<Route>(
 		isPage(route) ? { view: "today" } : route,
 	);
@@ -162,6 +168,15 @@ export function AppWindow({
 	}, [covered]);
 
 	const title = project?.name ?? TITLES[list.view];
+	const startMemory = () => newMemory[1](newMemory[0] ?? BLANK);
+	const startNote = () => newNote[1](newNote[0] ?? { title: "", body: "" });
+	/** What was just made opens, unless they have gone elsewhere. */
+	const made = (section: Route["view"], next: Route) => {
+		if (latest.current.view !== section) return;
+		// Back returns to Add: the form, and what had focus in it, are gone.
+		opener.current = add.current;
+		onRoute(next);
+	};
 	const nav = (
 		to: Route,
 		Icon: () => React.ReactNode,
@@ -294,7 +309,19 @@ export function AppWindow({
 						onScrollCapture={onScroll("list")}
 					>
 						<div className="page-gutter shrink-0 overflow-hidden pt-2">
-							<h1 className="title column px-3">{title}</h1>
+							<div className="column flex items-center gap-3 px-3">
+								<h1 className="title min-w-0 flex-1">{title}</h1>
+								{(list.view === "memory" || list.view === "notes") && (
+									<button
+										ref={add}
+										type="button"
+										className="button"
+										onClick={list.view === "memory" ? startMemory : startNote}
+									>
+										Add
+									</button>
+								)}
+							</div>
 						</div>
 						{list.view === "sources" ||
 						list.view === "connected" ||
@@ -310,6 +337,21 @@ export function AppWindow({
 									)}
 								</div>
 							</div>
+						) : list.view === "notes" && newNote[0] ? (
+							<NewNote
+								client={client}
+								draft={newNote}
+								onClose={() => add.current?.focus()}
+								onMade={(id) => made("notes", { view: "note", id })}
+							/>
+						) : list.view === "memory" && newMemory[0] ? (
+							<NewMemory
+								client={client}
+								projects={projects.data?.projects ?? []}
+								draft={newMemory}
+								onClose={() => add.current?.focus()}
+								onMade={(id) => made("memory", { view: "memory", id })}
+							/>
 						) : list.view === "notes" ? (
 							<NoteList client={client} onOpen={open} />
 						) : list.view === "memory" ? (
@@ -317,6 +359,7 @@ export function AppWindow({
 								client={client}
 								projects={projects.data?.projects ?? []}
 								onOpen={open}
+								onAdd={startMemory}
 							/>
 						) : (
 							<Timeline
@@ -379,6 +422,7 @@ export function AppWindow({
 									id={route.id}
 									now={now}
 									onOpen={open}
+									projects={projects.data?.projects ?? []}
 									onForgotten={() => {
 										const now = latest.current;
 										// Forgetting is slow to confirm, and they may have moved on.
