@@ -114,14 +114,14 @@ export function MemoryList({
 	};
 	return (
 		<>
-			<div className="page-gutter shrink-0 overflow-hidden pt-3">
+			<div className="page-gutter shrink-0 overflow-hidden pt-4">
 				<fieldset className="column flex gap-1 px-3">
 					<legend className="sr-only">Show</legend>
 					{FILTERS.map((name) => (
 						<button
 							key={name}
 							type="button"
-							className="button button-ghost aria-pressed:bg-surface-strong"
+							className="button button-ghost first-of-type:-ml-[0.7rem] aria-pressed:bg-surface-strong"
 							aria-pressed={filter === name}
 							onClick={() => setFilter(name)}
 						>
