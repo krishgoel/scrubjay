@@ -3,9 +3,10 @@ import type {
 	Memory,
 	MemoryId,
 	MemoryStatus,
+	Note,
 	Project,
 } from "@scrubjay/core";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { EditForm, useDraft } from "./editor.tsx";
 import { memoryEdit, unlessDeclined } from "./edits.ts";
@@ -33,21 +34,39 @@ const loadMemories = async (client: Client, cursor: string | undefined) => {
 	const page = await client.call("memories.list", { cursor });
 	return { items: page.memories, nextCursor: page.nextCursor };
 };
+/** With no kind asked for, main sends only the notes that stand alone. */
+const loadNotes = async (client: Client, cursor: string | undefined) => {
+	const page = await client.call("notes.list", { cursor });
+	return { items: page.notes, nextCursor: page.nextCursor };
+};
 
-type Item = { topic: string } | { memory: Memory };
+const FILTERS = ["All", "Facts", "Notes"] as const;
+type Filter = (typeof FILTERS)[number];
 
-/** Sentences under the project or person they concern. */
-function byTopic(memories: Memory[], projects: Project[]) {
+type Item = { topic: string } | { memory: Memory } | { note: Note };
+
+/** What waits for an answer, then everything under its project or person. */
+function byTopic(
+	memories: Memory[],
+	notes: Note[],
+	waiting: Memory[],
+	projects: Project[],
+) {
 	const topics = new Map<string, Item[]>();
-	for (const memory of memories) {
-		const topic =
-			projects.find((p) => p.id === memory.project_id)?.name ??
-			memory.about ??
-			"General";
+	const put = (topic: string, item: Item) => {
 		const items = topics.get(topic) ?? [{ topic }];
 		topics.set(topic, items);
-		items.push({ memory });
-	}
+		items.push(item);
+	};
+	const project = (id: string | null) =>
+		projects.find((p) => p.id === id)?.name;
+	for (const memory of waiting) put("Waiting for you", { memory });
+	const asked = new Set(waiting.map((memory) => memory.id));
+	for (const memory of memories)
+		if (!asked.has(memory.id))
+			put(project(memory.project_id) ?? memory.about ?? "General", { memory });
+	for (const note of notes)
+		put(project(note.project_id) ?? "General", { note });
 	return [...topics.values()].flat();
 }
 
@@ -61,50 +80,100 @@ export function AppliesWhen({ text }: { text: string | null }) {
 export function MemoryList({
 	client,
 	projects,
+	waiting,
 	onOpen,
 	onAdd,
 }: {
 	client: Client;
 	projects: Project[];
+	/** Proposed memories, which stay on top until the owner answers. */
+	waiting: Memory[];
 	onOpen: (route: Route) => void;
-	onAdd: () => void;
+	onAdd: (kind: "memory" | "note") => void;
 }) {
-	const pages = usePages(client, loadMemories);
-	if (pages.failed && !pages.items?.length)
-		return (
-			<ListNotice onRetry={pages.retry}>Couldn't load memories.</ListNotice>
-		);
-	if (!pages.items) return <ListNotice>Loading…</ListNotice>;
-	if (pages.items.length === 0)
-		return (
-			<ListNotice onAdd={onAdd}>
-				Nothing remembered yet. What your AI learns about you appears here.
-			</ListNotice>
-		);
+	const memories = usePages(client, loadMemories);
+	const notes = usePages(client, loadNotes);
+	const [filter, setFilter] = useState<Filter>("All");
+	const shown = [
+		...(filter === "Notes" ? [] : [memories]),
+		...(filter === "Facts" ? [] : [notes]),
+	];
+	const failed = shown.some((pages) => pages.failed);
+	const retry = () => {
+		for (const pages of shown) if (pages.failed) pages.retry();
+	};
+	const loading = shown.some((pages) => !pages.items && !pages.failed);
+	const items = byTopic(
+		filter === "Notes" ? [] : (memories.items ?? []),
+		filter === "Facts" ? [] : (notes.items ?? []),
+		filter === "Notes" ? [] : waiting,
+		projects,
+	);
+	const more = () => {
+		for (const pages of shown) if (!pages.failed) pages.more();
+	};
 	return (
 		<>
-			{pages.failed && (
-				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
+			<div className="page-gutter shrink-0 overflow-hidden pt-3">
+				<fieldset className="column flex gap-1 px-3">
+					<legend className="sr-only">Show</legend>
+					{FILTERS.map((name) => (
+						<button
+							key={name}
+							type="button"
+							className="button button-ghost aria-pressed:bg-surface-strong"
+							aria-pressed={filter === name}
+							onClick={() => setFilter(name)}
+						>
+							{name}
+						</button>
+					))}
+				</fieldset>
+			</div>
+			{failed && (
+				<ListNotice onRetry={retry}>Couldn't load everything here.</ListNotice>
 			)}
-			<VirtualList
-				label="Memories"
-				items={byTopic(pages.items, projects)}
-				itemKey={(item) => ("topic" in item ? item.topic : item.memory.id)}
-				estimate={33}
-				onEnd={pages.failed ? undefined : pages.more}
-				render={(item) =>
-					"topic" in item ? (
-						<h2 className="label">{item.topic}</h2>
-					) : (
-						<Row
-							title={item.memory.statement}
-							detail={STATUS[item.memory.status]}
-							marked
-							onClick={() => onOpen({ view: "memory", id: item.memory.id })}
-						/>
-					)
-				}
-			/>
+			{loading ? (
+				<ListNotice>Loading…</ListNotice>
+			) : items.length === 0 && !failed ? (
+				<ListNotice onAdd={() => onAdd(filter === "Notes" ? "note" : "memory")}>
+					{filter === "Notes"
+						? "No notes yet."
+						: "Nothing remembered yet. What your AI learns about you appears here."}
+				</ListNotice>
+			) : (
+				<VirtualList
+					label="Memories and notes"
+					items={items}
+					itemKey={(item) =>
+						"topic" in item
+							? item.topic
+							: "note" in item
+								? item.note.id
+								: item.memory.id
+					}
+					estimate={33}
+					onEnd={more}
+					render={(item) =>
+						"topic" in item ? (
+							<h2 className="label">{item.topic}</h2>
+						) : "note" in item ? (
+							<Row
+								title={item.note.title}
+								detail={item.note.kind === "daily" ? "Daily note" : "Note"}
+								onClick={() => onOpen({ view: "note", id: item.note.id })}
+							/>
+						) : (
+							<Row
+								title={item.memory.statement}
+								detail={STATUS[item.memory.status]}
+								marked
+								onClick={() => onOpen({ view: "memory", id: item.memory.id })}
+							/>
+						)
+					}
+				/>
+			)}
 		</>
 	);
 }

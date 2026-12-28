@@ -5,53 +5,10 @@ import { EditForm, useDraft } from "./editor.tsx";
 import { noteEdit } from "./edits.ts";
 import { dayKey, dayName, writerName } from "./format.ts";
 import { SafeMarkdown } from "./markdown.tsx";
-import { usePages } from "./pages.ts";
-import { ListNotice, Notice, Page, Row } from "./parts.tsx";
-import type { Route } from "./route.ts";
+import { Notice, Page } from "./parts.tsx";
 import { useAction } from "./use-action.ts";
-import { VirtualList } from "./virtual-list.tsx";
 
 const KINDS = { daily: "Daily note", summary: "Summary", note: "Note" };
-
-const loadNotes = async (client: Client, cursor: string | undefined) => {
-	const page = await client.call("notes.list", { cursor });
-	return { items: page.notes, nextCursor: page.nextCursor };
-};
-
-export function NoteList({
-	client,
-	onOpen,
-}: {
-	client: Client;
-	onOpen: (route: Route) => void;
-}) {
-	const pages = usePages(client, loadNotes);
-	if (pages.failed && !pages.items?.length)
-		return <ListNotice onRetry={pages.retry}>Couldn't load notes.</ListNotice>;
-	if (!pages.items) return <ListNotice>Loading…</ListNotice>;
-	if (pages.items.length === 0) return <ListNotice>No notes yet.</ListNotice>;
-	return (
-		<>
-			{pages.failed && (
-				<ListNotice onRetry={pages.retry}>Couldn't load more.</ListNotice>
-			)}
-			<VirtualList
-				label="Notes"
-				items={pages.items}
-				itemKey={(note) => note.id}
-				estimate={33}
-				onEnd={pages.failed ? undefined : pages.more}
-				render={(note) => (
-					<Row
-						title={note.title}
-						detail={KINDS[note.kind]}
-						onClick={() => onOpen({ view: "note", id: note.id })}
-					/>
-				)}
-			/>
-		</>
-	);
-}
 
 export function NotePage({
 	client,

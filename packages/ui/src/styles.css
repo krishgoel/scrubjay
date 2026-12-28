@@ -289,7 +289,7 @@ body {
 
 	/* A short list of actions, opened beside its button. */
 	.menu {
-		position-area: bottom span-right;
+		position-area: bottom span-left;
 		margin: 0.25rem 0 0;
 		min-width: 13rem;
 		padding: 0.25rem;

@@ -56,13 +56,6 @@ export const ChatIcon = () => (
 	</Icon>
 );
 
-export const NotesIcon = () => (
-	<Icon>
-		<path d="M4 1.75h5.25l3 3v9.5H4z" />
-		<path d="M9.25 1.75v3h3M6 8h4.25M6 10.75h4.25" />
-	</Icon>
-);
-
 export const MemoryIcon = () => (
 	<Icon>
 		<path d="M4 2.25h8v11.5L8 11l-4 2.75z" />

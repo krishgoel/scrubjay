@@ -98,7 +98,12 @@ export function Menu({
 	label,
 	disabled,
 	items,
+	children,
+	buttonRef,
 }: {
+	/** What the button says; without it, three dots. */
+	children?: React.ReactNode;
+	buttonRef?: React.Ref<HTMLButtonElement>;
 	label: string;
 	disabled?: boolean;
 	items: { label: string; danger?: boolean; onSelect: () => void }[];
@@ -108,12 +113,13 @@ export function Menu({
 		<div>
 			<button
 				type="button"
-				className="button button-ghost icon-button"
-				aria-label={label}
+				ref={buttonRef}
+				className={children ? "button" : "button button-ghost icon-button"}
+				aria-label={children ? undefined : label}
 				popoverTarget={id}
 				disabled={disabled}
 			>
-				<MoreIcon />
+				{children ?? <MoreIcon />}
 			</button>
 			<div id={id} popover="auto" className="menu panel">
 				{items.map((item) => (
