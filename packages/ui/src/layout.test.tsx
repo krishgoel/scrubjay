@@ -193,3 +193,18 @@ test("a sentence's full stop keeps the next tag's word apart", () => {
 	const html = render("<Entity>Dr.<text>Ada</text></Entity>");
 	expect(words(html)).toContain("Dr. Ada");
 });
+
+test("prose after a card in a list stays prose", () => {
+	const html = render(
+		"1. Open\n\n    <card>Menu</card>\n\n    Then choose Dark.",
+	);
+	expect(html).not.toContain("<pre");
+});
+
+test.each([
+	["<Entity><text>Ada</text>'s</Entity>", "Ada&#x27;s"],
+	["<Entity>/usr<text>/local</text></Entity>", "/usr/local"],
+	["<Entity>path/<text>local</text></Entity>", "path/local"],
+])("joined words stay joined: %s", (text, shown) => {
+	expect(words(render(text))).toContain(shown);
+});

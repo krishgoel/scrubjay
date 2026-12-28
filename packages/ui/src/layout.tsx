@@ -85,12 +85,11 @@ function wordsOf(nodes: Node[]): string {
 					.filter(Boolean)
 					.join(" ")
 			: node;
-		// A tag's words stand apart, except from punctuation that closes or opens.
-		const apart =
-			(element || tagged) &&
-			/\S$/.test(all) &&
-			!/[([]$/.test(all) &&
-			/^[^\s.,;:!?)\]]/.test(words);
+		// A tag's words stand apart. Punctuation, an apostrophe or a slash after
+		// them, and a bracket or a slash before them, stay attached.
+		const apart = element
+			? /[^\s([/'"-]$/.test(all) && !/^[/'.,;:!?)\]]/.test(words)
+			: tagged && /\S$/.test(all) && /^[\p{L}\p{N}]/u.test(words);
 		all += apart ? ` ${words}` : words;
 		tagged = element;
 	}
@@ -170,6 +169,19 @@ export function parse(text: string): Node[] | null {
 	const scan = new RegExp(NEXT);
 	const code = codeLines(text);
 	let done = 0;
+	/**
+	 * The text before a tag. A tag cuts a list in two, and the rest of an item
+	 * would then be taken for code by its indent alone.
+	 */
+	const before = (to?: number) => {
+		const chunk = text.slice(done, to);
+		if (open.length) return chunk;
+		const first = /^(?:[ \t]*\n)*/.exec(chunk)?.[0].length ?? 0;
+		const spaces = /^[ \t]*/.exec(chunk.slice(first))?.[0] ?? "";
+		return indent(spaces) >= 4 && done && !code.has(done + first)
+			? chunk.slice(0, first) + chunk.slice(first + spaces.length)
+			: chunk;
+	};
 	for (let found = scan.exec(text); found; found = scan.exec(text)) {
 		const [whole, fence, ticks] = found;
 		if (fence || ticks) {
@@ -197,12 +209,12 @@ export function parse(text: string): Node[] | null {
 		let end = found.index + written.length;
 		if (closing) {
 			if (rest || selfClosing || !counts.get(name)) continue;
-			add(text.slice(done, found.index));
+			add(before(found.index));
 			while (inside().name !== name) undo();
 			counts.set(name, (counts.get(name) as number) - 1);
 			put(open.pop() as Element);
 		} else if (selfClosing) {
-			add(text.slice(done, found.index));
+			add(before(found.index));
 			put(element);
 		} else if (RAW.has(name)) {
 			if (unclosed.has(name)) continue;
@@ -211,18 +223,18 @@ export function parse(text: string): Node[] | null {
 				unclosed.add(name);
 				continue;
 			}
-			add(text.slice(done, found.index));
+			add(before(found.index));
 			put({ ...element, children: [text.slice(end, close)] });
 			end = close + name.length + 3;
 		} else {
-			add(text.slice(done, found.index));
+			add(before(found.index));
 			if (open.length >= MAX_DEPTH) return null;
 			open.push({ ...element, written });
 			counts.set(name, (counts.get(name) ?? 0) + 1);
 		}
 		done = scan.lastIndex = end;
 	}
-	add(text.slice(done));
+	add(before());
 	while (open.length) undo();
 	return root.children;
 }
