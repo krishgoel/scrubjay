@@ -161,3 +161,11 @@ test("a closing tag in a code span closes nothing in a cell", () => {
 	const html = render("| a | b |\n| - | - |\n| `</box>` | <box>never |");
 	expect(words(html)).toContain("<box>never");
 });
+
+test("an apostrophe after a brace opens no string", () => {
+	const html = render(
+		"<svg>{rows.map((row) => (\n<text>{row.label}'s share</text>\n))}</svg>",
+	);
+	expect(words(html)).toContain("s share");
+	expect(words(html)).not.toContain(".map");
+});

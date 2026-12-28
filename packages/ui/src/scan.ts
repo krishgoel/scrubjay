@@ -71,8 +71,8 @@ export function expression(text: string, from: number, budget: Budget) {
 			if (!open.length) end = i;
 		} else if (
 			(c === '"' || c === "'" || c === "`") &&
-			// After a letter it is an apostrophe.
-			!/[\p{L}\p{N}]/u.test(text[i - 1] as string)
+			// After a letter, or what stands for a word, it is an apostrophe.
+			!/[\p{L}\p{N}}]/u.test(text[i - 1] as string)
 		) {
 			open.push(c);
 			start = i + 1;
