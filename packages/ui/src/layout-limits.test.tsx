@@ -177,3 +177,8 @@ test("a fragment holds words like any tag", () => {
 	expect(words(html)).toContain("s share");
 	expect(words(html)).not.toContain(".map");
 });
+
+test("an empty pair of signs in a label stays", () => {
+	const html = render("<svg><text>a <> b </> c</text></svg>");
+	expect(words(html)).toContain("a <> b </> c");
+});

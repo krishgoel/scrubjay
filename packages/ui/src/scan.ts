@@ -142,6 +142,7 @@ export function wordsIn(source: string, isCode = false): string[] {
 	/** Where we are: among words, or in code until its brace closes. */
 	const frames: ("words" | "code")[] = [isCode ? "code" : "words"];
 	let from = 0;
+	let fragments = 0;
 	const keep = (to: number) => {
 		const word = source.slice(from, to).trim();
 		if (frames.at(-1) === "words" && word) found.push(word);
@@ -153,11 +154,13 @@ export function wordsIn(source: string, isCode = false): string[] {
 		const [c] = next;
 		const i = next.index;
 		const code = frames.at(-1) === "code";
-		// `<>` and `</>` hold words as a tag does.
 		if (c === "<>" || c === "</>") {
+			// In code they hold words as a tag does. In a label they are signs.
+			if (c === "<>" ? !code : !fragments) continue;
 			keep(i);
+			fragments += c === "<>" ? 1 : -1;
 			if (c === "<>") frames.push("words");
-			else if (frames.length > 1) frames.pop();
+			else frames.pop();
 			from = mark.lastIndex;
 		} else if (c === "<") {
 			const tag = readTag(source, i, budget);
