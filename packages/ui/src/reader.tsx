@@ -1,5 +1,5 @@
 import type { RecordId, RecordPart } from "@scrubjay/core";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import {
 	dayKey,
@@ -10,20 +10,24 @@ import {
 } from "./format.ts";
 import { ExternalLink, SafeMarkdown } from "./markdown.tsx";
 import { STATUS } from "./memory.tsx";
-import { Notice, Page, Row } from "./parts.tsx";
+import { ListNotice, Notice, Page, Row } from "./parts.tsx";
 import type { Route } from "./route.ts";
 import { VirtualList } from "./virtual-list.tsx";
 
 const Part = memo(function Part({
 	part,
 	colour,
+	named,
 }: {
+	named: boolean;
 	part: RecordPart;
 	/** Set where the speaker changes, which is where the name is written. */
 	colour: number | undefined;
 }) {
 	return (
-		<div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 px-3 py-2">
+		<div
+			className={`grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 px-3 ${named ? "py-2" : "py-0.5"}`}
+		>
 			<span
 				className={`whitespace-nowrap text-right text-[12px] text-tertiary leading-[18px] tabular-nums ${colour ? "" : "pt-[3px]"}`}
 			>
@@ -45,6 +49,24 @@ const Part = memo(function Part({
 		</div>
 	);
 });
+
+/** How sources name a voice they could not tell, such as "Speaker 2". */
+const GENERIC = /^speaker \d+$/i;
+
+/** Who was there: real names, and only a count of the unnamed. */
+export function people(participants: string[]) {
+	const all = [...new Set(participants)];
+	const names = all.filter((name) => !GENERIC.test(name));
+	const others = all.length - names.length;
+	if (others)
+		names.push(
+			`${others} ${names.length ? "other " : ""}speaker${others === 1 ? "" : "s"}`,
+		);
+	return names.join(", ");
+}
+
+/** Kept on this Mac, for every transcript. */
+const SPEAKERS = "speakers";
 
 /** The parts, each with a colour where its speaker starts talking. */
 function labelled(parts: RecordPart[]) {
@@ -75,6 +97,9 @@ export function Reader({
 		[id],
 	);
 	const { data, failed, retry } = useLoad(client, load);
+	const [named, setNamed] = useState(
+		() => localStorage.getItem(SPEAKERS) !== "hidden",
+	);
 	if (!data)
 		return (
 			<Page>
@@ -99,11 +124,27 @@ export function Reader({
 								SOURCE_NAMES[record.source],
 								`${day}, ${timeOfDay(record.started_at)}`,
 								duration(record),
-								[...new Set(record.participants)].join(", "),
+								people(record.participants),
 							]
 								.filter(Boolean)
 								.join(" · ")}
 						</p>
+						{record.kind === "meeting" && record.parts.length > 0 && (
+							<label className="caption flex items-center gap-1.5 self-start">
+								<input
+									type="checkbox"
+									role="switch"
+									checked={named}
+									aria-checked={named}
+									onChange={(event) => {
+										const next = event.target.checked;
+										localStorage.setItem(SPEAKERS, next ? "shown" : "hidden");
+										setNamed(next);
+									}}
+								/>
+								Speakers
+							</label>
+						)}
 						{record.url && (
 							<p>
 								<ExternalLink href={record.url}>Open original</ExternalLink>
@@ -112,14 +153,24 @@ export function Reader({
 					</div>
 				</header>
 				{record.parts.length === 0 ? (
-					<Notice>Nothing was captured in this one.</Notice>
+					<ListNotice>Nothing was captured in this one.</ListNotice>
 				) : (
 					<VirtualList
 						label="Transcript"
 						items={labelled(record.parts)}
 						itemKey={({ part }) => part.part_id}
 						estimate={60}
-						render={(item) => <Part {...item} />}
+						render={({ part, colour }) => {
+							// A chat's two sides are always told apart.
+							const shown = named || record.kind !== "meeting";
+							return (
+								<Part
+									part={part}
+									colour={shown ? colour : undefined}
+									named={shown}
+								/>
+							);
+						}}
 					/>
 				)}
 			</div>

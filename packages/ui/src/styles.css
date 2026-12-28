@@ -343,6 +343,18 @@ body {
 		background: var(--surface);
 	}
 
+	/*
+	 * In a list, a notice lines up with the rows' text. A padded column already
+	 * sets that edge. Both are here, as a utility would beat the second.
+	 */
+	.notice {
+		padding-inline: 0.75rem;
+	}
+
+	.column.px-3 .notice {
+		padding-inline: 0;
+	}
+
 	/* A place in the sidebar. */
 	.row.nav-row {
 		align-items: center;
@@ -351,6 +363,11 @@ body {
 		flex-shrink: 0;
 		padding: 0 0.5rem;
 		border-radius: 0.4rem;
+	}
+
+	/* Lighter than the selected row, so the two never read as one. */
+	.row.nav-row:hover {
+		background: color-mix(in oklab, var(--surface) 50%, transparent);
 	}
 
 	.selectable {
