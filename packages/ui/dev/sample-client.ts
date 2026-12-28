@@ -342,6 +342,50 @@ function handlers(
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
+		"activity.list": () => {
+			if (empty) return { entries: [], nextCursor: null };
+			const at = (time: string) => prepare({ at: time }).at;
+			const changed = [
+				{ i: 0, what: "suggested", by: "client_1", when: "05T17:20" },
+				{ i: 1, what: "added", by: "owner", when: "05T12:00" },
+				// From an AI that has since been disconnected.
+				{ i: 2, what: "edited", by: "client_9", when: "03T18:00" },
+			] as const;
+			const written = [
+				{ note: notes.find((n) => n.record_id), by: "routine" },
+				{ note: notes.find((n) => !n.record_id && !n.day), by: "owner" },
+			];
+			const entries = [
+				...records.map(({ id, kind, title, source, started_at, ended_at }) => ({
+					type: "record" as const,
+					at: started_at,
+					...{ id, kind, title, source, started_at, ended_at },
+				})),
+				...changed.flatMap(({ i, what, by, when }) => {
+					const memory = memories[i];
+					if (!memory) return [];
+					const { id, statement } = memory;
+					const time = at(`2026-03-${when}:00Z`);
+					return [
+						{ type: "memory" as const, at: time, id, statement, what, by },
+					];
+				}),
+				...written.flatMap(({ note, by }) => {
+					if (!note) return [];
+					const { id, title, record_id, updated_at } = note;
+					const what = "added" as const;
+					return [
+						{
+							type: "note" as const,
+							at: updated_at,
+							...{ id, title, record_id, what, by },
+						},
+					];
+				}),
+			];
+			entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+			return { entries: entries.slice(0, PAGE), nextCursor: null };
+		},
 		"sources.list": () => ({ sources }),
 		"search.query": ({ query, limit }) => ({
 			results: records

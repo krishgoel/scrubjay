@@ -75,3 +75,9 @@ export const MoreIcon = () => (
 		<circle cx="12.5" cy="8" r="0.6" fill="currentColor" />
 	</Icon>
 );
+
+export const NoteIcon = () => (
+	<Icon>
+		<path d="M4 2.25h5.5L12.5 5v8a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25ZM5.75 7.5h4.5M5.75 10.25h4.5" />
+	</Icon>
+);

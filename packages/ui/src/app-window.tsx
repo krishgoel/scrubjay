@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity } from "./activity.tsx";
 import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
@@ -395,6 +396,8 @@ export function AppWindow({
 								onOpen={open}
 								onAdd={start}
 							/>
+						) : list.view === "today" ? (
+							<Activity client={client} now={now} onOpen={open} />
 						) : (
 							<Timeline
 								client={client}
@@ -407,7 +410,6 @@ export function AppWindow({
 												: undefined,
 									project: list.view === "project" ? list.id : undefined,
 								}}
-								daily={list.view === "today"}
 								now={now}
 								onOpen={open}
 							/>
