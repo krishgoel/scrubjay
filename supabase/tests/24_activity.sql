@@ -1,7 +1,7 @@
 -- The app's Activity list: who may read it, what is an entry, and pages that neither skip nor repeat.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(20);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-00000000000a', 'a@example.com'),
@@ -121,6 +121,24 @@ insert into public.records (owner_id, source_id, external_id, kind, started_at)
   from generate_series(1, 60) i;
 set local role authenticated;
 select is(jsonb_array_length(pg_temp.page('{"limit":1000}') -> 'entries'), 50, 'never more than 50');
+
+-- An edit after an approval is an edit, and ten minutes on the dot is still one entry.
+reset role;
+delete from public.operations;
+select pg_temp.op('2030-04-01T10:00Z', 'mem_000000000002', 'approve', 2);
+select pg_temp.op('2030-04-01T10:05Z', 'mem_000000000002', 'replace', 3);
+set local role authenticated;
+select is(pg_temp.said(pg_temp.page('{"limit":50}') || jsonb_build_object('entries',
+  jsonb_path_query_array(pg_temp.page() -> 'entries', '$[*] ? (@.type == "memory")'))), 'mem_000000000002 edited owner',
+  'the edit is what was done last');
+reset role;
+delete from public.operations;
+select pg_temp.op('2030-04-01T10:00Z', 'mem_000000000001', 'remember', 1);
+select pg_temp.op('2030-04-01T10:10Z', 'mem_000000000001', 'withdraw', 2);
+set local role authenticated;
+select is(pg_temp.said(jsonb_build_object('entries',
+  jsonb_path_query_array(pg_temp.page() -> 'entries', '$[*] ? (@.type == "memory")'))), 'mem_000000000001 withdrawn owner',
+  'one entry at the boundary');
 
 select * from finish();
 rollback;

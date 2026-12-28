@@ -53,7 +53,7 @@ begin
       and (o.created_at, ('op_' || lpad(o.id::text, 19, '0')) collate "C") < (cursor_at, cursor_key)
       -- Only the first of a group: nothing by this writer on this thing in the ten minutes before.
       and not exists (select 1 from public.operations p where p.target_id = o.target_id and p.owner_id = owner
-        and p.action = any (actions) and p.created_at > o.created_at - interval '10 minutes'
+        and p.action = any (actions) and p.created_at >= o.created_at - interval '10 minutes'
         and (p.created_at, p.id) < (o.created_at, o.id)
         and case when p.run_id is null then p.actor else 'routine' end
           = case when o.run_id is null then o.actor else 'routine' end)
@@ -66,29 +66,36 @@ begin
         'by', c.writer, 'record_id', c.record_id) end as entry
     from changes c
     cross join lateral (
-      -- The last thing done in the group; edits to what it had just added are still the adding.
-      select case
-        when g.action in ('remember', 'write_note') and g.from_version is null then
-          case when v.status = 'proposed' then 'suggested' else 'added' end
-        when g.action in ('replace', 'write_note') then 'edited'
-        when g.action = 'withdraw' then 'withdrawn'
-        when g.action = 'restore' then 'restored'
-        when g.action = 'approve' then 'approved'
-        else case when v.status = 'proposed' then 'suggested' else 'added' end end as what
+      -- The last thing done in the group. Edits to what it had just added are still the adding.
+      select case when x.done[1] = 'edited' and x.other[1] in ('added', 'suggested') then x.other[1]
+        else x.done[1] end as what
       from (
-        select o.*, sum(case when o.gap then 1 else 0 end) over (order by o.created_at, o.id) as grouped
+        select array_agg(d.did order by d.created_at desc, d.id desc) as done,
+          array_agg(d.did order by d.created_at desc, d.id desc) filter (where d.did <> 'edited') as other
         from (
-          select p.*, p.created_at - lag(p.created_at) over (order by p.created_at, p.id) > interval '10 minutes' as gap
-          from public.operations p
-          where p.owner_id = owner and p.target_id = c.target_id and p.action = any (actions)
-            and (p.created_at, p.id) >= (c.at, c.id)
-            and case when p.run_id is null then p.actor else 'routine' end = c.writer
-        ) o
-      ) g
-      left join public.memory_versions v on v.memory_id = g.target_id and v.version = g.to_version
-      where g.grouped = 0
-      order by (g.action = 'replace' or (g.action = 'write_note' and g.from_version is not null)),
-        g.created_at desc, g.id desc limit 1
+          select g.created_at, g.id, case
+              when g.action in ('remember', 'write_note') and g.from_version is null then
+                case when v.status = 'proposed' then 'suggested' else 'added' end
+              when g.action in ('replace', 'write_note') then 'edited'
+              when g.action = 'withdraw' then 'withdrawn'
+              when g.action = 'restore' then 'restored'
+              when g.action = 'approve' then 'approved'
+              else case when v.status = 'proposed' then 'suggested' else 'added' end end as did
+          from (
+            select o.*, sum(case when o.gap then 1 else 0 end) over (order by o.created_at, o.id) as grouped
+            from (
+              select p.*,
+                p.created_at - lag(p.created_at) over (order by p.created_at, p.id) > interval '10 minutes' as gap
+              from public.operations p
+              where p.owner_id = owner and p.target_id = c.target_id and p.action = any (actions)
+                and (p.created_at, p.id) >= (c.at, c.id)
+                and case when p.run_id is null then p.actor else 'routine' end = c.writer
+            ) o
+          ) g
+          left join public.memory_versions v on v.memory_id = g.target_id and v.version = g.to_version
+          where g.grouped = 0
+        ) d
+      ) x
     ) what
   ), page as (
     select * from (select * from record_entries union all select * from change_entries) e
