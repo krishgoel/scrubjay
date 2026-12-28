@@ -223,3 +223,18 @@ test("an ordinary long list is still drawn", () => {
 	const html = render(`<card>x</card>\n\n${"- one\n  - two\n".repeat(900)}`);
 	expect(html).toContain("<li>");
 });
+
+// Under the total of markers, but all on one line: the pass for code never
+// finishes it in time.
+test("a deeply nested line is turned away before the pass for code", () => {
+	const started = performance.now();
+	render(`<b\n\n${"- ".repeat(1900)}a\n${"\n".repeat(3900)}`);
+	expect(performance.now() - started).toBeLessThan(1000);
+});
+
+// A divider that is one only once its tag has gone slips past the first look.
+test("table cells are capped over all the pieces", () => {
+	const table = `${"a|".repeat(100)}\n${"-|".repeat(100)}<Cite/>\n${"1\n".repeat(60)}`;
+	const html = render(`<card>\n${table}</card>\n`.repeat(4));
+	expect(html.match(/<td/g)?.length ?? 0).toBeLessThan(20_000);
+});

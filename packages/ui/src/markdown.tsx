@@ -37,6 +37,7 @@ const TOTAL = {
 	lines: 2 * MAX_LINES,
 	runs: 3 * MAX_EMPHASIS_RUNS,
 	images: MAX_IMAGES,
+	cells: MAX_CELLS,
 };
 
 /** Deeper trees than this overflow the stack while being drawn. */
@@ -246,7 +247,7 @@ function markdown(text: string, how = PROSE) {
 
 /** A ChatGPT answer with its tags drawn, or null to treat it as any other text. */
 function tagged(text: string) {
-	if (text.length > MAX_TAGGED) return null;
+	if (text.length > MAX_TAGGED || nested(text)) return null;
 	if (cost(text).lines > TOTAL.lines || count(text, /`+/g) > MAX_TICK_RUNS)
 		return null;
 	const nodes = parse(text);
@@ -256,7 +257,7 @@ function tagged(text: string) {
 	const draw = (piece: string, cell: boolean) => {
 		if (!quickToParse(piece)) return plain(piece);
 		const spent = cost(piece);
-		for (const key of ["lines", "runs", "images"] as const) {
+		for (const key of ["lines", "runs", "images", "cells"] as const) {
 			left[key] -= spent[key];
 			if (left[key] < 0) return plain(piece);
 		}
