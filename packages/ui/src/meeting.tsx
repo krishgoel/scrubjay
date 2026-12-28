@@ -233,7 +233,10 @@ export function MeetingNotes({
 				{others.map((note) => (
 					<Summary key={note.id} client={client} note={note} now={now} />
 				))}
-				<MemoryRows memories={found.memories} onOpen={onOpen} />
+				{/* Its heading and rows bring their own padding. */}
+				<div className="-mx-3">
+					<MemoryRows memories={found.memories} onOpen={onOpen} />
+				</div>
 			</div>
 		</div>
 	);
