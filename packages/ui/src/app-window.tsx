@@ -129,6 +129,12 @@ export function AppWindow({
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
 
+	// A way into or out of Settings goes with its screen; keys must still work.
+	const screen = useRef<HTMLDivElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: run for each screen.
+	useEffect(() => {
+		if (document.activeElement === document.body) screen.current?.focus();
+	}, [list.view]);
 	// Going back returns focus to the row that was opened.
 	const opener = useRef<HTMLElement>(null);
 	const open = (next: Route) => {
@@ -230,6 +236,15 @@ export function AppWindow({
 						maxLength={200}
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
+						// Tab goes on to the results, not down the sidebar in between.
+						onKeyDown={(event) => {
+							if (event.key !== "Tab" || event.shiftKey || !query.trim())
+								return;
+							const first = page.current?.querySelector("button");
+							if (!first) return;
+							event.preventDefault();
+							first.focus();
+						}}
 					/>
 					{!query && (
 						<kbd className="caption pointer-events-none absolute top-1.5 right-4 font-sans text-tertiary peer-focus:hidden">
@@ -292,7 +307,9 @@ export function AppWindow({
 					 * rather than painted over, as the window has no background of its own.
 					 */}
 					<div
-						className={`flex h-full flex-col ${covered ? "invisible" : ""}`}
+						ref={screen}
+						tabIndex={-1}
+						className={`flex h-full flex-col outline-none! ${covered ? "invisible" : ""}`}
 						inert={covered}
 					>
 						<div className="page-gutter shrink-0 overflow-hidden pt-2">
