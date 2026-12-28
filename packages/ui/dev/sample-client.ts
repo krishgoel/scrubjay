@@ -230,7 +230,12 @@ function handlers(
 		"projects.list": () => ({ projects: empty ? [] : data.projects }),
 		"notes.list": ({ kind }) => ({
 			notes: notes
-				.filter((note) => !kind || note.kind === kind)
+				// As the app does: with no kind, only the notes that stand alone.
+				.filter((note) =>
+					kind
+						? note.kind === kind
+						: note.kind !== "summary" && !note.record_id,
+				)
 				.map(({ history: _, ...note }) => note),
 			nextCursor: null,
 		}),

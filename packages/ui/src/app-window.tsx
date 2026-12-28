@@ -214,7 +214,7 @@ export function AppWindow({
 				<div className="drag h-[52px] shrink-0" />
 				<nav
 					aria-label="Sections"
-					className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2"
+					className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"
 					onKeyDown={arrowKeys}
 				>
 					{nav({ view: "today" }, TodayIcon, "Today")}
@@ -239,7 +239,7 @@ export function AppWindow({
 					{projects.data?.projects.map((p) =>
 						nav({ view: "project", id: p.id }, ProjectIcon, p.name),
 					)}
-					<div className="mt-auto pt-4">
+					<div className="mt-auto flex flex-col gap-0.5 pt-4">
 						{nav({ view: "sources" }, SourcesIcon, "Sources")}
 						{nav({ view: "connected" }, ConnectedIcon, "Connected AI")}
 						{nav({ view: "settings" }, SettingsIcon, "Settings")}

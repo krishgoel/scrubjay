@@ -275,7 +275,17 @@ export function reads(library: Library): Handlers {
 		"notes.list": async ({ cursor, kind, project }) => {
 			const { rows, nextCursor } = await list(
 				"notes",
-				{ ...current, select: NOTE, ...only({ kind, project_id: project }) },
+				{
+					...current,
+					select: NOTE,
+					...only({ kind, project_id: project }),
+					// With no kind asked for, this is the Notes list: what belongs to a
+					// meeting or chat is shown with it instead.
+					...(kind === undefined && {
+						kind: "neq.summary",
+						record_id: "is.null",
+					}),
+				},
 				cursor,
 				kind === "daily"
 					? { tag: "daily", column: "day", value: when, id: noteId }
