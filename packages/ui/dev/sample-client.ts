@@ -222,10 +222,14 @@ function handlers(
 				const theirs = mine.imported_title ?? found.title;
 				found.title = title || theirs;
 				mine.imported_title = found.title === theirs ? null : theirs;
-				if (!mine.project_by_owner) mine.imported_project = found.project_id;
-				mine.project_by_owner = project !== undefined;
-				found.project_id =
-					project === undefined ? mine.imported_project : project || null;
+				const source = mine.project_by_owner
+					? mine.imported_project
+					: found.project_id;
+				// The source's own project, sent back, is still the source's.
+				mine.project_by_owner =
+					project === "" || (project !== undefined && project !== source);
+				mine.imported_project = source;
+				found.project_id = mine.project_by_owner ? project || null : source;
 				mine.version += 1;
 			});
 			return { id, version: mine.version };
