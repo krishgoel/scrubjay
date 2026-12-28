@@ -812,6 +812,28 @@ test("a sign-out another project held back finishes when its own returns", async
 	expect(requests("logout").length).toBe(1);
 });
 
+test("a request never goes to a project the sign-in isn't for", async () => {
+	const other = standInSupabase();
+	const options: Parameters<typeof setUp>[0] = { entered: true };
+	const { account } = await setUp(options);
+	await account.signIn();
+	options.server = other.url;
+	await expect(account.send("/rest/v1/rpc/search")).rejects.toThrow(SignedOut);
+	expect(other.state.requests).toEqual([]);
+	other.stop();
+});
+
+test("what a failed sign-in was issued is kept for its own project", async () => {
+	const { account, store } = await setUp({ entered: true });
+	supabase.state.logout = () => 500;
+	store.save = () => {
+		throw new Error("no room");
+	};
+	await expect(account.signIn()).rejects.toThrow("no room");
+	const [left] = store.leftovers();
+	expect(left?.secrets?.project).toBe(supabase.url);
+});
+
 test("a sign-in saved before projects were recorded", async () => {
 	const first = await setUp();
 	await first.account.signIn();

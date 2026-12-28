@@ -23,9 +23,14 @@ async function app(built: Config | null = null, folder?: string) {
 			cancel: () => void cancelled++,
 			retry: () => void retried++,
 		}),
-		describe: {},
-		confirm: async () => false,
+		describe: project.describe(() => signedIn),
+		confirm: async (question) => {
+			asked.push(question.detail);
+			return answer.yes;
+		},
 	});
+	const asked: string[] = [];
+	const answer = { yes: true };
 	const ask = (name: "server.save" | "server.forget", pressed = true) =>
 		bridge(
 			{
@@ -56,6 +61,8 @@ async function app(built: Config | null = null, folder?: string) {
 		ask,
 		save,
 		state,
+		asked,
+		answer,
 		cancelled: () => cancelled,
 		retried: () => retried,
 		signIn: () => {
@@ -144,4 +151,19 @@ test("the address and key are never logged", async () => {
 		expect(JSON.stringify(log.mock.calls)).not.toMatch(/invented/);
 		log.mockRestore();
 	}
+});
+
+test("saving is asked about outside the page, with the host in full", async () => {
+	const { project, save, asked, answer, cancelled } = await app();
+	answer.yes = false;
+	expect((await save("https://inv\u0435nted.supabase.co/x", key)).ok).toBe(
+		false,
+	);
+	expect(asked[0]).toContain(new URL("https://inv\u0435nted.supabase.co").host);
+	expect(asked[0]).toContain("xn--");
+	expect(project.current()).toBeNull();
+	expect(cancelled()).toBe(0);
+	// Nothing to ask about what would be refused anyway.
+	expect((await save(url, "sb_secret_x")).ok).toBe(false);
+	expect(asked.length).toBe(1);
 });

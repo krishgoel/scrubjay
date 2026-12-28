@@ -41,6 +41,10 @@ const saved = z.object({
 	accounts: z.record(z.string(), sources),
 });
 
+/** What sync knows is by project and account: another project has seen nothing. */
+export const accountKey = (project: string, email: string) =>
+	JSON.stringify([project, email]);
+
 export type FileState = z.infer<typeof file>;
 export type SourceState = z.infer<typeof source>;
 
@@ -57,8 +61,18 @@ function load(path: string): z.infer<typeof saved> {
 	}
 }
 
-export function openState(path: string) {
+/**
+ * `built` is the project the app came with. What was saved before projects were
+ * recorded is under an email alone, and belongs to it; with none, to nobody.
+ */
+export function openState(path: string, built: string | null = null) {
 	const state = load(path);
+	if (built)
+		for (const [email, sources] of Object.entries(state.accounts)) {
+			if (email.startsWith("[")) continue;
+			state.accounts[accountKey(built, email)] ??= sources;
+			delete state.accounts[email];
+		}
 	let writing: Promise<unknown> = Promise.resolve();
 	return {
 		/** Paused until the owner says otherwise: nothing real leaves before. */

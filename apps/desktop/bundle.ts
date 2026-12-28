@@ -39,16 +39,7 @@ const EXAMPLES = new Set([
 	"sb_publishable_your_key",
 ]);
 
-/** A build anyone may download carries nobody's project. Says which file does. */
-function leaks(text: string) {
-	const found = text.match(
-		/[a-z0-9-]+\.supabase\.co\b|sb_publishable_[A-Za-z0-9_-]*/gi,
-	);
-	return !!found?.some((value) => !EXAMPLES.has(value));
-}
-
-export async function pack(project: string, asar: string, open = false) {
-	const stage = await mkdtemp(join(tmpdir(), "scrubjay-stage-"));
+async function* packed(project: string) {
 	for (const folder of ["out", "resources"])
 		for (const entry of await readdir(join(project, folder), {
 			recursive: true,
@@ -56,12 +47,46 @@ export async function pack(project: string, asar: string, open = false) {
 		})) {
 			const from = join(entry.parentPath, entry.name);
 			const path = relative(project, from);
-			if (!entry.isFile() || !PACKED.test(path)) continue;
-			// The path only: the value is what mustn't be shown.
-			if (open && leaks(await readFile(from, "utf8")))
-				throw new Error(`${path} has a project's address or key in it.`);
-			await cp(from, join(stage, path));
+			if (entry.isFile() && PACKED.test(path)) yield { from, path };
 		}
+}
+
+/** The hosts and keys this Mac's .env files and environment hold for the app. */
+function own(project: string) {
+	const env = loadEnv("production", project, [
+		"MAIN_VITE_",
+		"VITE_",
+		"SUPABASE_",
+	]);
+	return Object.entries(env)
+		.flatMap(([name, value]) => {
+			if (value.startsWith("https://")) return URL.parse(value)?.host ?? value;
+			return /_KEY$/.test(name) || /^(sb_|eyJ)/.test(value) ? value : [];
+		})
+		.filter((value) => value && !EXAMPLES.has(value));
+}
+
+/** A build anyone may download carries nobody's project. Says which file does. */
+async function refuseProject(project: string) {
+	const mine = own(project);
+	for await (const { from, path } of packed(project)) {
+		const text = await readFile(from, "utf8");
+		const found = text.match(
+			/[a-z0-9-]+\.supabase\.co\b|sb_publishable_[A-Za-z0-9_-]*/gi,
+		);
+		// The path only: the value is what mustn't be shown.
+		if (
+			mine.some((value) => text.includes(value)) ||
+			found?.some((value) => !EXAMPLES.has(value))
+		)
+			throw new Error(`${path} has a project's address or key in it.`);
+	}
+}
+
+export async function pack(project: string, asar: string) {
+	const stage = await mkdtemp(join(tmpdir(), "scrubjay-stage-"));
+	for await (const { from, path } of packed(project))
+		await cp(from, join(stage, path));
 	const { name, productName, version, main } = JSON.parse(
 		await readFile(join(project, "package.json"), "utf8"),
 	);
@@ -78,7 +103,7 @@ export async function pack(project: string, asar: string, open = false) {
 export async function bundle(
 	project: string,
 	app: string,
-	{ id = BUNDLE_ID, open = false } = {},
+	{ id = BUNDLE_ID } = {},
 ) {
 	const require = createRequire(import.meta.url);
 	const electron = dirname(require.resolve("electron/package.json"));
@@ -136,7 +161,7 @@ export async function bundle(
 	await rm(join(resources, "default_app.asar"));
 	await rm(join(resources, "electron.icns"));
 	const asar = join(resources, "app.asar");
-	await pack(project, asar, open);
+	await pack(project, asar);
 	const { version } = JSON.parse(
 		await readFile(join(project, "package.json"), "utf8"),
 	);
@@ -176,15 +201,32 @@ export async function bundle(
 	await $`codesign --verify --deep --strict ${app}`;
 }
 
+/** `--public` builds with no project in it, whatever .env says. */
+export async function release(
+	args: string[],
+	project: string,
+	steps: {
+		build: (open: boolean) => Promise<void>;
+		bundle: () => Promise<void>;
+	},
+) {
+	const open = args.includes("--public");
+	if (!open) config(loadEnv("production", project, "MAIN_VITE_"));
+	await steps.build(open);
+	if (open) await refuseProject(project);
+	await steps.bundle();
+}
+
 if (import.meta.main) {
 	const project = import.meta.dirname;
-	// `--public` builds with no project in it, whatever .env says.
-	const open = process.argv.includes("--public");
-	if (!open) config(loadEnv("production", project, "MAIN_VITE_"));
-	await $`bun run build`
-		.cwd(project)
-		.env({ ...process.env, SCRUBJAY_PUBLIC: open ? "1" : "" });
 	const app = join(project, "dist/Scrubjay.app");
-	await bundle(project, app, { open });
+	await release(process.argv.slice(2), project, {
+		build: async (open) => {
+			await $`bun run build`
+				.cwd(project)
+				.env({ ...process.env, SCRUBJAY_PUBLIC: open ? "1" : "" });
+		},
+		bundle: () => bundle(project, app),
+	});
 	console.log(app);
 }

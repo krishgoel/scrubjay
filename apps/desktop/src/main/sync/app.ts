@@ -8,7 +8,7 @@ import type { createWindows } from "../windows.ts";
 import { createEngine } from "./engine.ts";
 import { list, roots, WATCHED, type Watched } from "./files.ts";
 import type { createReader } from "./reader.ts";
-import { openState } from "./state.ts";
+import { accountKey, openState } from "./state.ts";
 
 /** How often the sources that are on are looked at again. */
 const EVERY = 300_000;
@@ -20,6 +20,8 @@ export function createSync({
 	home,
 	data,
 	email,
+	project,
+	built,
 	call,
 	emit,
 	reader,
@@ -29,18 +31,25 @@ export function createSync({
 	data: string;
 	/** Who is signed in, or null. */
 	email: () => string | null;
+	/** The project in use, and the one the build came with. */
+	project: () => string | null;
+	built: string | null;
 	call: Library["call"];
 	emit: ReturnType<typeof createWindows>["emit"];
 	reader: Pick<ReturnType<typeof createReader>, "read" | "close">;
 }) {
 	const changed = () => emit("data.changed", {});
+	const account = () => {
+		const [who, url] = [email(), project()];
+		return who && url ? accountKey(url, who) : undefined;
+	};
 	const engine = createEngine({
-		state: openState(join(data, "sync.json")),
+		state: openState(join(data, "sync.json"), built),
 		roots: roots(home),
 		list,
 		read: reader.read,
 		call,
-		account: () => email() ?? undefined,
+		account,
 		progress: (event) => emit("sync.progress", event),
 		changed,
 	});

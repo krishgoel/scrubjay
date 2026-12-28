@@ -26,6 +26,7 @@ import { createSync } from "./sync/app.ts";
 import { spawnReader } from "./sync/electron.ts";
 import { createReader } from "./sync/reader.ts";
 import { send } from "./sync/send.ts";
+import { accountKey } from "./sync/state.ts";
 import { createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
@@ -97,6 +98,8 @@ async function start() {
 		home: app.getPath("home"),
 		data: app.getPath("userData"),
 		email: () => account.state().email,
+		project: () => project.current()?.url ?? null,
+		built: built?.url ?? null,
 		call: library.call,
 		emit: (name, value) => windows.emit(name, value),
 		reader: createReader({ spawn: spawnReader }),
@@ -108,7 +111,10 @@ async function start() {
 		reader: createReader({ spawn: spawnReader }),
 		send,
 		call: library.call,
-		account: () => account.state().email ?? undefined,
+		account: () => {
+			const [who, url] = [account.state().email, project.current()?.url];
+			return who && url ? accountKey(url, who) : undefined;
+		},
 		emit: (progress) => windows.emit("sync.progress", progress),
 		changed: () => windows.emit("data.changed", {}),
 	});
@@ -183,6 +189,7 @@ async function start() {
 			...asked.describe,
 			...approval.describe,
 			...imports.describe,
+			...project.describe(() => account.state().signedIn),
 		},
 		confirm: windows.confirm,
 	});

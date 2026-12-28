@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { listPackage } from "@electron/asar";
-import { config, pack } from "./bundle.ts";
+import { config, pack, release } from "./bundle.ts";
 
 test("only the built files, the tray icons and package.json are packed", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "scrubjay-bundle-"));
@@ -71,29 +71,78 @@ test("a bundle is made with a usable server", () => {
 	).not.toThrow();
 });
 
-test.each([
-	"const url = 'https://abcdefgh.supabase.co';",
-	// Put together here, or the secret scan takes it for a real one.
-	`const key = "${["sb", "publishable", "planted"].join("_")}";`,
-])("a public bundle with a project in it isn't made: %s", async (planted) => {
-	const dir = await mkdtemp(join(tmpdir(), "scrubjay-public-"));
-	const project = join(dir, "project");
+/** A project folder that has been built, with `code` in its main process. */
+async function built(code: string, env = "") {
+	const project = await mkdtemp(join(tmpdir(), "scrubjay-public-"));
 	await mkdir(join(project, "out/main"), { recursive: true });
 	await mkdir(join(project, "resources"), { recursive: true });
-	await writeFile(
-		join(project, "package.json"),
-		JSON.stringify({ name: "n", version: "1.0.0", main: "m" }),
+	await writeFile(join(project, "out/main/index.js"), code);
+	if (env) await writeFile(join(project, ".env"), env);
+	return project;
+}
+
+/** `release` with the slow steps replaced by notes of what they were told. */
+async function released(args: string[], project: string) {
+	const steps: string[] = [];
+	const done = release(args, project, {
+		build: async (open) => void steps.push(`build ${open}`),
+		bundle: async () => void steps.push("bundle"),
+	});
+	const failed = await done.then(
+		() => "",
+		(error: Error) => error.message,
 	);
-	const file = join(project, "out/main/index.js");
-	// What the screens show as examples is fine.
-	await writeFile(
-		file,
-		'"https://your-project.supabase.co sb_publishable_your_key sb_publishable_"',
+	await rm(project, { recursive: true, force: true });
+	return { steps, failed };
+}
+
+const env =
+	"MAIN_VITE_SUPABASE_URL=https://api.invented.example\nMAIN_VITE_SUPABASE_KEY=sb_publishable_your_key\n";
+
+test.each([
+	["const url = 'https://abcdefgh.supabase.co';", ""],
+	// Put together here, or the secret scan takes it for a real one.
+	[`const key = "${["sb", "publishable", "planted"].join("_")}";`, ""],
+	// A domain of the owner's own, which only the .env file says is theirs.
+	["const url = 'https://api.invented.example/x';", env],
+])("a public app with a project in it isn't made: %s", async (code, file) => {
+	const { steps, failed } = await released(
+		["--public"],
+		await built(code, file),
 	);
-	await pack(project, join(dir, "a.asar"), true);
-	await writeFile(file, planted);
-	await expect(pack(project, join(dir, "b.asar"), true)).rejects.toThrow(
-		"out/main/index.js",
+	expect(failed).toContain("out/main/index.js");
+	expect(steps).toEqual(["build true"]);
+});
+
+test("what the screens show as examples is fine in a public app", async () => {
+	const code =
+		'"https://your-project.supabase.co sb_publishable_your_key sb_publishable_"';
+	expect(await released(["--public"], await built(code, env))).toEqual({
+		steps: ["build true", "bundle"],
+		failed: "",
+	});
+});
+
+test("the normal command builds with the project in .env", async () => {
+	expect(
+		await released([], await built("https://api.invented.example", env)),
+	).toEqual({ steps: ["build false", "bundle"], failed: "" });
+});
+
+test.each([
+	["1", "NO_PROJECT_"],
+	["", "MAIN_VITE_"],
+])("the public build reads no project: %s", (flag, prefix) => {
+	const read = Bun.spawnSync(
+		[
+			process.execPath,
+			"-e",
+			'console.log((await import("./electron.vite.config.ts")).default.main.envPrefix)',
+		],
+		{
+			cwd: import.meta.dirname,
+			env: { ...process.env, SCRUBJAY_PUBLIC: flag },
+		},
 	);
-	await rm(dir, { recursive: true, force: true });
+	expect(read.stdout.toString().trim()).toBe(prefix);
 });
