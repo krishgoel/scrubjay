@@ -97,14 +97,17 @@ export async function bundle(project: string, app: string, id = BUNDLE_ID) {
 		);
 	}
 
-	// The only icon there is, the menu bar's, scaled up.
 	const icons = join(
 		await mkdtemp(join(tmpdir(), "scrubjay-icon-")),
 		"a.iconset",
 	);
 	await $`mkdir ${icons}`;
 	for (const size of [16, 32, 128, 256, 512])
-		await $`sips -z ${size} ${size} ${join(project, "resources/trayTemplate@2x.png")} --out ${join(icons, `icon_${size}x${size}.png`)}`.quiet();
+		for (const [scale, suffix] of [
+			[1, ""],
+			[2, "@2x"],
+		] as const)
+			await $`sips -z ${size * scale} ${size * scale} ${join(project, "resources/icon.png")} --out ${join(icons, `icon_${size}x${size}${suffix}.png`)}`.quiet();
 	await $`iconutil -c icns ${icons} -o ${join(resources, "scrubjay.icns")}`;
 	await rm(dirname(icons), { recursive: true });
 

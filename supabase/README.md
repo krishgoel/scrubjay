@@ -72,6 +72,8 @@ Access tokens already issued work until they expire, up to 10 minutes with the s
 
 Titles: between imports holding the same messages, the last one wins. A partial export does not rename a fuller record, and a note you or an AI edited keeps its title.
 
+A title or project you set on a record stays through every import, and clearing it brings the source's back. Two cases catch up on the record's next import rather than at once: a project the source would give a record you had placed yourself, and a new source title that was the same as yours.
+
 A call that lists one record twice is refused, so send each listing in its own call. A meeting line whose words change is hidden, not overwritten, and the new words get their own part.
 
 ## What an AI client may call
