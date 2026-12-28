@@ -6,7 +6,7 @@
 
 import { parse as markdownParser, postprocess, preprocess } from "micromark";
 import { gfmTable } from "micromark-extension-gfm-table";
-import { expression, READABLE, readTag, wordsIn } from "./scan.ts";
+import { expression, READABLE, readTag, SURELY_CODE, wordsIn } from "./scan.ts";
 
 export interface Element {
 	name: string;
@@ -37,19 +37,14 @@ const KNOWN = new Set([
 ]);
 const MAX_DEPTH = 20;
 const MAX_TAGS = 3000;
-const MAX_PIPES = 20_000;
+const MAX_CELLS = 20_000;
+const MAX_NESTED = 2000;
 /** A code fence, a run of backticks, the start of a tag, or of an expression. */
 const NEXT = /^[ \t]*(`{3,}|~{3,})|(`+)|<(?=\/?[A-Za-z])|\{/gm;
 /** Tags that stand in a line of text, and so cut nothing. */
 const IN_A_LINE = new Set([
 	...["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"],
 ]);
-/** What only code has, as against braces in prose. */
-const SURELY_CODE = /\.map\(|=>\s*[<([{]/;
-const holdsTag = (code: string) =>
-	[...code.matchAll(/<\/?([A-Za-z][\w-]*)/g)].some(([, name = ""]) =>
-		KNOWN.has(name),
-	);
 /** Tags read whole whose words are picked out when shown. */
 const DRAWN = /^(svg|Chart|MapWidget)/;
 /** A line that starts a list item. */
@@ -175,24 +170,29 @@ function shapes(text: string, tables: boolean) {
 }
 
 /**
- * Whether the text may hold tables, or null if it holds too much of one to look
- * through: the table pass takes the product of its columns and rows.
+ * Whether the text may hold tables, or null if one would be too big to look
+ * through: every line from a header down is a row, with pipes or without.
  */
 function tablesIn(text: string) {
+	const lines = text.split(/\r\n?|\n/);
+	const divider = lines.findIndex(
+		(line) =>
+			/^[>|: \t-]+$/.test(line) && line.includes("-") && /[|:]/.test(line),
+	);
+	if (divider < 0) return false;
 	let widest = 0;
-	let piped = 0;
-	let pipes = 0;
-	let divided = false;
-	for (const line of text.split(/\r\n?|\n/)) {
-		const cells = line.split("|").length - 1;
-		if (cells) piped++;
-		pipes += cells;
-		widest = Math.max(widest, cells + 1);
-		divided ||=
-			/^[>|: \t-]+$/.test(line) && line.includes("-") && /[|:]/.test(line);
-	}
-	if (!divided) return false;
-	return pipes > MAX_PIPES || widest * piped > MAX_PIPES ? null : true;
+	for (const line of lines) widest = Math.max(widest, line.split("|").length);
+	const rows = lines.length - Math.max(0, divider - 1);
+	return widest * rows > MAX_CELLS ? null : true;
+}
+
+/** List and quote markers opened on a line after its first, over all lines. */
+function nestedMarkers(text: string) {
+	const prefixes = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))+/gm;
+	let nested = 0;
+	for (const [prefix] of text.matchAll(prefixes))
+		nested += (prefix.match(/>|[-+*]|\d+[.)]/g)?.length ?? 1) - 1;
+	return nested;
 }
 
 /** Whether a position is in one of the ranges, asked in rising order. */
@@ -216,7 +216,8 @@ export function parse(
 ): Node[] | null {
 	if (!/<\/?[A-Za-z]/.test(text)) return [text];
 	const tabled = markdown && tablesIn(text);
-	if (tabled === null) return null;
+	if (tabled === null || (markdown && nestedMarkers(text) > MAX_NESTED))
+		return null;
 	const { code, tables, indented, codeLines } = shapes(
 		markdown ? text : "",
 		tabled === true,
@@ -327,7 +328,7 @@ export function parse(
 			const source = text.slice(start + 1, read.end);
 			const alone = /^\s*(["'`])(?:(?!\1)[^\\])*\1\s*$/.test(source);
 			// Braces are prose unless they are surely code: words matter more.
-			if (!alone && !SURELY_CODE.test(source) && !holdsTag(source)) continue;
+			if (!alone && !SURELY_CODE.test(source)) continue;
 			add(before(start));
 			if (alone) add(say(source.trim().slice(1, -1)));
 			else {

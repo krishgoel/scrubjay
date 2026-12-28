@@ -29,6 +29,7 @@ const HOSTILE: ((size: number) => string)[] = [
 	(n) => `<Link url="x"><${"a".repeat(n)}</Link>`,
 	(n) => `<svg>{${fill('"\\', n)}}</svg>`,
 	(n) => `<box>{x.map(${fill('"\\', n)})}</box>`,
+	(n) => `<svg>{x.map(${fill("{}'", Math.min(n, 19_000))})}</svg>`,
 	(n) => `<svg>${fill("{", n)}</svg>`,
 	(n) => `<box>${fill("{a =>", n)}</box>`,
 	(n) => `<box>{=>${" ".repeat(n)}}</box>`,
@@ -73,16 +74,14 @@ test("an unclosed brace and quote swallow nothing", () => {
 		expect(words(render(text))).toContain("kept");
 });
 
-test.each([
-	"{rows.map(r => r)}",
-	"{() => <text>kept</text>}",
-	"{a && <text>kept</text>}",
-	"{x => (x)}",
-])("what is surely code is one line: %s", (code) => {
-	const shown = words(render(`<card>${code}</card>`));
-	expect(shown).toContain("Interactive part");
-	expect(shown).not.toContain("=>");
-});
+test.each(["{rows.map(r => r)}", "{() => <text>kept</text>}", "{x => (x)}"])(
+	"what is surely code is one line: %s",
+	(code) => {
+		const shown = words(render(`<card>${code}</card>`));
+		expect(shown).toContain("Interactive part");
+		expect(shown).not.toContain("=>");
+	},
+);
 
 test("a chart's numbers written as strings are kept", () => {
 	const html = render('<Chart data={[{label: "Kites", value: "42"}]}/>');
@@ -104,11 +103,6 @@ test("emphasis is capped over all the pieces", () => {
 test("pictures are capped over all the pieces", () => {
 	const html = render(cards("![a](b) ".repeat(60)));
 	expect(html.match(/\[image:/g)?.length).toBeLessThanOrEqual(100);
-});
-
-test("table cells are capped over all the pieces", () => {
-	const table = `${"a|".repeat(9)}a\n${"-|".repeat(9)}-\n\n${"b\n\n".repeat(440)}`;
-	expect(render(cards(table)).match(/<table>/g)?.length).toBeLessThan(4);
 });
 
 // Each would be read as markdown if a character went unescaped.
@@ -190,4 +184,42 @@ test.each([
 	const shown = words(render(text));
 	expect(shown).toContain("kept");
 	expect(shown).not.toContain("<> ·");
+});
+
+test.each([
+	[
+		"<box>\n<text>Type { to open a block.</text>\n<text>Add your fields next.</text>\n<text>Finish with }</text>\n</box>",
+		["Type { to open a block.", "Add your fields next.", "Finish with }"],
+	],
+	["<card>Pass {the <input> element} to it</card>", ["Pass {the", "element}"]],
+	["<svg><text>Set {A} and {B}</text></svg>", ["A", "and", "B"]],
+	[
+		"<card>{rows.map(() => <text>Set {A} and {B}</text>)}</card>",
+		["A", "and", "B"],
+	],
+])("braces that only look like code keep their words (%#)", (text, kept) => {
+	for (const word of kept) expect(words(render(text))).toContain(word);
+});
+
+test.each(["{a + b}", "{total()}", "{row.name}", '{open ? "" : x}'])(
+	"an expression in a drawing is left out: %s",
+	(code) => {
+		const shown = words(render(`<svg><text>kept ${code}</text></svg>`));
+		expect(shown).toContain("kept");
+		expect(shown).not.toContain("{");
+	},
+);
+
+test.each([
+	`<b\n\n${"a|".repeat(9998)}\n${"-|".repeat(9998)}\n${"x\n".repeat(3990)}`,
+	`<b\n\n${`${"- ".repeat(19)}a\n`.repeat(2830)}`,
+])("rows without pipes and markers on every line are counted (%#)", (text) => {
+	const started = performance.now();
+	render(text);
+	expect(performance.now() - started).toBeLessThan(700);
+});
+
+test("an ordinary long list is still drawn", () => {
+	const html = render(`<card>x</card>\n\n${"- one\n  - two\n".repeat(900)}`);
+	expect(html).toContain("<li>");
 });

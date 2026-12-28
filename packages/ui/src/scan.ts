@@ -16,6 +16,10 @@ const NAME = /[A-Za-z][\w-]*/y;
 const UNQUOTED = /[^\s"'{}<>/=]+/y;
 /** A string, ending on its own line. */
 const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
+/** What only code has, as against braces in prose. */
+export const SURELY_CODE = /\.map\(|=>\s*[<([{]/;
+/** An operator, a call, a dot or a quote. */
+const LIKE_CODE = /&&|\|\||==|!=|[+*/%<>=?!&|^."'`]|\s-\s|[\w$\]]\s*\(/;
 const HOLDS = /\s*[<{]/y;
 const STRING_ALONE = /\{\s*(["'])((?:(?!\1)[^\\\n{}<])*)\1\s*\}/y;
 export const at = (pattern: RegExp, text: string, index: number) => {
@@ -147,8 +151,6 @@ export function wordsIn(source: string, isCode = false): string[] {
 		const word = source.slice(from, to).trim();
 		if (frames.at(-1) !== "code" && word) found.push(word);
 	};
-	/** Up to where a quote is known not to close. */
-	const open: Record<string, number> = {};
 	const mark = /<\/?>|<(?=\/?[A-Za-z])|[{}"'`]/g;
 	for (let next = mark.exec(source); next; next = mark.exec(source)) {
 		const [c] = next;
@@ -176,13 +178,16 @@ export function wordsIn(source: string, isCode = false): string[] {
 			} else if (!tag.selfClosing) frames.push("words");
 			from = mark.lastIndex = tag.end;
 		} else if (c === "{") {
-			if (!code) {
-				const read = expression(source, i, budget);
-				if (!read || read.broken) continue;
-			}
-			keep(i);
 			// A string alone in braces is just words.
 			const alone = !code && at(STRING_ALONE, source, i);
+			if (!code && !alone) {
+				const read = expression(source, i, budget);
+				if (!read || read.broken) continue;
+				// Braces in a label are words unless something in them says code.
+				const inside = source.slice(i + 1, read.end);
+				if (!SURELY_CODE.test(inside) && !LIKE_CODE.test(inside)) continue;
+			}
+			keep(i);
 			if (alone) {
 				found.push(alone[2] as string);
 				mark.lastIndex = STRING_ALONE.lastIndex;
@@ -193,13 +198,8 @@ export function wordsIn(source: string, isCode = false): string[] {
 			frames.pop();
 			from = mark.lastIndex;
 		} else if (code && !/[\p{L}\p{N}]/u.test(source[i - 1] ?? "")) {
-			if (i < (open[c] ?? 0)) continue;
 			const string = at(STRING, source, i);
-			if (!string) {
-				const line = c === "`" ? -1 : source.indexOf("\n", i);
-				open[c] = line < 0 ? source.length : line;
-				continue;
-			}
+			if (!string) continue;
 			const word = string[0].slice(1, -1);
 			// Strings in a drawing's code are mostly colours and sizes.
 			if (
