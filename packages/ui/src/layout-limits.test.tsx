@@ -169,3 +169,11 @@ test("an apostrophe after a brace opens no string", () => {
 	expect(words(html)).toContain("s share");
 	expect(words(html)).not.toContain(".map");
 });
+
+test("a fragment holds words like any tag", () => {
+	const html = render(
+		"<svg>{rows.map((row) => (<>{row.label}'s share</>))}</svg>",
+	);
+	expect(words(html)).toContain("s share");
+	expect(words(html)).not.toContain(".map");
+});

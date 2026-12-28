@@ -148,12 +148,18 @@ export function wordsIn(source: string, isCode = false): string[] {
 	};
 	/** Up to where a quote is known not to close. */
 	const open: Record<string, number> = {};
-	const mark = /<(?=\/?[A-Za-z])|[{}"'`]/g;
+	const mark = /<\/?>|<(?=\/?[A-Za-z])|[{}"'`]/g;
 	for (let next = mark.exec(source); next; next = mark.exec(source)) {
 		const [c] = next;
 		const i = next.index;
 		const code = frames.at(-1) === "code";
-		if (c === "<") {
+		// `<>` and `</>` hold words as a tag does.
+		if (c === "<>" || c === "</>") {
+			keep(i);
+			if (c === "<>") frames.push("words");
+			else if (frames.length > 1) frames.pop();
+			from = mark.lastIndex;
+		} else if (c === "<") {
 			const tag = readTag(source, i, budget);
 			if (!tag) continue;
 			keep(i);
