@@ -7,7 +7,6 @@ export type Route =
 				| "today"
 				| "meetings"
 				| "conversations"
-				| "notes"
 				| "memory"
 				| "sources"
 				| "connected"
