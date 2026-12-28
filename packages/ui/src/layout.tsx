@@ -137,7 +137,8 @@ function codeLines(text: string) {
 			// Four spaces in, a marker starts a list only inside one.
 			if (item && (listed || indent(line) < 4)) listed = item[0].length;
 			else if (/^\S/.test(line)) listed = 0;
-			may = false;
+			// Code may follow a heading with no blank line.
+			may = /^ {0,3}#{1,6}[ \t]/.test(line);
 		}
 		at += line.length + 1;
 	}
@@ -185,7 +186,7 @@ export function parse(text: string): Node[] | null {
 			!(
 				typeof last === "string" && /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m.test(last)
 			);
-		return indent(spaces) >= 4 && cut && !code.has(done + first)
+		return indent(spaces) >= 4 && first && cut && !code.has(done + first)
 			? chunk.slice(0, first) + chunk.slice(first + spaces.length)
 			: chunk;
 	};

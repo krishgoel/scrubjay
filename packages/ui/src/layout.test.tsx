@@ -227,3 +227,15 @@ test("a word's tag after a card keeps the next paragraph prose", () => {
 	);
 	expect(html).not.toContain("<pre");
 });
+
+test("code right under a heading stays code after a card", () => {
+	const html = render(
+		"<card>Plan</card>\n\n## Steps <Entity>setup</Entity>\n    run it",
+	);
+	expect(html).toContain("<pre");
+});
+
+test("spaces in the middle of a line stay a gap", () => {
+	const html = render("<card>a</card>\n\nIs <Entity>42</Entity>    dollars");
+	expect(words(html)).not.toContain("42dollars");
+});
