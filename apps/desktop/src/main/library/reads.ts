@@ -238,6 +238,25 @@ export function reads(library: Library): Handlers {
 					record_id: `eq.${id}`,
 				}),
 			]);
+			const first = notes.length
+				? await all(
+						"note_versions",
+						{
+							select: "note_id,written_by",
+							version: "eq.1",
+							and: `(note_id.in.(${notes.map((note) => note.id).join()}))`,
+						},
+						"note_id",
+					)
+				: [];
+			const createdBy = <Item extends { id: unknown; written_by: unknown }>(
+				note: Item,
+			) => ({
+				...note,
+				created_by:
+					first.find((version) => version.note_id === note.id)?.written_by ??
+					note.written_by,
+			});
 			// Proof of an earlier wording doesn't link today's memory to this record.
 			const memories = new Map(
 				proof.flatMap(({ version, memory }) => {
@@ -265,7 +284,9 @@ export function reads(library: Library): Handlers {
 						})),
 					),
 				},
-				notes: usable("note", noteShape, notes.sort(newestFirst)),
+				notes: usable("note", noteShape, notes.sort(newestFirst)).map((note) =>
+					createdBy(note as Row & { id: unknown; written_by: unknown }),
+				),
 				memories: usable("memory", memoryShape, [...memories.values()]),
 			};
 		},

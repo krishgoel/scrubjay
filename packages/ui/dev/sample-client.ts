@@ -209,7 +209,10 @@ function handlers(
 				},
 				notes: notes
 					.filter((note) => note.record_id === id)
-					.map(({ history: _, ...note }) => note),
+					.map(({ history, ...note }) => ({
+						...note,
+						created_by: history[0]?.written_by ?? note.written_by,
+					})),
 				memories: memories
 					.filter((m) => m.evidence.some((e) => e.record_id === id))
 					.map(({ evidence: _, history: __, ...memory }) => memory),
@@ -225,10 +228,14 @@ function handlers(
 				const theirs = mine.imported_title ?? found.title;
 				found.title = title || theirs;
 				mine.imported_title = found.title === theirs ? null : theirs;
-				if (!mine.project_by_owner) mine.imported_project = found.project_id;
-				mine.project_by_owner = project !== undefined;
-				found.project_id =
-					project === undefined ? mine.imported_project : project || null;
+				const source = mine.project_by_owner
+					? mine.imported_project
+					: found.project_id;
+				// The source's own project, sent back, is still the source's.
+				mine.project_by_owner =
+					project === "" || (project !== undefined && project !== source);
+				mine.imported_project = source;
+				found.project_id = mine.project_by_owner ? project || null : source;
 				mine.version += 1;
 			});
 			return { id, version: mine.version };
@@ -277,7 +284,7 @@ function handlers(
 			saved(() => {
 				memories.splice(memories.indexOf(find(id)), 1);
 			}),
-		"notes.save": ({ id, version, title, body }) => {
+		"notes.save": ({ id, version, title, body, record_id }) => {
 			if (!id) {
 				const made = {
 					id: `note_${invented()}` as (typeof notes)[number]["id"],
@@ -285,10 +292,10 @@ function handlers(
 					title,
 					body,
 					day: null,
-					record_id: null,
+					record_id: record_id ?? null,
 					project_id: null,
 					version: 1,
-					written_by: "you",
+					written_by: "owner",
 					...prepare({
 						created_at: "2026-03-06T09:00:00Z",
 						updated_at: "2026-03-06T09:00:00Z",
@@ -303,13 +310,13 @@ function handlers(
 			const note = notes.find((note) => note.id === id);
 			if (!note || note.version !== version)
 				throw new Error("It changed since you opened it.");
-			Object.assign(note, { title, body, written_by: "you" });
+			Object.assign(note, { title, body, written_by: "owner" });
 			note.version += 1;
 			note.history.push({
 				version: note.version,
 				title,
 				body,
-				written_by: "you",
+				written_by: "owner",
 				run_id: null,
 				created_at: note.updated_at,
 			});

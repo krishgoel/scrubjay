@@ -120,16 +120,27 @@ const tables = (): Tables => ({
 			updated_at: at(1),
 		}),
 	],
-	note_versions: [2, 1].map((version) => ({
-		note_id: id("note", 1),
-		owner_id,
-		version,
-		title: "Note 1",
-		body: "Body",
-		written_by: "owner",
-		run_id: null,
-		created_at: at(version),
-	})),
+	note_versions: [2, 1]
+		.map((version) => ({
+			note_id: id("note", 1),
+			owner_id,
+			version,
+			title: "Note 1",
+			body: "Body",
+			written_by: "owner",
+			run_id: null,
+			created_at: at(version),
+		}))
+		.concat({
+			note_id: id("note", 3),
+			owner_id,
+			version: 1,
+			title: "Note 3",
+			body: "Body",
+			written_by: "Claude",
+			run_id: null,
+			created_at: at(1),
+		}),
 	memories: [
 		memory(1),
 		memory(2, "proposed"),
@@ -272,6 +283,8 @@ test("a record comes with its current parts, notes and memories only", async () 
 		id("note", 1),
 	]);
 	expect(found.memories.map((m) => `${m.id}`)).toEqual([id("mem", 1)]);
+	// Who wrote each note first: an AI's edit doesn't take it from the owner.
+	expect(found.notes.map((n) => n.created_by)).toEqual(["Claude", "owner"]);
 	// What a rename needs: the version, and whose title and project these are.
 	expect(found.record).toMatchObject({
 		version: 3,

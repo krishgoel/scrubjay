@@ -76,6 +76,19 @@ export const MoreIcon = () => (
 	</Icon>
 );
 
+export const PencilIcon = () => (
+	<Icon>
+		<path d="M10.5 3 13 5.500 5.500 13H3v-2.500zM9 4.500 11.500 7" />
+	</Icon>
+);
+
+export const ClockIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.5" />
+		<path d="M8 5v3l2 1.500" />
+	</Icon>
+);
+
 export const NoteIcon = () => (
 	<Icon>
 		<path d="M4 2.25h5.5L12.5 5v8a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25ZM5.75 7.5h4.5M5.75 10.25h4.5" />

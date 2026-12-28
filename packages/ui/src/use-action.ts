@@ -11,5 +11,6 @@ export function useAction() {
 			.catch((error: Error) => setError(error.message))
 			.finally(() => setBusy(false));
 	};
-	return { busy, failed: error !== undefined, error, run };
+	const reset = () => setError(undefined);
+	return { busy, failed: error !== undefined, error, run, reset };
 }
