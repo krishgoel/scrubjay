@@ -178,7 +178,12 @@ function handlers(
 			const found = records.find((r) => r.id === id);
 			if (!found) throw new Error("No such record");
 			return {
-				record: found,
+				record: {
+					...found,
+					version: 1,
+					imported_title: null,
+					project_by_owner: false,
+				},
 				notes: notes
 					.filter((note) => note.record_id === id)
 					.map(({ history: _, ...note }) => note),
@@ -186,6 +191,14 @@ function handlers(
 					.filter((m) => m.evidence.some((e) => e.record_id === id))
 					.map(({ evidence: _, history: __, ...memory }) => memory),
 			};
+		},
+		"record.save": ({ id, version, title }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			saved(() => {
+				found.title = title || found.title;
+			});
+			return { id, version: version + 1 };
 		},
 		"notes.get": ({ id }) => {
 			const note = notes.find((note) => note.id === id);

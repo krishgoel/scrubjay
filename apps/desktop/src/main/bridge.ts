@@ -56,6 +56,7 @@ const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	// These put a memory in force, or take a proposed instruction out of the
 	// question's reach so that it can be saved again without one.
 	"memories.save",
+	"record.save",
 	"memories.withdraw",
 	"memories.restore",
 	...CONFIRMED,
@@ -100,6 +101,7 @@ export function createBridge(options: {
 			name === "sources.pause" && !(input.data as { paused: boolean }).paused;
 		const space =
 			name === "settings.save" ||
+			name === "record.save" ||
 			["save", "approve", "withdraw", "restore"].some(
 				(verb) => name === `memories.${verb}`,
 			) ||

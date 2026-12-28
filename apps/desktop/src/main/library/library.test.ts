@@ -25,6 +25,9 @@ const record = (n: number, hour: number, kind = "meeting") => ({
 	participants: [],
 	started_at: at(hour),
 	ended_at: null,
+	version: 3,
+	imported_title: n === 1 ? "From the source" : null,
+	project_by_owner: n === 1,
 });
 const part = (n: number, position: number, superseded: boolean) => ({
 	id: n,
@@ -269,6 +272,12 @@ test("a record comes with its current parts, notes and memories only", async () 
 		id("note", 1),
 	]);
 	expect(found.memories.map((m) => `${m.id}`)).toEqual([id("mem", 1)]);
+	// What a rename needs: the version, and whose title and project these are.
+	expect(found.record).toMatchObject({
+		version: 3,
+		imported_title: "From the source",
+		project_by_owner: true,
+	});
 });
 
 test("a chat whose later half was imported first reads in time order", async () => {

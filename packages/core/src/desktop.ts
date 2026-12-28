@@ -113,10 +113,26 @@ export const desktopContract = {
 		z.strictObject({ id: recordId }),
 		// `notes` and `memories` are the ones linked to this record.
 		z.strictObject({
-			record: recordWithParts,
+			// `imported_title` is the source's title while `title` is the owner's.
+			record: recordWithParts.extend({
+				version,
+				imported_title: record.shape.title.nullable(),
+				project_by_owner: z.boolean(),
+			}),
 			notes: z.array(note),
 			memories: z.array(memory),
 		}),
+	),
+	// An empty title is the source's again. `project`: an id sets it, "" is none, left
+	// out the source decides, so the owner's choice is sent with every save.
+	"record.save": call(
+		z.strictObject({
+			id: recordId,
+			version,
+			title: record.shape.title,
+			project: z.union([projectId, z.literal("")]).optional(),
+		}),
+		z.strictObject({ id: recordId, version }),
 	),
 	"search.query": call(tools.search.input, tools.search.output),
 	"notes.list": call(

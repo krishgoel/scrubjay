@@ -32,6 +32,7 @@ function app() {
 		memories: [{ ...memory }],
 		memory_versions: [{ ...memory, memory_id: memory.id }],
 		notes: [],
+		records: [{ id: id("rec", 1), version: 1 }],
 	};
 	const fake = fakePostgrest(tables);
 	const answers = new Map<unknown, unknown>();
@@ -74,6 +75,16 @@ function app() {
 			saved.some((other) => other.name === input.name && other.id !== input.id)
 				? refuse("PT409", "That name is taken.")
 				: save(saved, "proj", input, {}),
+		save_record: (input) => {
+			const row = tables.records?.[0] as Row;
+			if (answers.has(input.request_id))
+				return Response.json(answers.get(input.request_id));
+			if (row.version !== input.version) return refuse("PT409", "Stale.");
+			row.version = (row.version as number) + 1;
+			const answer = { id: row.id, version: row.version };
+			answers.set(input.request_id, answer);
+			return Response.json(answer);
+		},
 		revise_memory: (input) => {
 			const row = tables.memories.find((other) => other.id === input.id) as Row;
 			if (row.version !== input.version)
@@ -333,4 +344,38 @@ test("a memory is saved, withdrawn or restored only after a real press", async (
 			error: "Not allowed.",
 		});
 	expect(sent).toEqual([]);
+});
+
+const rename = { id: id("rec", 1), version: 1, title: "Invented title" };
+
+test("a record's title and project are saved as typed", async () => {
+	const { get, sent, changes } = app();
+	// "" is the owner saying no project; left out, the source decides.
+	expect<unknown>(await get("record.save", { ...rename, project: "" })).toEqual(
+		{
+			id: id("rec", 1),
+			version: 2,
+		},
+	);
+	expect(sent[0]).toMatchObject({ ...rename, project: "" });
+	expect(sent[0]?.request_id).toBeString();
+	expect(changes()).toBe(1);
+});
+
+test("a record save that is stale, unclicked or repeated does no harm", async () => {
+	const { ask, tables, sent, lose, changes } = app();
+	expect(await ask("record.save", rename, false)).toEqual({
+		ok: false,
+		error: "Not allowed.",
+	});
+	lose("rpc/");
+	await ask("record.save", rename);
+	expect((await ask("record.save", rename)).ok).toBe(true);
+	expect(sent[0]?.request_id).toBe(sent[1]?.request_id as string);
+	expect(tables.records?.[0]?.version).toBe(2);
+	expect(await ask("record.save", { ...rename, title: "Older" })).toEqual({
+		ok: false,
+		error: CHANGED,
+	});
+	expect(changes()).toBe(1);
 });
