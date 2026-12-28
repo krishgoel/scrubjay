@@ -375,7 +375,7 @@ async function probe() {
 	);
 	const start = await text();
 	result.screens = {
-		sections: ["Today", "Meetings", "Memory", "Connected AI"].every((name) =>
+		sections: ["Activity", "Meetings", "Memory", "Settings"].every((name) =>
 			start.includes(name),
 		),
 		unavailable: start.includes("Couldn't load"),

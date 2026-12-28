@@ -267,10 +267,6 @@ body {
 		background: var(--surface);
 	}
 
-	.grouped > * + * {
-		border-top: 1px solid var(--line);
-	}
-
 	/* The type scale. Weight 600 is for a page's one title. */
 	.title {
 		font-size: 26px;
