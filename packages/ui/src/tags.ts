@@ -24,10 +24,6 @@ const RAW = new Set([
 	"MapWidgetV3",
 	"Link",
 ]);
-/** Of those, the ones whose contents have tags with words in them. */
-const HOLDS_TAGS = new Set(
-	[...RAW].filter((n) => !/^(CodeBlock|math)$/.test(n)),
-);
 const KNOWN = new Set([
 	...RAW,
 	...["box", "col", "row", "grid", "card", "list", "form", "table", "spacer"],
@@ -61,6 +57,9 @@ const LOOKS_LIKE_CODE =
 const IN_A_LINE = new Set([
 	...["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"],
 ]);
+/** A string, ending on its own line. */
+const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
+const STRING_ALONE = /\{\s*(["'])((?:(?!\1)[^\\\n{}<])*)\1\s*\}/y;
 /** A line that starts a list item. */
 const ITEM = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m;
 
@@ -125,7 +124,6 @@ function readTag(text: string, from: number, budget: Budget) {
 	const head = at(OPEN, text, from);
 	if (!head) return null;
 	const [, closing, name = ""] = head;
-	if (!KNOWN.has(name)) return null;
 	const attributes: Record<string, string> = Object.create(null);
 	let i = OPEN.lastIndex;
 	let written = false;
@@ -171,6 +169,68 @@ function readTag(text: string, from: number, budget: Budget) {
 	}
 }
 
+/**
+ * The words in a drawing or in code: what stands between tags, what their
+ * attributes say to be read and, in code, its strings. The rest is left out.
+ */
+export function wordsIn(source: string, isCode = false): string[] {
+	const found: string[] = [];
+	const budget = { left: source.length * 8 };
+	/** Where we are: among words, or in code until its brace closes. */
+	const frames: ("words" | "code")[] = [isCode ? "code" : "words"];
+	let from = 0;
+	const keep = (to: number) => {
+		const word = source.slice(from, to).trim();
+		if (frames.at(-1) === "words" && word) found.push(word);
+	};
+	const mark = /<(?=\/?[A-Za-z])|[{}"'`]/g;
+	for (let next = mark.exec(source); next; next = mark.exec(source)) {
+		const [c] = next;
+		const i = next.index;
+		const code = frames.at(-1) === "code";
+		if (c === "<") {
+			const tag = readTag(source, i, budget);
+			if (!tag) continue;
+			keep(i);
+			for (const word of READABLE) {
+				const said = tag.attributes[word];
+				if (said) found.push(said);
+			}
+			if (tag.closing) {
+				if (frames.length > 1) frames.pop();
+			} else if (!tag.selfClosing) frames.push("words");
+			from = mark.lastIndex = tag.end;
+		} else if (c === "{") {
+			keep(i);
+			// A string alone in braces is just words.
+			const alone = !code && at(STRING_ALONE, source, i);
+			if (alone) {
+				found.push(alone[2] as string);
+				mark.lastIndex = STRING_ALONE.lastIndex;
+			} else frames.push("code");
+			from = mark.lastIndex;
+		} else if (c === "}") {
+			if (!code || frames.length === 1) continue;
+			frames.pop();
+			from = mark.lastIndex;
+		} else if (code && !/[\p{L}\p{N}]/u.test(source[i - 1] ?? "")) {
+			const string = at(STRING, source, i);
+			if (!string) continue;
+			const word = string[0].slice(1, -1);
+			// Strings in a drawing's code are mostly colours and sizes.
+			if (
+				isCode &&
+				/\p{L}/u.test(word) &&
+				!/^\s*:/.test(source.slice(STRING.lastIndex, STRING.lastIndex + 8))
+			)
+				found.push(word);
+			mark.lastIndex = STRING.lastIndex;
+		}
+	}
+	keep(source.length);
+	return found;
+}
+
 /** A value as words, which markdown must not read as anything else. */
 const literal = (value: string) =>
 	value
@@ -179,12 +239,6 @@ const literal = (value: string) =>
 		// At the start of a line these would make a rule, a heading or a list.
 		.replace(/^( ?)([-=+:])/, "$1\\$2")
 		.replace(/^( ?\d+)([.)])/, "$1\\$2");
-
-/** A drawing's shapes go; a known tag that is badly closed stays, words and all. */
-export const withoutShapes = (text: string) =>
-	text.replace(/<\/?([A-Za-z][\w-]*)?[^<>]*>/g, (tag, name) =>
-		KNOWN.has(name) ? tag : " ",
-	);
 
 /** Every word in what a tag holds, however it is wrapped. */
 export function wordsOf(nodes: Node[]): string {
@@ -226,7 +280,10 @@ function inline(element: Element, say: (words: string) => string) {
 	if (name === "Link") {
 		const to = attributes.href ?? attributes.url ?? "";
 		const said = say(
-			withoutKnownTags(wordsOf(children)).trim() || attributes.label || to,
+			withoutKnownTags(wordsOf(children)).trim() ||
+				attributes.title ||
+				attributes.label ||
+				to,
 		);
 		// `ExternalLink` then decides whether it may be a link at all.
 		return to
@@ -343,12 +400,20 @@ export function parse(text: string, say = literal): Node[] | null {
 	/** Whether the line at a position has a pipe, looked up once a line. */
 	let lineEnd = -1;
 	let hasPipe = false;
+	/** In that row, the closing tags not yet spoken for, and the tags open. */
+	const closers = new Map<string, number>();
+	const opened = new Map<string, number>();
 	const piped = (index: number) => {
 		if (index > lineEnd) {
 			const from = text.lastIndexOf("\n", index) + 1;
 			const to = text.indexOf("\n", index);
 			lineEnd = to < 0 ? text.length : to;
-			hasPipe = text.slice(from, lineEnd).includes("|");
+			const line = text.slice(from, lineEnd);
+			hasPipe = line.includes("|");
+			closers.clear();
+			opened.clear();
+			for (const [, name = ""] of line.matchAll(/<\/([A-Za-z][\w-]*)\s*>/g))
+				closers.set(name, (closers.get(name) ?? 0) + 1);
 		}
 		return hasPipe;
 	};
@@ -402,19 +467,34 @@ export function parse(text: string, say = literal): Node[] | null {
 			if (/^\s*(["'`])(?:(?!\1)[^\\])*\1\s*$/.test(source))
 				add(say(source.trim().slice(1, -1)));
 			else if (!/^\s*\/\*(?:(?!\*\/)[\s\S])*\*\/\s*$/.test(source)) {
-				const tagged = [...source.matchAll(/>([^<>{}]*)<\//g)];
-				const words = [...read.said, ...tagged.map((m) => (m[1] ?? "").trim())];
-				const value = words.filter(Boolean).join(", ");
+				const value = wordsIn(source, true).join(" · ");
 				add({ name: "Expression", attributes: { value }, children: [] });
 			}
 			done = scan.lastIndex = read.end + 1;
 			continue;
 		}
 		const tag = readTag(text, start, budget);
-		if (!tag) continue;
+		if (!tag || !KNOWN.has(tag.name)) continue;
 		const { closing, name, attributes, selfClosing } = tag;
 		// A block in a table's row would break the table apart.
-		if (inTable(start) && !IN_A_LINE.has(name) && piped(start)) continue;
+		if (inTable(start) && !IN_A_LINE.has(name) && piped(start)) {
+			// A tag that opens and closes in the row reads as its words.
+			const open = opened.get(name) ?? 0;
+			const close = closers.get(name) ?? 0;
+			if (RAW.has(name)) continue;
+			if (closing) {
+				if (!open) continue;
+				opened.set(name, open - 1);
+			} else if (!selfClosing) {
+				if (!close) continue;
+				closers.set(name, close - 1);
+				opened.set(name, open + 1);
+			}
+			const said = READABLE.flatMap((word) => attributes[word] || []);
+			add(text.slice(done, start) + say(said.join(" ")));
+			done = scan.lastIndex = tag.end;
+			continue;
+		}
 		if (++tags > MAX_TAGS) return null;
 		const element = { name, attributes, children: [] as Node[] };
 		let { end } = tag;
@@ -431,7 +511,7 @@ export function parse(text: string, say = literal): Node[] | null {
 			const close = text.indexOf(`</${name}>`, end);
 			if (close < 0) continue;
 			const held = text.slice(end, close);
-			const read = HOLDS_TAGS.has(name) ? parse(held, (words) => words) : null;
+			const read = name === "Link" ? parse(held, (words) => words) : null;
 			add(before(start));
 			put({ ...element, children: read ?? [held] });
 			end = close + name.length + 3;

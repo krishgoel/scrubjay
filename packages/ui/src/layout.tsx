@@ -3,13 +3,7 @@
  * attribute reaches the page.
  */
 import { Fragment } from "react";
-import {
-	type Element,
-	type Node,
-	READABLE,
-	withoutShapes,
-	wordsOf,
-} from "./tags.ts";
+import { type Element, type Node, READABLE, wordsIn } from "./tags.ts";
 
 /** Controls and pictures there is no drawing: a line stands for each. */
 const STANDS_FOR: Record<string, string> = {
@@ -209,7 +203,7 @@ export function layout(
 					<div>{stands}, see the original</div>
 					{lines}
 					{/svg|Chart|MapWidget/.test(name) ? (
-						<div>{withoutShapes(wordsOf(children)).trim()}</div>
+						<div>{wordsIn(children.join("")).join(" · ")}</div>
 					) : (
 						inner()
 					)}
