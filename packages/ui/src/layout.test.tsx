@@ -111,7 +111,7 @@ test("thousands of tags stay quick, and too deep stays as text", () => {
 });
 
 test("the size limits still hold", () => {
-	const long = `<card>**end**</card>${" a".repeat(20_000)}`;
+	const long = `<card>x</card>**end**${" a".repeat(20_000)}`;
 	expect(render(long)).not.toContain("<strong>");
 });
 

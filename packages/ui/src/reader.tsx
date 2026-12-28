@@ -81,6 +81,10 @@ function called(speaker: string, record: Found["record"]) {
 }
 
 /** Kept on this Mac, for every transcript. */
+/** Only what ChatGPT itself wrote carries its layout tags. */
+export const drawsTags = (source: string, speaker: string) =>
+	source === "chatgpt" && speaker === "assistant";
+
 const SPEAKERS = "speakers";
 
 /** The parts, each with a colour where its speaker starts talking. */
@@ -374,9 +378,7 @@ function Opened({
 								<Part
 									part={part}
 									name={called(part.speaker, record)}
-									layout={
-										record.source === "chatgpt" && part.speaker === "assistant"
-									}
+									layout={drawsTags(record.source, part.speaker)}
 									// A chat's two sides are always told apart.
 									colour={named || !meeting ? colour : undefined}
 								/>
