@@ -131,8 +131,11 @@ export function AppWindow({
 
 	// A way into or out of Settings goes with its screen; keys must still work.
 	const screen = useRef<HTMLDivElement>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: run for each screen.
+	const last = useRef(list.view);
 	useEffect(() => {
+		// Not as the window opens, so the first Tab still starts at the top.
+		if (last.current === list.view) return;
+		last.current = list.view;
 		if (document.activeElement === document.body) screen.current?.focus();
 	}, [list.view]);
 	// Going back returns focus to the row that was opened.
