@@ -132,12 +132,17 @@ function app() {
 		describe: {},
 		confirm: async () => false,
 	});
-	const ask = (name: DesktopCall, input: unknown, clicked = true) =>
+	const ask = (
+		name: DesktopCall,
+		input: unknown,
+		clicked: boolean | "space" = true,
+	) =>
 		bridge(
 			{
 				url: "app://scrubjay/",
 				isMainFrame: true,
-				spendInput: () => clicked,
+				// Space counts only where the bridge says so.
+				spendInput: (space) => (clicked === "space" ? space : clicked),
 			},
 			name,
 			input,
@@ -378,4 +383,16 @@ test("a record save that is stale, unclicked or repeated does no harm", async ()
 		error: CHANGED,
 	});
 	expect(changes()).toBe(1);
+});
+
+// Sent as "", the database would take it for the owner saying none.
+test("a project the page left out stays left out", async () => {
+	const { get, sent } = app();
+	await get("record.save", rename);
+	expect(sent[0]).not.toHaveProperty("project");
+});
+
+test("Space on Save counts as the press", async () => {
+	const { ask } = app();
+	expect((await ask("record.save", rename, "space")).ok).toBe(true);
 });

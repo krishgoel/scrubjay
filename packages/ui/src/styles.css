@@ -325,6 +325,48 @@ body {
 		font-size: 12px;
 	}
 
+	/* Text edited where it stands. The box bleeds outside it, so nothing moves. */
+	.editable,
+	.editing {
+		display: block;
+		width: calc(100% + 1rem);
+		margin: -0.25rem -0.5rem;
+		padding: 0.25rem 0.5rem;
+		border-radius: 0.5rem;
+		text-align: left;
+	}
+
+	.editable {
+		cursor: text;
+	}
+
+	.editable:hover,
+	.editable:focus-visible,
+	.editing {
+		background: var(--surface);
+	}
+
+	/* A blank line, as it is while editing, so paragraphs don't shift. */
+	.editable .markdown > * + * {
+		margin-top: 1lh;
+	}
+
+	.editing {
+		resize: none;
+		field-sizing: content;
+	}
+
+	.tab {
+		padding: 0.25rem 0;
+		border-bottom: 1.5px solid transparent;
+		color: var(--secondary);
+	}
+
+	.tab[aria-selected="true"] {
+		border-color: currentcolor;
+		color: var(--foreground);
+	}
+
 	.row {
 		display: flex;
 		width: 100%;

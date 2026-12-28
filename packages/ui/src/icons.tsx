@@ -75,3 +75,16 @@ export const MoreIcon = () => (
 		<circle cx="12.5" cy="8" r="0.6" fill="currentColor" />
 	</Icon>
 );
+
+export const PencilIcon = () => (
+	<Icon>
+		<path d="M10.5 3 13 5.500 5.500 13H3v-2.500zM9 4.500 11.500 7" />
+	</Icon>
+);
+
+export const ClockIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.5" />
+		<path d="M8 5v3l2 1.500" />
+	</Icon>
+);

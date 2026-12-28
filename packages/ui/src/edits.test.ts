@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { desktopContract } from "@scrubjay/core";
 import { sample } from "@scrubjay/core/sample";
-import { memoryEdit, noteEdit, unlessDeclined } from "./edits.ts";
+import { memoryEdit, noteEdit, recordEdit, unlessDeclined } from "./edits.ts";
 import { textFrom } from "./memory-fields.tsx";
 
 test("an edited memory keeps everything that wasn't edited", () => {
@@ -45,5 +45,39 @@ test("saying no to the app's question is not a failure", async () => {
 	expect(await unlessDeclined(rejected("Cancelled."))).toBe(false);
 	await expect(unlessDeclined(rejected("Couldn't reach."))).rejects.toThrow(
 		"Couldn't reach.",
+	);
+});
+
+const theirs = {
+	id: "rec_000000000001" as never,
+	version: 2,
+	title: "From the source",
+	project_id: "proj_000000000001" as never,
+	imported_title: null,
+	project_by_owner: false,
+};
+
+test("editing only the project doesn't freeze the source's title", () => {
+	// An import can change that title without changing the version.
+	expect(recordEdit(theirs, { title: "From the source", project: "" })).toEqual(
+		{ id: theirs.id, version: 2, title: "", project: "" },
+	);
+	// The owner's own title is sent again, or it would go back to the source's.
+	const mine = { ...theirs, imported_title: "Older" };
+	expect(
+		recordEdit(mine, { title: mine.title, project: mine.project_id }).title,
+	).toBe("From the source");
+});
+
+test("a record's project is only sent when the owner chose it", () => {
+	const same = { title: "Renamed", project: theirs.project_id };
+	expect(recordEdit(theirs, same)).toEqual({
+		id: theirs.id,
+		version: 2,
+		title: "Renamed",
+	});
+	const chosen = { ...theirs, project_by_owner: true, project_id: null };
+	expect(recordEdit(chosen, { title: "Renamed", project: "" }).project).toBe(
+		"",
 	);
 });
