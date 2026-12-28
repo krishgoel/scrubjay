@@ -171,15 +171,20 @@ export function parse(text: string): Node[] | null {
 	let done = 0;
 	/**
 	 * The text before a tag. A tag cuts a list in two, and the rest of an item
-	 * would then be taken for code by its indent alone. A tag that stands in a
-	 * line of text cuts nothing.
+	 * would then be taken for code by its indent alone. Text that has since
+	 * started a list of its own is not cut.
 	 */
 	const before = (to?: number) => {
 		const chunk = text.slice(done, to);
 		if (open.length) return chunk;
 		const first = /^(?:[ \t]*\n)*/.exec(chunk)?.[0].length ?? 0;
 		const spaces = /^[ \t]*/.exec(chunk.slice(first))?.[0] ?? "";
-		const cut = typeof root.children.at(-1) === "object";
+		const last = root.children.at(-1);
+		const cut =
+			root.children.some((node) => typeof node !== "string") &&
+			!(
+				typeof last === "string" && /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m.test(last)
+			);
 		return indent(spaces) >= 4 && cut && !code.has(done + first)
 			? chunk.slice(0, first) + chunk.slice(first + spaces.length)
 			: chunk;

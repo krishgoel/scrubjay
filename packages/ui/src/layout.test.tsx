@@ -220,3 +220,10 @@ test.each([
 ])("words beside punctuation read as written: %s", (text, shown) => {
 	expect(words(render(text))).toContain(shown);
 });
+
+test("a word's tag after a card keeps the next paragraph prose", () => {
+	const html = render(
+		"1. Open\n\n    <card>Menu</card>\n\n    See <Entity>Docs</Entity>\n\n    Then choose Dark.",
+	);
+	expect(html).not.toContain("<pre");
+});
