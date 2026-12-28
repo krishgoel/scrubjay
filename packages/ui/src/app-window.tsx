@@ -10,7 +10,6 @@ import {
 	ChatIcon,
 	MeetingsIcon,
 	MemoryIcon,
-	NotesIcon,
 	ProjectIcon,
 	SearchIcon,
 	SettingsIcon,
@@ -18,8 +17,8 @@ import {
 import { useImport } from "./import.tsx";
 import { MemoryList, MemoryPage } from "./memory.tsx";
 import { BLANK, type MemoryText } from "./memory-fields.tsx";
-import { NoteList, NotePage } from "./notes.tsx";
-import { arrowKeys, Notice } from "./parts.tsx";
+import { NotePage } from "./notes.tsx";
+import { arrowKeys, Menu, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
@@ -33,7 +32,6 @@ const SECTIONS = [
 	"meetings",
 	"conversations",
 	"project",
-	"notes",
 	"memory",
 	"sources",
 	"connected",
@@ -47,7 +45,6 @@ const TITLES: Partial<Record<Route["view"], string>> = {
 	today: "Activity",
 	meetings: "Meetings",
 	conversations: "AI chats",
-	notes: "Notes",
 	memory: "Memory",
 	sources: "Sources",
 	connected: "Connected AI",
@@ -165,8 +162,14 @@ export function AppWindow({
 	}, [covered]);
 
 	const title = project?.name ?? TITLES[list.view];
-	const startMemory = () => newMemory[1](newMemory[0] ?? BLANK);
-	const startNote = () => newNote[1](newNote[0] ?? { title: "", body: "" });
+	// Which of the two was asked for last, so a draft of the other waits.
+	const [adding, setAdding] = useState<"memory" | "note">("memory");
+	const start = (kind: "memory" | "note") => {
+		setAdding(kind);
+		if (kind === "note") newNote[1](newNote[0] ?? { title: "", body: "" });
+		else newMemory[1](newMemory[0] ?? BLANK);
+	};
+	const note = newNote[0] && (adding === "note" || !newMemory[0]);
 	/** What was just made opens, unless they have gone elsewhere. */
 	const made = (section: Route["view"], next: Route) => {
 		if (latest.current.view !== section) return;
@@ -263,7 +266,6 @@ export function AppWindow({
 					{nav({ view: "today" }, ActivityIcon, "Activity")}
 					{nav({ view: "meetings" }, MeetingsIcon, "Meetings")}
 					{nav({ view: "conversations" }, ChatIcon, "AI chats")}
-					{nav({ view: "notes" }, NotesIcon, "Notes")}
 					{nav(
 						{ view: "memory" },
 						MemoryIcon,
@@ -318,15 +320,17 @@ export function AppWindow({
 						<div className="page-gutter shrink-0 overflow-hidden pt-2">
 							<div className="column flex items-center gap-3 px-3">
 								<h1 className="title min-w-0 flex-1">{title}</h1>
-								{(list.view === "memory" || list.view === "notes") && (
-									<button
-										ref={add}
-										type="button"
-										className="button"
-										onClick={list.view === "memory" ? startMemory : startNote}
+								{list.view === "memory" && (
+									<Menu
+										label="Add"
+										buttonRef={add}
+										items={[
+											{ label: "Fact", onSelect: () => start("memory") },
+											{ label: "Note", onSelect: () => start("note") },
+										]}
 									>
 										Add
-									</button>
+									</Menu>
 								)}
 							</div>
 						</div>
@@ -364,12 +368,12 @@ export function AppWindow({
 									)}
 								</div>
 							</div>
-						) : list.view === "notes" && newNote[0] ? (
+						) : list.view === "memory" && note ? (
 							<NewNote
 								client={client}
 								draft={newNote}
 								onClose={() => add.current?.focus()}
-								onMade={(id) => made("notes", { view: "note", id })}
+								onMade={(id) => made("memory", { view: "note", id })}
 							/>
 						) : list.view === "memory" && newMemory[0] ? (
 							<NewMemory
@@ -379,14 +383,13 @@ export function AppWindow({
 								onClose={() => add.current?.focus()}
 								onMade={(id) => made("memory", { view: "memory", id })}
 							/>
-						) : list.view === "notes" ? (
-							<NoteList client={client} onOpen={open} />
 						) : list.view === "memory" ? (
 							<MemoryList
 								client={client}
 								projects={projects.data?.projects ?? []}
+								waiting={proposed?.memories ?? []}
 								onOpen={open}
-								onAdd={startMemory}
+								onAdd={start}
 							/>
 						) : (
 							<Timeline
