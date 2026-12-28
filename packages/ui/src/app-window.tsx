@@ -163,13 +163,15 @@ export function AppWindow({
 
 	const title = project?.name ?? TITLES[list.view];
 	// Which of the two was asked for last, so a draft of the other waits.
-	const [adding, setAdding] = useState<"memory" | "note">("memory");
+	// After the window reopens, whichever has a draft.
+	const [adding, setAdding] = useState<"memory" | "note">(() =>
+		!newMemory[0] && newNote[0] ? "note" : "memory",
+	);
 	const start = (kind: "memory" | "note") => {
 		setAdding(kind);
 		if (kind === "note") newNote[1](newNote[0] ?? { title: "", body: "" });
 		else newMemory[1](newMemory[0] ?? BLANK);
 	};
-	const note = newNote[0] && (adding === "note" || !newMemory[0]);
 	/** What was just made opens, unless they have gone elsewhere. */
 	const made = (section: Route["view"], next: Route) => {
 		if (latest.current.view !== section) return;
@@ -368,14 +370,16 @@ export function AppWindow({
 									)}
 								</div>
 							</div>
-						) : list.view === "memory" && note ? (
+						) : list.view === "memory" && adding === "note" && newNote[0] ? (
 							<NewNote
 								client={client}
 								draft={newNote}
 								onClose={() => add.current?.focus()}
 								onMade={(id) => made("memory", { view: "note", id })}
 							/>
-						) : list.view === "memory" && newMemory[0] ? (
+						) : list.view === "memory" &&
+							adding === "memory" &&
+							newMemory[0] ? (
 							<NewMemory
 								client={client}
 								projects={projects.data?.projects ?? []}

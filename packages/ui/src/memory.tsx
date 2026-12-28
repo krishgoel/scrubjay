@@ -98,7 +98,10 @@ export function MemoryList({
 		...(filter === "Notes" ? [] : [memories]),
 		...(filter === "Facts" ? [] : [notes]),
 	];
-	const failed = shown.find((pages) => pages.failed);
+	const failed = shown.some((pages) => pages.failed);
+	const retry = () => {
+		for (const pages of shown) if (pages.failed) pages.retry();
+	};
 	const loading = shown.some((pages) => !pages.items && !pages.failed);
 	const items = byTopic(
 		filter === "Notes" ? [] : (memories.items ?? []),
@@ -128,9 +131,7 @@ export function MemoryList({
 				</fieldset>
 			</div>
 			{failed && (
-				<ListNotice onRetry={failed.retry}>
-					Couldn't load everything here.
-				</ListNotice>
+				<ListNotice onRetry={retry}>Couldn't load everything here.</ListNotice>
 			)}
 			{loading ? (
 				<ListNotice>Loading…</ListNotice>
