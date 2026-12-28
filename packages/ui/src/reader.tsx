@@ -104,65 +104,69 @@ function Heading({
 		project: string;
 		field: "title" | "project";
 	}>(`record:${record.id}`);
-	const open = (field: "title" | "project") =>
+	const open = (field: "title" | "project") => {
+		action.reset();
 		setDraft({
 			base: record,
 			title: record.title,
 			project: record.project_id ?? "",
 			field,
 		});
+	};
 	if (draft)
 		return (
-			<>
-				<EditForm
-					escapeCancels
-					busy={action.busy}
-					error={action.error}
-					ready
-					changed={
-						draft.title !== draft.base.title ||
-						draft.project !== (draft.base.project_id ?? "")
+			<EditForm
+				escapeCancels
+				busy={action.busy}
+				error={action.error}
+				ready
+				changed={
+					draft.title !== draft.base.title ||
+					draft.project !== (draft.base.project_id ?? "")
+				}
+				onSave={() =>
+					action.run(async () => {
+						await client.call("record.save", recordEdit(draft.base, draft));
+						saved(draft);
+					})
+				}
+				onCancel={() => setDraft(undefined)}
+			>
+				<input
+					className="editing title"
+					aria-label="Title"
+					placeholder="Empty for the source's title"
+					maxLength={500}
+					// biome-ignore lint/a11y/noAutofocus: editing was just asked for.
+					autoFocus={draft.field === "title"}
+					value={draft.title}
+					onChange={(event) =>
+						setDraft({ ...draft, title: event.target.value })
 					}
-					onSave={() =>
-						action.run(async () => {
-							await client.call("record.save", recordEdit(draft.base, draft));
-							saved(draft);
-						})
+				/>
+				<p className="caption -mt-1">{details}</p>
+				<select
+					className="field"
+					aria-label="Project"
+					// biome-ignore lint/a11y/noAutofocus: editing was just asked for.
+					autoFocus={draft.field === "project"}
+					value={draft.project}
+					onChange={(event) =>
+						setDraft({ ...draft, project: event.target.value })
 					}
-					onCancel={() => setDraft(undefined)}
 				>
-					<input
-						className="field"
-						aria-label="Title"
-						placeholder="Empty for the source's title"
-						maxLength={500}
-						// biome-ignore lint/a11y/noAutofocus: editing was just asked for.
-						autoFocus={draft.field === "title"}
-						value={draft.title}
-						onChange={(event) =>
-							setDraft({ ...draft, title: event.target.value })
-						}
-					/>
-					<select
-						className="field"
-						aria-label="Project"
-						// biome-ignore lint/a11y/noAutofocus: editing was just asked for.
-						autoFocus={draft.field === "project"}
-						value={draft.project}
-						onChange={(event) =>
-							setDraft({ ...draft, project: event.target.value })
-						}
-					>
-						<option value="">No project</option>
-						{projects.map((project) => (
-							<option key={project.id} value={project.id}>
-								{project.name}
-							</option>
-						))}
-					</select>
-				</EditForm>
-				<p className="caption">{details}</p>
-			</>
+					<option value="">No project</option>
+					{/* Still chosen while the list is loading, or if it fails. */}
+					{draft.project && !projects.some((p) => p.id === draft.project) && (
+						<option value={draft.project}>Current project</option>
+					)}
+					{projects.map((project) => (
+						<option key={project.id} value={project.id}>
+							{project.name}
+						</option>
+					))}
+				</select>
+			</EditForm>
 		);
 	const project = projects.find((p) => p.id === record.project_id)?.name;
 	return (
@@ -170,7 +174,7 @@ function Heading({
 			<h1 className="title">
 				<button
 					type="button"
-					className="text-left"
+					className="editable"
 					title="Edit title"
 					// biome-ignore lint/a11y/noAutofocus: back where the form was opened.
 					autoFocus={edited}
@@ -183,6 +187,7 @@ function Heading({
 				{details} ·{" "}
 				<button
 					type="button"
+					className="-mx-1 cursor-text rounded px-1 hover:bg-surface"
 					title="Edit project"
 					onClick={() => open("project")}
 				>
@@ -280,18 +285,34 @@ function Opened({
 							</p>
 						)}
 						{meeting && (
-							<div className="flex items-center gap-1 pt-2">
-								{(["notes", "transcript"] as const).map((name) => (
-									<button
-										key={name}
-										type="button"
-										className={`button capitalize ${tab === name ? "" : "button-ghost"}`}
-										aria-pressed={tab === name}
-										onClick={() => setTab(name)}
-									>
-										{name}
-									</button>
-								))}
+							<div className="flex items-center gap-4 pt-2">
+								<div
+									role="tablist"
+									className="flex gap-4"
+									onKeyDown={(event) => {
+										if (!/^Arrow(Left|Right)$/.test(event.key)) return;
+										event.preventDefault();
+										const next = tab === "notes" ? "transcript" : "notes";
+										setTab(next);
+										document.getElementById(`tab-${next}`)?.focus();
+									}}
+								>
+									{(["notes", "transcript"] as const).map((name) => (
+										<button
+											key={name}
+											type="button"
+											role="tab"
+											id={`tab-${name}`}
+											className="tab capitalize"
+											aria-selected={tab === name}
+											aria-controls="meeting-panel"
+											tabIndex={tab === name ? 0 : -1}
+											onClick={() => setTab(name)}
+										>
+											{name}
+										</button>
+									))}
+								</div>
 								{shownTab === "transcript" && record.parts.length > 0 && (
 									<label className="caption ml-auto flex items-center gap-1.5">
 										<input
@@ -315,34 +336,42 @@ function Opened({
 						)}
 					</div>
 				</header>
-				{shownTab === "notes" ? (
-					<MeetingNotes
-						client={client}
-						found={found}
-						now={now}
-						onOpen={onOpen}
-					/>
-				) : record.parts.length === 0 ? (
-					<ListNotice>Nothing was captured in this one.</ListNotice>
-				) : (
-					<VirtualList
-						label="Transcript"
-						items={labelled(record.parts)}
-						itemKey={({ part }) => part.part_id}
-						estimate={60}
-						render={({ part, colour }) => {
-							// A chat's two sides are always told apart.
-							const shown = named || !meeting;
-							return (
-								<Part
-									part={part}
-									colour={shown ? colour : undefined}
-									named={shown}
-								/>
-							);
-						}}
-					/>
-				)}
+				<div
+					id="meeting-panel"
+					className="flex min-h-0 flex-1 flex-col"
+					{...(meeting
+						? { role: "tabpanel", "aria-labelledby": `tab-${shownTab}` }
+						: {})}
+				>
+					{shownTab === "notes" ? (
+						<MeetingNotes
+							client={client}
+							found={found}
+							now={now}
+							onOpen={onOpen}
+						/>
+					) : record.parts.length === 0 ? (
+						<ListNotice>Nothing was captured in this one.</ListNotice>
+					) : (
+						<VirtualList
+							label="Transcript"
+							items={labelled(record.parts)}
+							itemKey={({ part }) => part.part_id}
+							estimate={60}
+							render={({ part, colour }) => {
+								// A chat's two sides are always told apart.
+								const shown = named || !meeting;
+								return (
+									<Part
+										part={part}
+										colour={shown ? colour : undefined}
+										named={shown}
+									/>
+								);
+							}}
+						/>
+					)}
+				</div>
 			</div>
 			{!meeting && (notes.length > 0 || memories.length > 0) && (
 				<aside
@@ -355,6 +384,7 @@ function Opened({
 							<SafeMarkdown text={note.body} />
 						</div>
 					))}
+					{memories.length > 0 && <h2 className="label">Memories</h2>}
 					<MemoryRows memories={memories} onOpen={onOpen} />
 				</aside>
 			)}

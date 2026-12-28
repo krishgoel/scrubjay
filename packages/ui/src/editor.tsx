@@ -19,6 +19,23 @@ export function useDraft<T>(key: string) {
 	return [draft, keep, used, saved] as const;
 }
 
+/**
+ * Escape would leave the page. In a form it closes an untouched one, or any where
+ * the screen says Escape is Cancel.
+ */
+export function escapeForm(
+	event: { stopPropagation(): void; nativeEvent: { isComposing: boolean } },
+	{
+		changed,
+		escapeCancels,
+	}: { changed: boolean; escapeCancels?: boolean | undefined },
+	onCancel: () => void,
+) {
+	event.stopPropagation();
+	if (event.nativeEvent.isComposing) return;
+	if (escapeCancels || !changed) onCancel();
+}
+
 /** Fields with Save and Cancel. ⌘Return saves from any field. */
 export function EditForm({
 	busy,
@@ -51,12 +68,8 @@ export function EditForm({
 					event.preventDefault();
 					event.currentTarget.requestSubmit();
 				}
-				// Escape would leave the page. Here it closes the form, keeping one
-				// with typing open unless the screen says Escape is Cancel.
-				if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-					event.stopPropagation();
-					if (escapeCancels || !changed) onCancel();
-				}
+				if (event.key === "Escape")
+					escapeForm(event, { changed, escapeCancels }, onCancel);
 			}}
 		>
 			<fieldset disabled={busy} className="flex flex-col gap-2">

@@ -209,7 +209,10 @@ function handlers(
 				},
 				notes: notes
 					.filter((note) => note.record_id === id)
-					.map(({ history: _, ...note }) => note),
+					.map(({ history, ...note }) => ({
+						...note,
+						created_by: history[0]?.written_by ?? note.written_by,
+					})),
 				memories: memories
 					.filter((m) => m.evidence.some((e) => e.record_id === id))
 					.map(({ evidence: _, history: __, ...memory }) => memory),

@@ -159,7 +159,8 @@ export const desktopContract = {
 				imported_title: record.shape.title.nullable(),
 				project_by_owner: z.boolean(),
 			}),
-			notes: z.array(note),
+			// `created_by` wrote the first version, which later edits don't change.
+			notes: z.array(note.extend({ created_by: z.string() })),
 			memories: z.array(memory),
 		}),
 	),
