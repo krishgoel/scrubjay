@@ -17,8 +17,12 @@ const MAX_LINES = 2000;
 const MAX_IMAGES = 100;
 /** Lists indented this far can build trees hundreds deep, a line at a time. */
 const DEEPLY_INDENTED = /^\uFEFF?(?:[ \t]*>)*[ \t]{100}/m;
-/** Twenty quote or list markers on one line stall the parser at any length. */
-const DEEPLY_NESTED = /^\uFEFF?(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){20}/m;
+/**
+ * Twenty quote or list markers on one line stall the parser at any length. A
+ * list marker has a space after it, which a divider of dashes doesn't.
+ */
+const DEEPLY_NESTED =
+	/^\uFEFF?(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))){20}/m;
 
 /**
  * Every row of a table is drawn as wide as its widest, so a wide header over

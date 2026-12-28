@@ -238,3 +238,11 @@ test("table cells are capped over all the pieces", () => {
 	const html = render(`<card>\n${table}</card>\n`.repeat(4));
 	expect(html.match(/<td/g)?.length ?? 0).toBeLessThan(20_000);
 });
+
+test("a long divider doesn't stop an answer from being drawn", () => {
+	const divider = "-".repeat(40);
+	expect(render(`Plan\n\n${divider}\n\n**go**`)).toContain("<strong>");
+	const html = render(`<card>**go**</card>\n\n${divider}\n\nafter`);
+	expect(html).toContain("<strong>");
+	expect(html).not.toContain("card");
+});
