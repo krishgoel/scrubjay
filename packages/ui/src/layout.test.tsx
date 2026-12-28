@@ -158,3 +158,13 @@ test("an entity's separate words stay separate", () => {
 	const html = render("<Entity><text>Ada</text><text>Lovelace</text></Entity>");
 	expect(words(html)).toContain("Ada Lovelace");
 });
+
+test("code inside a list item stays code", () => {
+	const html = render("1. Install the tool\n\n       <card>npm install</card>");
+	expect(words(html)).toContain("&lt;card&gt;");
+});
+
+test("punctuation stays against the word before it", () => {
+	const html = render("<Entity>see <text>Ada</text>.</Entity>");
+	expect(words(html)).toContain("see Ada.");
+});

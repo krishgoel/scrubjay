@@ -72,19 +72,17 @@ const literal = (value: string) =>
 	value.replace(/\s+/g, " ").replace(/[\\`*_[\]<>#|~!&]/g, "\\$&");
 const withoutTags = (text: string) => text.replace(/<[^<>]*>/g, " ");
 /** Every word in what a tag holds, however it is wrapped. */
-const wordsOf = (nodes: Node[]): string =>
-	nodes
-		.map((node) =>
-			typeof node === "string"
-				? node
-				: [
-						...READABLE.map((word) => node.attributes[word]),
-						wordsOf(node.children),
-					]
-						.filter(Boolean)
-						.join(" "),
-		)
-		.join(" ");
+function wordsOf(nodes: Node[]): string {
+	return nodes
+		.map((node, index) => {
+			if (typeof node === "string") return node;
+			const said = READABLE.map((word) => node.attributes[word]);
+			const words = [...said, wordsOf(node.children)].filter(Boolean).join(" ");
+			// Two tags side by side are two words.
+			return typeof nodes[index - 1] === "object" ? ` ${words}` : words;
+		})
+		.join("");
+}
 
 /** What stands in a line of text for a tag that belongs inside one. */
 function inline({ name, attributes, children }: Element) {
@@ -105,6 +103,10 @@ function inline({ name, attributes, children }: Element) {
 	return nothing ? "" : undefined;
 }
 
+/** How far a line is indented; a tab counts as four. */
+const indent = (line: string) =>
+	(/^[ \t]*/.exec(line)?.[0] ?? "").replaceAll("\t", "    ").length;
+
 /**
  * Where the lines of indented code start. Under a list item the same indent is
  * more of the item.
@@ -112,14 +114,16 @@ function inline({ name, attributes, children }: Element) {
 function codeLines(text: string) {
 	const found = new Set<number>();
 	let at = 0;
-	let listed = false;
+	/** The column a list item's own text starts at, or 0 outside a list. */
+	let listed = 0;
 	let may = true;
 	for (const line of text.split("\n")) {
 		if (!line.trim()) may = true;
-		else if (/^(?: {4}| *\t)/.test(line) && may && !listed) found.add(at);
+		else if (may && indent(line) >= listed + 4) found.add(at);
 		else {
-			if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])\s/.test(line)) listed = true;
-			else if (/^\S/.test(line)) listed = false;
+			const item = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
+			if (item) listed = item[0].length;
+			else if (/^\S/.test(line)) listed = 0;
 			may = false;
 		}
 		at += line.length + 1;
