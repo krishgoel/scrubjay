@@ -3,7 +3,8 @@
  * attribute reaches the page.
  */
 import { Fragment } from "react";
-import { type Element, type Node, READABLE, wordsIn } from "./tags.ts";
+import { READABLE, wordsIn } from "./scan.ts";
+import type { Element, Node } from "./tags.ts";
 
 /** Controls and pictures there is no drawing: a line stands for each. */
 const STANDS_FOR: Record<string, string> = {

@@ -15,7 +15,7 @@ const LABEL =
 test.each([
 	`<svg width="10">\n  <path d="M0 0"/>\n  ${LABEL}\n  <text>{a.name}</text>\n  <text>Other</text>\n</svg>`,
 	`<svg>\n\n    <g>\n    {rows.map(a => (\n      ${LABEL}\n    ))}\n    </g>\n\n    <text>Other</text>\n</svg>`,
-	`<box>\n{rows.map(a => (\n  ${LABEL}\n))}\n{a && "Other"}\n</box>`,
+	`<box>\n{rows.map(a => (\n  ${LABEL}\n))}\n{rows.map(() => "Other")}\n</box>`,
 ])("only words are shown from code and drawings (%#)", (text) => {
 	const shown = words(render(text));
 	expect(shown).toMatch(

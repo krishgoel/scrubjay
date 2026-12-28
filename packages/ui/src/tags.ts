@@ -6,6 +6,7 @@
 
 import { parse as markdownParser, postprocess, preprocess } from "micromark";
 import { gfmTable } from "micromark-extension-gfm-table";
+import { expression, READABLE, readTag, wordsIn } from "./scan.ts";
 
 export interface Element {
 	name: string;
@@ -34,202 +35,23 @@ const KNOWN = new Set([
 	...["checkbox", "input", "Rating", "segmented", "select", "video", "source"],
 	...["radio-group", "segmented-control"],
 ]);
-/** Attributes whose value is something to read. */
-export const READABLE = [
-	...["title", "label", "value", "caption", "alt", "placeholder"],
-	...["query", "data", "options"],
-];
 const MAX_DEPTH = 20;
 const MAX_TAGS = 3000;
-/** The most one attribute value or expression may hold. */
-const MAX_VALUE = 20_000;
-
+const MAX_PIPES = 20_000;
 /** A code fence, a run of backticks, the start of a tag, or of an expression. */
 const NEXT = /^[ \t]*(`{3,}|~{3,})|(`+)|<(?=\/?[A-Za-z])|\{/gm;
-const OPEN = /<(\/?)([A-Za-z][A-Za-z0-9-]*)/y;
-const SPACE = /\s*/y;
-const NAME = /[A-Za-z][\w-]*/y;
-const UNQUOTED = /[^\s"'{}<>/=]+/y;
-/** How code starts, as against braces that are only written. */
-const LOOKS_LIKE_CODE =
-	/\{\s*(?:\[|\(|["'`]|\/\*|[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\s*(?:\(|&&|\|\||\?)|[^{}]*=>)/y;
 /** Tags that stand in a line of text, and so cut nothing. */
 const IN_A_LINE = new Set([
 	...["Entity", "Link", "Cite", "MemoryCite", "FileCite", "icon"],
 ]);
-/** A string, ending on its own line. */
-const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
-const STRING_ALONE = /\{\s*(["'])((?:(?!\1)[^\\\n{}<])*)\1\s*\}/y;
+/** What only code has, as against braces in prose. */
+const SURELY_CODE = /\.map\(|=>\s*[<([{]/;
+const holdsTag = (code: string) =>
+	[...code.matchAll(/<\/?([A-Za-z][\w-]*)/g)].some(([, name = ""]) =>
+		KNOWN.has(name),
+	);
 /** A line that starts a list item. */
 const ITEM = /^ *(?:[-+*]|\d{1,9}[.)])[ \t]/m;
-
-const at = (pattern: RegExp, text: string, index: number) => {
-	pattern.lastIndex = index;
-	return pattern.exec(text);
-};
-
-/** How much looking ahead is left, shared so that the whole stays linear. */
-interface Budget {
-	left: number;
-}
-
-/**
- * Where the `{` at `from` closes, and the words written in strings on the way.
- * Null if it never does.
- */
-function expression(text: string, from: number, budget: Budget) {
-	const limit = Math.min(text.length, from + MAX_VALUE, from + budget.left);
-	const open: string[] = [];
-	const said: string[] = [];
-	let start = 0;
-	let i = from;
-	let end = -1;
-	for (; i < limit && end < 0; i++) {
-		const c = text[i] as string;
-		const inside = open.at(-1);
-		if (inside === '"' || inside === "'" || inside === "`") {
-			if (c === "\\") i++;
-			else if (c === inside) {
-				open.pop();
-				const word = text.slice(start, i).replace(/\$\{[^{}]*\}/g, " ");
-				// A key, or the value behind a label, is not something to read.
-				const before = text.slice(Math.max(0, start - 12), start - 1);
-				const key =
-					/[{,]\s*$/.test(before) && /^\s*:/.test(text.slice(i + 1, i + 8));
-				if (/\p{L}|\p{N}/u.test(word) && !key)
-					if (!/\b(?:value|key|id)["']?\s*:\s*$/.test(before)) said.push(word);
-			} else if (inside === "`" && c === "$" && text[i + 1] === "{") {
-				open.push("{");
-				i++;
-			} else if (c === "\n" && inside !== "`") open.pop();
-		} else if (c === "{") open.push(c);
-		else if (c === "}") {
-			open.pop();
-			if (!open.length) end = i;
-		} else if (
-			(c === '"' || c === "'" || c === "`") &&
-			// After a letter it is an apostrophe.
-			!/[\p{L}\p{N}]/u.test(text[i - 1] as string)
-		) {
-			open.push(c);
-			start = i + 1;
-		}
-	}
-	budget.left -= i - from;
-	return end < 0 ? null : { end, said };
-}
-
-/** The tag that starts at `from`, if one does. */
-function readTag(text: string, from: number, budget: Budget) {
-	const head = at(OPEN, text, from);
-	if (!head) return null;
-	const [, closing, name = ""] = head;
-	const attributes: Record<string, string> = Object.create(null);
-	let i = OPEN.lastIndex;
-	let written = false;
-	for (;;) {
-		at(SPACE, text, i);
-		const spaced = SPACE.lastIndex > i;
-		i = SPACE.lastIndex;
-		const selfClosing = text.startsWith("/>", i);
-		if (selfClosing || text[i] === ">") {
-			if (closing && (written || selfClosing)) return null;
-			const end = i + (selfClosing ? 2 : 1);
-			return { closing, name, attributes, selfClosing, end };
-		}
-		const key = spaced ? at(NAME, text, i)?.[0] : undefined;
-		if (!key) return null;
-		written = true;
-		i += key.length;
-		attributes[key] = "";
-		if (text[i] !== "=") continue;
-		const mark = text[++i];
-		if (mark === '"' || mark === "'") {
-			if (budget.left <= 0) return null;
-			const close = text.indexOf(mark, i + 1);
-			budget.left -= (close < 0 ? text.length : close) - i;
-			if (close < 0 || close - i > MAX_VALUE) return null;
-			attributes[key] = text.slice(i + 1, close);
-			i = close + 1;
-		} else if (mark === "{") {
-			const found = expression(text, i, budget);
-			if (!found) return null;
-			// A number says itself; anything else says only its strings.
-			const code = text.slice(i + 1, found.end).trim();
-			attributes[key] = /^(-?[\d.]+|true|false)$/.test(code)
-				? code
-				: found.said.join(", ");
-			i = found.end + 1;
-		} else {
-			const value = at(UNQUOTED, text, i)?.[0];
-			if (!value) return null;
-			attributes[key] = value;
-			i += value.length;
-		}
-	}
-}
-
-/**
- * The words in a drawing or in code: what stands between tags, what their
- * attributes say to be read and, in code, its strings. The rest is left out.
- */
-export function wordsIn(source: string, isCode = false): string[] {
-	const found: string[] = [];
-	const budget = { left: source.length * 8 };
-	/** Where we are: among words, or in code until its brace closes. */
-	const frames: ("words" | "code")[] = [isCode ? "code" : "words"];
-	let from = 0;
-	const keep = (to: number) => {
-		const word = source.slice(from, to).trim();
-		if (frames.at(-1) === "words" && word) found.push(word);
-	};
-	const mark = /<(?=\/?[A-Za-z])|[{}"'`]/g;
-	for (let next = mark.exec(source); next; next = mark.exec(source)) {
-		const [c] = next;
-		const i = next.index;
-		const code = frames.at(-1) === "code";
-		if (c === "<") {
-			const tag = readTag(source, i, budget);
-			if (!tag) continue;
-			keep(i);
-			for (const word of READABLE) {
-				const said = tag.attributes[word];
-				if (said) found.push(said);
-			}
-			if (tag.closing) {
-				if (frames.length > 1) frames.pop();
-			} else if (!tag.selfClosing) frames.push("words");
-			from = mark.lastIndex = tag.end;
-		} else if (c === "{") {
-			keep(i);
-			// A string alone in braces is just words.
-			const alone = !code && at(STRING_ALONE, source, i);
-			if (alone) {
-				found.push(alone[2] as string);
-				mark.lastIndex = STRING_ALONE.lastIndex;
-			} else frames.push("code");
-			from = mark.lastIndex;
-		} else if (c === "}") {
-			if (!code || frames.length === 1) continue;
-			frames.pop();
-			from = mark.lastIndex;
-		} else if (code && !/[\p{L}\p{N}]/u.test(source[i - 1] ?? "")) {
-			const string = at(STRING, source, i);
-			if (!string) continue;
-			const word = string[0].slice(1, -1);
-			// Strings in a drawing's code are mostly colours and sizes.
-			if (
-				isCode &&
-				/\p{L}/u.test(word) &&
-				!/^\s*:/.test(source.slice(STRING.lastIndex, STRING.lastIndex + 8))
-			)
-				found.push(word);
-			mark.lastIndex = STRING.lastIndex;
-		}
-	}
-	keep(source.length);
-	return found;
-}
 
 /** A value as words, which markdown must not read as anything else. */
 const literal = (value: string) =>
@@ -297,7 +119,7 @@ function inline(element: Element, say: (words: string) => string) {
 
 /** A known tag left over in a link's words; `List<String>` is not one. */
 const withoutKnownTags = (text: string) =>
-	text.replace(/<\/?([A-Za-z][\w-]*)[^<>]*>/g, (tag, name) =>
+	text.replace(/<\/?([A-Za-z][\w-]*)(?![\w-])[^<>]*>/g, (tag, name) =>
 		KNOWN.has(name) ? " " : tag,
 	);
 
@@ -305,7 +127,7 @@ const withoutKnownTags = (text: string) =>
  * Where markdown itself says there is code, and tables. Only the block shapes
  * and code spans are read, which is quick whatever the text.
  */
-function shapes(text: string) {
+function shapes(text: string, tables: boolean) {
 	const found = {
 		/** Fences and code spans, in order. */
 		code: [] as [number, number][],
@@ -316,7 +138,7 @@ function shapes(text: string) {
 	};
 	const parser = markdownParser({
 		extensions: [
-			gfmTable(),
+			...(tables ? [gfmTable()] : []),
 			{
 				disable: {
 					null: [
@@ -347,6 +169,27 @@ function shapes(text: string) {
 	return found;
 }
 
+/**
+ * Whether the text may hold tables, or null if it holds too much of one to look
+ * through: the table pass takes the product of its columns and rows.
+ */
+function tablesIn(text: string) {
+	let widest = 0;
+	let piped = 0;
+	let pipes = 0;
+	let divided = false;
+	for (const line of text.split(/\r\n?|\n/)) {
+		const cells = line.split("|").length - 1;
+		if (cells) piped++;
+		pipes += cells;
+		widest = Math.max(widest, cells + 1);
+		divided ||=
+			/^[>|: \t-]+$/.test(line) && line.includes("-") && /[|:]/.test(line);
+	}
+	if (!divided) return false;
+	return pipes > MAX_PIPES || widest * piped > MAX_PIPES ? null : true;
+}
+
 /** Whether a position is in one of the ranges, asked in rising order. */
 function within(ranges: [number, number][]) {
 	let next = 0;
@@ -360,9 +203,19 @@ function within(ranges: [number, number][]) {
  * The text as words and tags, or null if there is too much to draw. `say` is
  * for words going somewhere other than markdown.
  */
-export function parse(text: string, say = literal): Node[] | null {
+export function parse(
+	text: string,
+	say = literal,
+	/** A link's words are read without asking where code is. */
+	markdown = true,
+): Node[] | null {
 	if (!/<\/?[A-Za-z]/.test(text)) return [text];
-	const { code, tables, indented, codeLines } = shapes(text);
+	const tabled = markdown && tablesIn(text);
+	if (tabled === null) return null;
+	const { code, tables, indented, codeLines } = shapes(
+		markdown ? text : "",
+		tabled === true,
+	);
 	const inCode = within(code);
 	const inTable = within(tables);
 	const inIndented = within(indented);
@@ -458,15 +311,16 @@ export function parse(text: string, say = literal): Node[] | null {
 		}
 		if (fence || ticks) continue;
 		if (whole === "{") {
-			// Between tags, code is what would have drawn something.
-			if (!open.length || !at(LOOKS_LIKE_CODE, text, start)) continue;
+			if (!open.length) continue;
 			const read = expression(text, start, budget);
-			if (!read) continue;
+			if (!read || read.broken) continue;
 			const source = text.slice(start + 1, read.end);
+			const alone = /^\s*(["'`])(?:(?!\1)[^\\])*\1\s*$/.test(source);
+			// Braces are prose unless they are surely code: words matter more.
+			if (!alone && !SURELY_CODE.test(source) && !holdsTag(source)) continue;
 			add(before(start));
-			if (/^\s*(["'`])(?:(?!\1)[^\\])*\1\s*$/.test(source))
-				add(say(source.trim().slice(1, -1)));
-			else if (!/^\s*\/\*(?:(?!\*\/)[\s\S])*\*\/\s*$/.test(source)) {
+			if (alone) add(say(source.trim().slice(1, -1)));
+			else {
 				const value = wordsIn(source, true).join(" · ");
 				add({ name: "Expression", attributes: { value }, children: [] });
 			}
@@ -511,7 +365,8 @@ export function parse(text: string, say = literal): Node[] | null {
 			const close = text.indexOf(`</${name}>`, end);
 			if (close < 0) continue;
 			const held = text.slice(end, close);
-			const read = name === "Link" ? parse(held, (words) => words) : null;
+			const read =
+				name === "Link" ? parse(held, (words) => words, false) : null;
 			add(before(start));
 			put({ ...element, children: read ?? [held] });
 			end = close + name.length + 3;

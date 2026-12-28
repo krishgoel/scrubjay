@@ -1,0 +1,148 @@
+// The second review of the parser: inputs that stalled it, prose taken for
+// code, and limits no test would have missed.
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SafeMarkdown } from "./markdown.tsx";
+
+const render = (text: string) =>
+	renderToStaticMarkup(<SafeMarkdown text={text} layout />);
+const words = (html: string) =>
+	html
+		.replace(/<[^>]*>/g, " ")
+		.replaceAll("&quot;", '"')
+		.replaceAll("&#x27;", "'")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&amp;", "&");
+
+const fill = (unit: string, size: number) =>
+	unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+const rows = (size: number) =>
+	`<b\n\n${"a|".repeat(size / 60)}\n${"-|".repeat(size / 60)}\n${fill(`${"1|".repeat(25)}\n`, size)}`;
+const HOSTILE: ((size: number) => string)[] = [
+	(n) => `<b\n\n|a|\n|-|\n${"|".repeat(n)}`,
+	rows,
+	(n) =>
+		`<svg><Chart><Link><MapWidgetV2><MapWidgetV3>${rows(n)}</MapWidgetV3></MapWidgetV2></Link></Chart></svg>`,
+	(n) => `<box>{${" ".repeat(n)}}</box>`,
+	(n) => `<svg><${"a".repeat(n)}</svg>`,
+	(n) => `<Link url="x"><${"a".repeat(n)}</Link>`,
+	(n) => `<svg>{${fill('"\\', n)}}</svg>`,
+	(n) => `<box>{x.map(${fill('"\\', n)})}</box>`,
+	(n) => `<svg>${fill("{", n)}</svg>`,
+	(n) => `<box>${fill("{a =>", n)}</box>`,
+	(n) => `<box>{=>${" ".repeat(n)}}</box>`,
+	(n) => `<box a={${fill("`${", n)}`,
+	(n) => fill("<Link>a", n),
+	(n) => fill('<box a="', n),
+	(n) => `<card>${fill("\\``` ", n)}`,
+	(n) => fill("<box>\n", n),
+	(n) => `<card>x</card>${fill("| a |\n|-|\n", n)}`,
+];
+
+test.each(HOSTILE.map((shape, i) => [i, shape] as const))(
+	"hostile shape %d takes no time to speak of",
+	(_, shape) => {
+		for (const size of [20_000, 119_000]) {
+			const started = performance.now();
+			render(shape(size));
+			expect(performance.now() - started).toBeLessThan(1000);
+		}
+	},
+);
+
+test.each([
+	"{name (optional)}",
+	"{either || or both}",
+	"{input => output}",
+	"{(x+1)}",
+	"{[x] done, buy milk}",
+	'{"a" means apple}',
+	"{open && ready}",
+	"{List<String>}",
+	"{/* note */}",
+])("prose in braces stays: %s", (braces) => {
+	expect(words(render(`<card>Set ${braces} here</card>`))).toContain(braces);
+});
+
+test("an unclosed brace and quote swallow nothing", () => {
+	for (const text of [
+		'<card>a {"b\nkept <text>one</text> } more</card>',
+		'<svg><text>a {"b</text><text>kept</text></svg>',
+	])
+		expect(words(render(text))).toContain("kept");
+});
+
+test.each([
+	"{rows.map(r => r)}",
+	"{() => <text>kept</text>}",
+	"{a && <text>kept</text>}",
+	"{x => (x)}",
+])("what is surely code is one line: %s", (code) => {
+	const shown = words(render(`<card>${code}</card>`));
+	expect(shown).toContain("Interactive part");
+	expect(shown).not.toContain("=>");
+});
+
+test("a chart's numbers written as strings are kept", () => {
+	const html = render('<Chart data={[{label: "Kites", value: "42"}]}/>');
+	expect(words(html)).toContain("42");
+});
+
+test("too many tags leave the text as written", () => {
+	const html = render("<box>a</box>".repeat(1600));
+	expect(words(html)).toContain("<box>");
+});
+
+const cards = (body: string) => `<card>\n${body}\n</card>\n`.repeat(4);
+
+test("emphasis is capped over all the pieces", () => {
+	const html = render(cards("**a** ".repeat(450)));
+	expect(html.match(/<strong>/g)?.length).toBeLessThan(1600);
+});
+
+test("pictures are capped over all the pieces", () => {
+	const html = render(cards("![a](b) ".repeat(60)));
+	expect(html.match(/\[image:/g)?.length).toBeLessThanOrEqual(100);
+});
+
+test("table cells are capped over all the pieces", () => {
+	const table = `${"a|".repeat(9)}a\n${"-|".repeat(9)}-\n\n${"b\n\n".repeat(440)}`;
+	expect(render(cards(table)).match(/<table>/g)?.length).toBeLessThan(4);
+});
+
+// Each would be read as markdown if a character went unescaped.
+test.each([
+	"*a*",
+	"_a_",
+	"`a`",
+	"[a](https://a.example)",
+	"<https://a.example>",
+	"# a",
+	"> a",
+	"&copy;",
+	"a \\* b",
+	"a\\.b",
+	"~~~",
+	"***",
+	"---",
+	"- a",
+	"+ a",
+	"1. a",
+	"1) a",
+])("a value is only words: %s", (value) => {
+	const html = render(`<Entity value="${value}"/>`);
+	expect(html).toMatch(/^<div[^>]*><div><p>[^<]*<\/p><\/div><\/div>$/);
+	expect(words(html).trim()).toBe(value);
+});
+
+test("a value cannot end a table's cell or head a heading", () => {
+	const cell = render('| h |\n| - |\n| <Entity value="a|b"/> |');
+	expect(cell).toContain("a|b</td>");
+	expect(render('Above\n<Entity value="==="/>')).not.toContain("<h1");
+});
+
+test("a value cannot open a link that the text after it closes", () => {
+	const html = render('<Entity value="[x"/>](https://a.example)');
+	expect(words(html)).toContain("[x](");
+});
