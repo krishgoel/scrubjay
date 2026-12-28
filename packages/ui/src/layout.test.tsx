@@ -208,3 +208,15 @@ test.each([
 ])("joined words stay joined: %s", (text, shown) => {
 	expect(words(render(text))).toContain(shown);
 });
+
+test("an indented paragraph after a word's tag stays in its step", () => {
+	const html = render("1. Open <Entity>menu</Entity>\n\n    Then choose Dark.");
+	expect(html).toMatch(/Dark\.<\/p>\s*<\/li>/);
+});
+
+test.each([
+	["<Entity><text>Cost</text>$5</Entity>", "Cost $5"],
+	["<Entity><text>see (</text>Ada)</Entity>", "see (Ada)"],
+])("words beside punctuation read as written: %s", (text, shown) => {
+	expect(words(render(text))).toContain(shown);
+});

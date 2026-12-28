@@ -89,7 +89,7 @@ function wordsOf(nodes: Node[]): string {
 		// them, and a bracket or a slash before them, stay attached.
 		const apart = element
 			? /[^\s([/'"-]$/.test(all) && !/^[/'.,;:!?)\]]/.test(words)
-			: tagged && /\S$/.test(all) && /^[\p{L}\p{N}]/u.test(words);
+			: tagged && /[^\s([/-]$/.test(all) && /^[\p{L}\p{N}\p{Sc}]/u.test(words);
 		all += apart ? ` ${words}` : words;
 		tagged = element;
 	}
@@ -171,14 +171,16 @@ export function parse(text: string): Node[] | null {
 	let done = 0;
 	/**
 	 * The text before a tag. A tag cuts a list in two, and the rest of an item
-	 * would then be taken for code by its indent alone.
+	 * would then be taken for code by its indent alone. A tag that stands in a
+	 * line of text cuts nothing.
 	 */
 	const before = (to?: number) => {
 		const chunk = text.slice(done, to);
 		if (open.length) return chunk;
 		const first = /^(?:[ \t]*\n)*/.exec(chunk)?.[0].length ?? 0;
 		const spaces = /^[ \t]*/.exec(chunk.slice(first))?.[0] ?? "";
-		return indent(spaces) >= 4 && done && !code.has(done + first)
+		const cut = typeof root.children.at(-1) === "object";
+		return indent(spaces) >= 4 && cut && !code.has(done + first)
 			? chunk.slice(0, first) + chunk.slice(first + spaces.length)
 			: chunk;
 	};
