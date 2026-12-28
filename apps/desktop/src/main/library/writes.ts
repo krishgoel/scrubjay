@@ -25,7 +25,7 @@ export function writes(library: Library, changed: () => void): Handlers {
 	// same thing again is recognised as the same save.
 	const unanswered = new Map<string, string>();
 	async function once<Result>(
-		name: "memories.save" | "notes.save" | "projects.save",
+		name: "memories.save" | "notes.save" | "projects.save" | "record.save",
 		input: object,
 		work: (requestId: string) => Promise<Result>,
 	) {
@@ -64,9 +64,10 @@ export function writes(library: Library, changed: () => void): Handlers {
 			);
 			const saved = (await library.call(name, { input: sent })) as {
 				id: string;
+				version: number;
 			};
 			changed();
-			return saved.id;
+			return saved;
 		} catch (error) {
 			if (input.version && error instanceof Conflict)
 				throw new UserError(CHANGED);
@@ -118,7 +119,7 @@ export function writes(library: Library, changed: () => void): Handlers {
 		"memories.save": (input) =>
 			once("memories.save", input, async (request_id) => {
 				const { appliesWhen, validFrom, ...rest } = input;
-				const id = await save("save_memory", {
+				const { id } = await save("save_memory", {
 					...rest,
 					request_id,
 					applies_when: appliesWhen,
@@ -128,15 +129,19 @@ export function writes(library: Library, changed: () => void): Handlers {
 			}),
 		"notes.save": (input) =>
 			once("notes.save", input, async (request_id) => {
-				const id = await save("save_note", { ...input, request_id });
+				const { id } = await save("save_note", { ...input, request_id });
 				const note = await row("notes", { select: NOTE, id: `eq.${id}` });
 				return { note };
 			}),
 		"projects.save": (input) =>
 			once("projects.save", input, async (request_id) => {
-				const id = await save("save_project", { ...input, request_id });
+				const { id } = await save("save_project", { ...input, request_id });
 				return { project: { ...input, id } };
 			}),
+		"record.save": (input) =>
+			once("record.save", input, (request_id) =>
+				save("save_record", { ...input, request_id }),
+			),
 		"memories.withdraw": (input) => revise("withdraw", input),
 		"memories.restore": (input) => revise("restore", input),
 	} satisfies {

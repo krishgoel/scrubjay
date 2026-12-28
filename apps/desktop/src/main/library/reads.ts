@@ -218,7 +218,10 @@ export function reads(library: Library): Handlers {
 		},
 		"record.get": async ({ id }) => {
 			const [record, parts, notes, proof] = await Promise.all([
-				one("records", { select: RECORD, id: `eq.${id}` }),
+				one("records", {
+					select: `${RECORD},version,imported_title,project_by_owner`,
+					id: `eq.${id}`,
+				}),
 				all("parts", {
 					select: `position,${PART}`,
 					record_id: `eq.${id}`,

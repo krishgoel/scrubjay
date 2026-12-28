@@ -95,6 +95,26 @@ function handlers(
 		saved(() => {
 			requests = requests.filter((r) => r.requestId !== requestId);
 		});
+	/** What `record.save` keeps beside a record. */
+	const choices = new Map<
+		string,
+		{
+			version: number;
+			imported_title: string | null;
+			project_by_owner: boolean;
+			imported_project: (typeof records)[number]["project_id"];
+		}
+	>();
+	const chosen = (id: string) => {
+		const found = choices.get(id) ?? {
+			version: 1,
+			imported_title: null,
+			project_by_owner: false,
+			imported_project: null,
+		};
+		choices.set(id, found);
+		return found;
+	};
 	const signedOut = { signedIn: false, email: null };
 	return {
 		"sources.sync": ({ kind }) =>
@@ -181,7 +201,12 @@ function handlers(
 			const found = records.find((r) => r.id === id);
 			if (!found) throw new Error("No such record");
 			return {
-				record: found,
+				record: {
+					...found,
+					version: chosen(id).version,
+					imported_title: chosen(id).imported_title,
+					project_by_owner: chosen(id).project_by_owner,
+				},
 				notes: notes
 					.filter((note) => note.record_id === id)
 					.map(({ history: _, ...note }) => note),
@@ -189,6 +214,24 @@ function handlers(
 					.filter((m) => m.evidence.some((e) => e.record_id === id))
 					.map(({ evidence: _, history: __, ...memory }) => memory),
 			};
+		},
+		"record.save": ({ id, version, title, project }) => {
+			const found = records.find((r) => r.id === id);
+			if (!found) throw new Error("No such record");
+			const mine = chosen(id);
+			if (version !== mine.version)
+				throw new Error("It changed since you opened it.");
+			saved(() => {
+				const theirs = mine.imported_title ?? found.title;
+				found.title = title || theirs;
+				mine.imported_title = found.title === theirs ? null : theirs;
+				if (!mine.project_by_owner) mine.imported_project = found.project_id;
+				mine.project_by_owner = project !== undefined;
+				found.project_id =
+					project === undefined ? mine.imported_project : project || null;
+				mine.version += 1;
+			});
+			return { id, version: mine.version };
 		},
 		"notes.get": ({ id }) => {
 			const note = notes.find((note) => note.id === id);

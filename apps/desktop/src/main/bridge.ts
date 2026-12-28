@@ -53,9 +53,10 @@ const GESTURE: ReadonlySet<DesktopCall> = new Set([
 	"auth.signIn",
 	"auth.cancel",
 	"auth.signOut",
-	// These put a memory in force, or take a proposed instruction out of the
-	// question's reach so that it can be saved again without one.
+	// Saving overwrites the owner's words. A memory save also puts it in force, and
+	// withdrawing a proposal would put it out of the question's reach.
 	"memories.save",
+	"record.save",
 	"memories.withdraw",
 	"memories.restore",
 	...CONFIRMED,
@@ -93,13 +94,14 @@ export function createBridge(options: {
 			| undefined;
 		if (!handler) throw new UserError("That isn't ready yet.");
 		// Space flips a switch and presses a button. It counts for saving settings
-		// for the sign-in buttons, for Keep (which asks anyway) and for the memory
-		// buttons, and nothing else.
+		// for the sign-in buttons, for Keep (which asks anyway), for the memory
+		// buttons and for saving a record, and nothing else.
 		// Turning a source on uploads its files, so it takes a person too.
 		const resumes =
 			name === "sources.pause" && !(input.data as { paused: boolean }).paused;
 		const space =
 			name === "settings.save" ||
+			name === "record.save" ||
 			["save", "approve", "withdraw", "restore"].some(
 				(verb) => name === `memories.${verb}`,
 			) ||
