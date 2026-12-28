@@ -3,6 +3,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -16,16 +17,24 @@ import { fakeDatabase } from "./testing/database.ts";
 const dir = mkdtempSync(join(tmpdir(), "sync-app-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let made = 0;
+const A = "https://a.example.invalid";
+const B = "https://b.example.invalid";
 
 /** Sync over one invented Codex file, behind the real bridge. */
-function setup() {
-	const home = join(dir, `${++made}`);
+function setup({
+	home = join(dir, `${++made}`),
+	built = A as string | null,
+	db = fakeDatabase(),
+	read = async () => {},
+} = {}) {
 	const data = join(home, "data");
 	mkdirSync(join(home, ".codex/sessions"), { recursive: true });
-	mkdirSync(data);
+	mkdirSync(data, { recursive: true });
 	writeFileSync(join(home, ".codex/sessions/rollout-a.jsonl"), "x");
-	const db = fakeDatabase();
-	const who = { email: "a@example.invalid" as string | null };
+	const who = {
+		email: "a@example.invalid" as string | null,
+		project: built ?? A,
+	};
 	const events: string[] = [];
 	let ending = false;
 	let passes = 0;
@@ -40,6 +49,8 @@ function setup() {
 		home,
 		data,
 		email: () => who.email,
+		project: () => who.project,
+		built,
 		call: db.call,
 		emit: (name: string, value: unknown) => {
 			events.push(name);
@@ -52,7 +63,10 @@ function setup() {
 			}
 		},
 		reader: {
-			read: async () => ({ events: [{ type: "record", record }] }),
+			read: async () => {
+				await read();
+				return { events: [{ type: "record", record }] };
+			},
 			close: () => {
 				events.push("closed");
 			},
@@ -82,7 +96,19 @@ function setup() {
 			await Bun.sleep(5);
 		}
 	};
-	return { db, data, who, events, sync, call, listed, codex, window, settle };
+	return {
+		home,
+		db,
+		data,
+		who,
+		events,
+		sync,
+		call,
+		listed,
+		codex,
+		window,
+		settle,
+	};
 }
 const resume = { kind: "codex", paused: false };
 
@@ -180,4 +206,64 @@ test("a source that cannot be saved as on stays off", async () => {
 	expect(reply).toMatchObject({ ok: false });
 	expect((await codex())?.paused).toBe(true);
 	expect(db.calls).toEqual([]);
+});
+
+test("another project starts with everything off and nothing remembered", async () => {
+	const { who, call, codex, db, settle } = setup();
+	await call("sources.pause", resume);
+	await settle(1);
+	who.project = B;
+	const sent = db.calls.length;
+	expect((await codex())?.paused).toBe(true);
+	await call("sources.sync", { kind: "codex" });
+	await settle();
+	expect(db.calls.length).toBe(sent);
+	// Turned on there, the file the first project has is sent again.
+	await call("sources.pause", resume);
+	await settle(2);
+	expect(db.calls.length).toBeGreaterThan(sent);
+});
+
+test("a pass under way stops when the project changes", async () => {
+	let move = () => {};
+	const { who, call, db, settle } = setup({ read: async () => move() });
+	move = () => {
+		who.project = B;
+	};
+	await call("sources.pause", resume);
+	await settle(1);
+	expect(db.calls).toEqual([]);
+});
+
+/** Sync on for the built server, saved as versions without projects did. */
+async function before() {
+	const first = setup();
+	await first.call("sources.pause", resume);
+	await first.settle(1);
+	const file = join(first.data, "sync.json");
+	const state = JSON.parse(readFileSync(file, "utf8"));
+	const [kept] = Object.values(state.accounts);
+	state.accounts = { "a@example.invalid": kept };
+	writeFileSync(file, JSON.stringify(state));
+	return first;
+}
+
+test("state with no project stays with the built-in server, untouched", async () => {
+	const first = await before();
+	const sent = first.db.calls.length;
+	const again = setup({ home: first.home, db: first.db });
+	expect((await again.codex())?.paused).toBe(false);
+	again.sync.start();
+	await again.settle(1);
+	expect(again.db.calls.length).toBe(sent);
+	again.sync.stop();
+});
+
+test("state with no project means nothing to a build without a server", async () => {
+	const first = await before();
+	const again = setup({ home: first.home, built: null });
+	expect((await again.codex())?.paused).toBe(true);
+	await again.call("sources.sync", { kind: "codex" });
+	await again.settle();
+	expect(again.db.calls).toEqual([]);
 });

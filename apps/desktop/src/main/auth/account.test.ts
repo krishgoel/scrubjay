@@ -69,6 +69,8 @@ async function setUp(
 		folder?: string;
 		onChange?: () => void;
 		server?: string;
+		/** A build that asks the owner for the project. */
+		entered?: boolean;
 	} = {},
 ) {
 	const folder =
@@ -78,10 +80,11 @@ async function setUp(
 	const account = createAccount({
 		provider: openai.provider,
 		store,
-		config: {
+		config: () => ({
 			url: options.server ?? supabase.url,
 			key: "sb_publishable_test",
-		},
+		}),
+		builtIn: !options.entered,
 		openBrowser: async (url) => {
 			browser.push(new URL(url));
 			void fetch(openai.approve(url));
@@ -762,4 +765,85 @@ test("the server comes from the build, with a publishable key only", () => {
 		[undefined, undefined],
 	])
 		expect(readConfig(u, k)).toBeNull();
+});
+
+test("tokens saved for one project are never sent to another", async () => {
+	const other = standInSupabase();
+	// So its own tokens can't be mistaken for the first project's.
+	other.state.issued = 100;
+	const first = await setUp({ entered: true });
+	await first.account.signIn();
+	const issued = supabase.state.issued;
+	const before = supabase.state.requests.length;
+
+	const moved = await setUp({
+		entered: true,
+		folder: first.folder,
+		server: other.url,
+	});
+	expect(moved.account.state()).toEqual(out);
+	await expect(moved.account.send("/rest/v1/rpc/search")).rejects.toThrow(
+		SignedOut,
+	);
+	// Signing in there moves the old sign-in aside, and doesn't end it there.
+	await moved.account.signIn();
+	await moved.account.signOut();
+	await setUp({ entered: true, folder: first.folder, server: other.url });
+	await Bun.sleep(50);
+	const sent = JSON.stringify(
+		other.state.requests.map((r) => [r.body, [...r.headers]]),
+	);
+	for (let n = 1; n <= issued; n++)
+		expect(sent).not.toMatch(new RegExp(`server-(access|refresh)-${n}\\b`));
+	expect(supabase.state.requests.length).toBe(before);
+	other.stop();
+});
+
+test("a sign-out another project held back finishes when its own returns", async () => {
+	const options: Parameters<typeof setUp>[0] = { entered: true };
+	const { account, store } = await setUp(options);
+	await account.signIn();
+	options.server = "http://127.0.0.1:1";
+	await account.signOut();
+	expect(requests("logout").length).toBe(0);
+	delete options.server;
+	account.retry();
+	await until(() => store.leftovers().length === 0);
+	expect(requests("logout").length).toBe(1);
+});
+
+test("a request never goes to a project the sign-in isn't for", async () => {
+	const other = standInSupabase();
+	const options: Parameters<typeof setUp>[0] = { entered: true };
+	const { account } = await setUp(options);
+	await account.signIn();
+	options.server = other.url;
+	await expect(account.send("/rest/v1/rpc/search")).rejects.toThrow(SignedOut);
+	expect(other.state.requests).toEqual([]);
+	other.stop();
+});
+
+test("what a failed sign-in was issued is kept for its own project", async () => {
+	const { account, store } = await setUp({ entered: true });
+	supabase.state.logout = () => 500;
+	store.save = () => {
+		throw new Error("no room");
+	};
+	await expect(account.signIn()).rejects.toThrow("no room");
+	const [left] = store.leftovers();
+	expect(left?.secrets?.project).toBe(supabase.url);
+});
+
+test("a sign-in saved before projects were recorded", async () => {
+	const first = await setUp();
+	await first.account.signIn();
+	const old = JSON.parse(await first.saved());
+	delete old.project;
+	first.store.save(old);
+	// Kept by a build with a project of its own, not by one that was told it.
+	const entered = await setUp({ entered: true, folder: first.folder });
+	expect(entered.account.state()).toEqual(out);
+	const built = await setUp({ folder: first.folder });
+	expect(built.account.state().signedIn).toBe(true);
+	expect(JSON.parse(await built.saved()).project).toBe(supabase.url);
 });

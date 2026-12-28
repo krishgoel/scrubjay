@@ -11,7 +11,7 @@ import {
 	truncateSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
 
@@ -47,6 +47,8 @@ const secrets = z.object({
 	email: z.string(),
 	openai: tokens,
 	server: tokens,
+	/** The address of the project `server` came from, and may go back to. */
+	project: z.string().optional(),
 });
 export type Secrets = z.infer<typeof secrets>;
 
@@ -56,6 +58,21 @@ const parked = secrets.extend({
 	server: tokens.nullable(),
 });
 export type Parked = z.infer<typeof parked>;
+
+/** Replaces `path` in one step, readable by the owner only. */
+export function writePrivate(path: string, data: string | Buffer) {
+	mkdirSync(dirname(path), { recursive: true });
+	const temporary = `${path}.tmp`;
+	rmSync(temporary, { force: true });
+	const file = openSync(temporary, "wx", 0o600);
+	try {
+		writeFileSync(file, data);
+		fsyncSync(file);
+	} finally {
+		closeSync(file);
+	}
+	renameSync(temporary, path);
+}
 
 /**
  * The account's files. Everything is synchronous, so no write is ever under way
@@ -82,21 +99,6 @@ export function createStore(folder: string, cipher: Cipher) {
 			return null;
 		}
 	};
-	/** Replaces `path` in one step, readable by the owner only. */
-	function write(path: string, data: string | Buffer) {
-		mkdirSync(folder, { recursive: true });
-		const temporary = `${path}.tmp`;
-		rmSync(temporary, { force: true });
-		const file = openSync(temporary, "wx", 0o600);
-		try {
-			writeFileSync(file, data);
-			fsyncSync(file);
-		} finally {
-			closeSync(file);
-		}
-		renameSync(temporary, path);
-	}
-
 	const forget = (path: string) => {
 		try {
 			rmSync(path, { force: true });
@@ -132,7 +134,7 @@ export function createStore(folder: string, cipher: Cipher) {
 			}
 		},
 		register(next: Registration) {
-			write(registered, JSON.stringify(next));
+			writePrivate(registered, JSON.stringify(next));
 		},
 		/**
 		 * The saved sign-in, or null. One that can't be read stays where it is, as
@@ -145,13 +147,13 @@ export function createStore(folder: string, cipher: Cipher) {
 		},
 		save(next: Secrets) {
 			this.check();
-			write(account, cipher.encryptString(JSON.stringify(next)));
+			writePrivate(account, cipher.encryptString(JSON.stringify(next)));
 		},
 		/** Writes down what is about to be revoked. Returns how to forget it. */
 		park(next: Parked) {
 			this.check();
 			const path = aside();
-			write(path, cipher.encryptString(JSON.stringify(next)));
+			writePrivate(path, cipher.encryptString(JSON.stringify(next)));
 			return () => forget(path);
 		},
 		/**

@@ -21,11 +21,21 @@ import { type Config, createServerAuth } from "./supabase.ts";
 export function readConfig(url: unknown, key: unknown): Config | null {
 	const config = z
 		.object({
-			url: z.union([
-				z.url({ protocol: /^https$/ }),
-				z.url({ protocol: /^http$/, hostname: /^(127\.0\.0\.1|localhost)$/ }),
-			]),
-			key: z.string().startsWith("sb_publishable_"),
+			url: z
+				.union([
+					z.url({ protocol: /^https$/ }),
+					z.url({
+						protocol: /^http$/,
+						hostname: /^(127\.0\.0\.1|localhost)$/,
+					}),
+				])
+				// A name and password in an address would be silently dropped.
+				.refine((url) => {
+					const { username, password } = new URL(url);
+					return !username && !password;
+				}),
+			// Nothing that could end a header and start another.
+			key: z.string().regex(/^sb_publishable_[A-Za-z0-9_-]+$/),
 		})
 		.safeParse({ url, key });
 	if (!config.success) return null;
@@ -43,14 +53,30 @@ type Half = "openai" | "server";
 export function createAccount(options: {
 	provider: Provider;
 	store: Store;
-	config: Config | null;
+	/** The project now, which can change only while signed out. */
+	config: () => Config | null;
+	/** Whether the build came with its project. */
+	builtIn?: boolean;
 	openBrowser: (url: string) => Promise<void>;
 	onChange: (state: State) => void;
 }) {
-	const { provider, store, config } = options;
+	const { provider, store, config, builtIn = true } = options;
 	const openai = createOpenAI(provider, giveUp);
-	const server = config && createServerAuth(config);
-	let current: Secrets | null = store.load();
+	const serverAuth = () => {
+		const now = config();
+		return now && createServerAuth(now);
+	};
+	/**
+	 * Whether these server tokens may go to the project in use. A sign-in saved
+	 * before projects were recorded belongs to a build that came with one.
+	 */
+	const ours = ({ project }: { project?: string | undefined }) => {
+		const now = config();
+		return !!now && (project ? project === now.url : builtIn);
+	};
+	const saved = store.load();
+	let current: Secrets | null = saved && ours(saved) ? saved : null;
+	const unrecorded = current && !current.project;
 	/** The sign-in under way in the browser, if any. */
 	let attempt: AbortController | null = null;
 	/** `current` is ahead of the disk, because a save failed. */
@@ -73,11 +99,15 @@ export function createAccount(options: {
 		}
 	}
 
-	/** Revokes both halves. False if either went unconfirmed. */
+	/**
+	 * Revokes both halves. False if either went unconfirmed, as the server half
+	 * of another project's sign-in does until that project is back.
+	 */
 	async function revoke(grant: Parked) {
 		const done = await Promise.all([
 			!grant.openai || openai.revoke(grant.clientId, grant.openai.refreshToken),
-			!grant.server || (server?.end(grant.server) ?? false),
+			!grant.server ||
+				(ours(grant) && (serverAuth()?.end(grant.server) ?? false)),
 		]);
 		return done.every(Boolean);
 	}
@@ -138,19 +168,27 @@ export function createAccount(options: {
 		return { removed, revoked };
 	}
 
-	// What a quit or a lost connection left to be revoked.
-	for (const { secrets, discard } of store.leftovers())
-		if (secrets)
-			void revoke(secrets).then((confirmed) => {
-				if (confirmed) discard();
-			});
+	/** Revokes what a quit, a lost connection or another project held back. */
+	function retry() {
+		for (const { secrets, discard } of store.leftovers())
+			if (secrets)
+				void revoke(secrets).then((confirmed) => {
+					if (confirmed) discard();
+				});
+	}
+	retry();
+
+	if (current && unrecorded) {
+		current.project = config()?.url;
+		keep(current);
+	}
 
 	async function renew(session: Secrets, half: Half) {
 		const held = session[half];
 		const next =
 			half === "openai"
 				? await openai.refresh(session.clientId, held.refreshToken)
-				: await server?.refresh(held.refreshToken);
+				: await serverAuth()?.refresh(held.refreshToken);
 		if (current !== session) {
 			if (next)
 				await drop({ ...session, openai: null, server: null, [half]: next });
@@ -186,7 +224,10 @@ export function createAccount(options: {
 	}
 
 	async function signIn(): Promise<State> {
-		if (!server) throw new UserError("This build has no server configured.");
+		const target = config();
+		const server = serverAuth();
+		if (!target || !server)
+			throw new UserError("Enter your project's address and key first.");
 		if (current) throw new UserError("You're already signed in.");
 		store.check();
 		attempt?.abort();
@@ -228,6 +269,7 @@ export function createAccount(options: {
 					expiresAt: grant.expiresAt,
 				},
 				server: reply.tokens,
+				project: target.url,
 			};
 			store.register({ hostId, clientId, subject });
 			// A file that couldn't be opened still has to be revoked, not replaced.
@@ -245,6 +287,7 @@ export function createAccount(options: {
 					expiresAt: grant.expiresAt,
 				},
 				server: issued ?? null,
+				project: target.url,
 			});
 			throw failure;
 		}
@@ -278,14 +321,16 @@ export function createAccount(options: {
 	/** Asks this project's server, as the signed-in person. */
 	async function request(toUrl: (project: string) => URL, init: RequestInit) {
 		const session = current;
-		if (!session || !config) throw new SignedOut();
-		const url = toUrl(config.url);
+		const project = config();
+		if (!session || !project || !ours(session)) throw new SignedOut();
+		const url = toUrl(project.url);
+		const { key } = project;
 		const stillCurrent = () => {
 			if (current !== session) throw new SignedOut();
 		};
 		async function ask(accessToken: string) {
 			const headers = new Headers(init.headers);
-			headers.set("apikey", config?.key ?? "");
+			headers.set("apikey", key);
 			headers.set("authorization", `Bearer ${accessToken}`);
 			const limit = AbortSignal.timeout(30_000);
 			const response = await fetch(url, {
@@ -327,6 +372,7 @@ export function createAccount(options: {
 		/** The sign-in in use, only to tell it apart from a later one. */
 		session: (): object | null => current,
 		signIn,
+		retry,
 		cancel() {
 			attempt?.abort();
 		},
