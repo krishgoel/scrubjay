@@ -1,4 +1,4 @@
-import type { DesktopOutput } from "@scrubjay/core";
+import type { DesktopOutput, SourceKind } from "@scrubjay/core";
 import { useEffect, useState } from "react";
 import type { Client } from "./client.ts";
 import { SOURCE_NAMES } from "./format.ts";
@@ -15,7 +15,7 @@ type State = {
 };
 
 /** Kinds that come from a file, so their progress is this section's. */
-export const EXPORTS: string[] = ["chatgpt", "claude", "grok"];
+export const EXPORTS: SourceKind[] = ["chatgpt", "claude", "grok"];
 const n = (value: number) => value.toLocaleString("en-US");
 const date = (time: string) =>
 	new Date(time).toLocaleDateString("en-GB", {
@@ -92,28 +92,7 @@ export function ImportExport({ of }: { of: ReturnType<typeof useImport> }) {
 		</button>
 	);
 	return (
-		<section className="pt-3">
-			<div className="grouped">
-				<div className="list-row">
-					<span className="min-w-0 flex-1">
-						<h2>Import an export</h2>
-						<span className="block text-[12px] text-secondary">
-							ZIPs from ChatGPT, Claude or Grok
-						</span>
-					</span>
-					<button
-						type="button"
-						className="button"
-						aria-label="Choose ZIPs to import"
-						disabled={busy || (!!preview && !result)}
-						onClick={of.choose}
-					>
-						Choose…
-					</button>
-					{/* A source's menu is here, so the buttons end on one edge. */}
-					<span aria-hidden="true" className="button icon-button invisible" />
-				</div>
-			</div>
+		<div>
 			{phase === "reading" && (
 				<div
 					ref={focus}
@@ -182,7 +161,7 @@ export function ImportExport({ of }: { of: ReturnType<typeof useImport> }) {
 					)}
 				</div>
 			)}
-		</section>
+		</div>
 	);
 }
 

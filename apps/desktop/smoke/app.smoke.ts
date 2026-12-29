@@ -50,7 +50,7 @@ test("the built app keeps its page boxed in", async () => {
 			unavailable: true,
 			menu: "Settings",
 			menuAgain: "Settings",
-			search: "Search or ask",
+			search: "Search",
 			note: "Title",
 			noteOn: "Memory",
 			noteFromPage: "Title",
@@ -60,6 +60,8 @@ test("the built app keeps its page boxed in", async () => {
 			unlinked: { why: true, editable: false },
 			blocked: [],
 		},
+		composing: { open: true, query: "hi" },
+		escape: { closed: true, reopenedQuery: "" },
 		activated: 0,
 		secondLaunch: { code: 0, broughtForward: 1 },
 		process: {

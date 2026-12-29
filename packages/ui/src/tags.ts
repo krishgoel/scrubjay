@@ -356,7 +356,11 @@ export function parse(
 				opened.set(name, open + 1);
 			}
 			const said = READABLE.flatMap((word) => attributes[word] || []);
-			add(text.slice(done, start) + say(said.join(" ")));
+			// What follows straight on is another word, not the end of this one.
+			const joined =
+				said.length &&
+				/^(?:[\p{L}\p{N}*_`[]|<\w)/u.test(text.slice(tag.end, tag.end + 2));
+			add(text.slice(done, start) + say(said.join(" ")) + (joined ? " " : ""));
 			done = scan.lastIndex = tag.end;
 			continue;
 		}

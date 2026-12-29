@@ -50,6 +50,14 @@ export const source = z.strictObject({
 	lastSyncedAt: timestamp.nullable(),
 	lastError: z.string().max(500).nullable(),
 });
+export const sourceSummary = z.strictObject({
+	kind: sourceKind,
+	/** When a record was last added, or its messages changed. */
+	lastArrivedAt: timestamp,
+	/** When the newest meeting or chat happened. */
+	newestAt: timestamp,
+	newToday: z.int().min(0),
+});
 export const run = z.strictObject({
 	id: runId,
 	actor: z.string(),
@@ -157,6 +165,7 @@ export const desktopContract = {
 			cursor,
 			kind: recordKind.optional(),
 			project: projectId.optional(),
+			source: sourceKind.optional(),
 		}),
 		z.strictObject({ records: z.array(record), nextCursor }),
 	),
@@ -176,7 +185,12 @@ export const desktopContract = {
 		}),
 	),
 	"activity.list": call(
-		z.strictObject({ cursor, project: projectId.optional() }),
+		// With a source, only its meetings and chats: memories and notes have none.
+		z.strictObject({
+			cursor,
+			project: projectId.optional(),
+			source: sourceKind.optional(),
+		}),
 		z.strictObject({ entries: z.array(activityEntry), nextCursor }),
 	),
 	// An empty title is the source's again. `project`: an id sets it, "" is none, left
@@ -253,6 +267,12 @@ export const desktopContract = {
 		z.strictObject({ project }),
 	),
 	"sources.list": call(none, z.strictObject({ sources: z.array(source) })),
+	// From the server, without the routine's own chats. A source with none is left out.
+	"sources.summary": call(
+		// `today` is when the owner's day started, as the server has no time zone.
+		z.strictObject({ today: timestamp }),
+		z.strictObject({ sources: z.array(sourceSummary) }),
+	),
 	"sources.sync": call(z.strictObject({ kind: sourceKind }), none),
 	"sources.pause": call(source.pick({ kind: true, paused: true }), none),
 	// The main process picks the file, so the window never names a path.

@@ -1,5 +1,5 @@
-import type { DesktopOutput } from "@scrubjay/core";
-import { useEffect } from "react";
+import type { DesktopOutput, ProjectId } from "@scrubjay/core";
+import { useCallback, useEffect } from "react";
 import { type Client, useLoad } from "./client.ts";
 import {
 	dayKey,
@@ -17,15 +17,11 @@ import { VirtualList } from "./virtual-list.tsx";
 
 type Entry = DesktopOutput<"activity.list">["entries"][number];
 
-const loadActivity = async (client: Client, cursor: string | undefined) => {
-	const page = await client.call("activity.list", { cursor });
-	return { items: page.entries, nextCursor: page.nextCursor };
-};
 // Only for names, so the list still shows where this can't be read.
 const loadClients = (client: Client) => client.call("connect.list", {});
 
 /** What one entry is, what it says about itself, and where it leads. */
-function show(entry: Entry, names: Map<string, string> | undefined) {
+export function show(entry: Entry, names: Map<string, string> | undefined) {
 	if (entry.type === "record") {
 		const meeting = entry.kind === "meeting";
 		return {
@@ -74,14 +70,23 @@ function byDay(entries: Entry[]) {
 
 export function Activity({
 	client,
+	project,
 	now,
 	onOpen,
 }: {
+	project?: ProjectId | undefined;
 	client: Client;
 	now: Date;
 	onOpen: (route: Route) => void;
 }) {
-	const pages = usePages(client, loadActivity);
+	const load = useCallback(
+		async (client: Client, cursor: string | undefined) => {
+			const page = await client.call("activity.list", { project, cursor });
+			return { items: page.entries, nextCursor: page.nextCursor };
+		},
+		[project],
+	);
+	const pages = usePages(client, load);
 	const connected = useLoad(client, loadClients);
 	// A page can hold nothing this app can show while older ones remain.
 	const hollow = pages.items?.length === 0 && pages.hasMore && !pages.failed;

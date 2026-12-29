@@ -213,6 +213,25 @@ test("the timeline pages newest first, losing and repeating nothing", async () =
 	]);
 	const [first] = (await get("timeline.list", {})).records;
 	expect(first?.source).toBe("pocket");
+	expect(await everyPage(get, { source: "pocket" })).toEqual(all);
+	expect(await everyPage(get, { source: "claude" })).toEqual([]);
+});
+
+test("the sources summary is asked for from the start of the owner's day", async () => {
+	const { get, state, requests } = app();
+	const at = "2026-03-10T07:00:00+00:00";
+	state.rpc.sources_summary = {
+		sources: [
+			{ kind: "pocket", last_arrived_at: at, newest_at: at, new_today: 2 },
+		],
+	};
+	const today = "2026-03-10T00:00:00+05:30";
+	expect(await get("sources.summary", { today })).toEqual({
+		sources: [{ kind: "pocket", lastArrivedAt: at, newestAt: at, newToday: 2 }],
+	});
+	expect(JSON.parse(requests.at(-1)?.body ?? "")).toEqual({
+		input: { today },
+	});
 });
 
 test("a server that gives fewer rows than asked doesn't end a list", async () => {
