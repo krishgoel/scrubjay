@@ -377,7 +377,7 @@ async function probe() {
 	);
 	const start = await text();
 	result.screens = {
-		sections: ["Activity", "Meetings", "Memory", "Settings"].every((name) =>
+		sections: ["Activity", "Meetings", "Memory", "AI chats"].every((name) =>
 			start.includes(name),
 		),
 		unavailable: start.includes("Couldn't load"),
@@ -393,12 +393,12 @@ async function probe() {
 	await window.loadURL("app://scrubjay/index.html#settings");
 	result.screens.menu = await heading();
 	await js(
-		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 	);
 	await window.loadURL("app://scrubjay/index.html#settings");
 	result.screens.menuAgain = await heading();
 	await js(
-		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 	);
 	// The dropdown's own Settings button, with a real click.
 	below.show();

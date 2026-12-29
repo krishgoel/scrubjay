@@ -158,7 +158,7 @@ body {
 
 /*
  * The one column every page is written in, never centred. With the gutter and a
- * row's own padding, everything starts 32px from the sidebar.
+ * row's own padding, everything starts 32px from the window's edge.
  */
 @utility column {
 	max-width: 712px;
@@ -416,21 +416,6 @@ body {
 	/* Every page's content starts the same way below its header. */
 	li[data-index="0"] > .label {
 		padding-top: 1rem;
-	}
-
-	/* A place in the sidebar. */
-	.row.nav-row {
-		align-items: center;
-		gap: 0.5rem;
-		height: 1.75rem;
-		flex-shrink: 0;
-		padding: 0 0.5rem;
-		border-radius: 0.4rem;
-	}
-
-	/* Lighter than the selected row, so the two never read as one. */
-	.row.nav-row:hover {
-		background: color-mix(in oklab, var(--surface) 50%, transparent);
 	}
 
 	.selectable {

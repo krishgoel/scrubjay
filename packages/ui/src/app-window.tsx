@@ -1,24 +1,16 @@
+import type { ProjectId } from "@scrubjay/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity } from "./activity.tsx";
 import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { useDraft } from "./editor.tsx";
-import {
-	ActivityIcon,
-	BackIcon,
-	ChatIcon,
-	MeetingsIcon,
-	MemoryIcon,
-	ProjectIcon,
-	SearchIcon,
-	SettingsIcon,
-} from "./icons.tsx";
+import { BackIcon, PlusIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { useImport } from "./import.tsx";
-import { MemoryList, MemoryPage } from "./memory.tsx";
+import { FILTERS, type Filter, MemoryList, MemoryPage } from "./memory.tsx";
 import { BLANK, type MemoryText } from "./memory-fields.tsx";
 import { NotePage } from "./notes.tsx";
-import { arrowKeys, Menu, Notice } from "./parts.tsx";
+import { Menu } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchBar } from "./search-bar.tsx";
@@ -41,12 +33,14 @@ const isPage = (route: Route) =>
 	!SECTIONS.includes(route.view) || (route.view === "memory" && "id" in route);
 
 const TITLES: Partial<Record<Route["view"], string>> = {
-	today: "Activity",
-	meetings: "Meetings",
-	conversations: "AI chats",
 	memory: "Memory",
 	settings: "Settings",
 };
+const KINDS = [
+	{ view: "today", label: "All" },
+	{ view: "meetings", label: "Meetings" },
+	{ view: "conversations", label: "AI chats" },
+] as const;
 
 const SETTINGS: Route = { view: "settings" };
 /** Sources and connected AIs are parts of Settings; their routes land on it. */
@@ -90,10 +84,19 @@ export function AppWindow({
 	}
 	const projects = useLoad(client, loadProjects);
 	const proposed = useLoad(client, loadProposed).data;
+	// What Activity is narrowed to. A project's own route is all of its activity.
+	const kind =
+		list.view === "meetings" || list.view === "conversations"
+			? list.view
+			: "today";
 	const project =
 		list.view === "project"
-			? projects.data?.projects.find((p) => p.id === list.id)
-			: undefined;
+			? list.id
+			: "project" in list
+				? list.project
+				: undefined;
+	const title = TITLES[list.view] ?? "Activity";
+	const [memoryFilter, setMemoryFilter] = useState<Filter>("All");
 
 	// The sheet keeps the request it opened with: a newer one must not take its
 	// place under the pointer.
@@ -112,6 +115,14 @@ export function AppWindow({
 	useEffect(() => client.on("connect.requested", ask), [client, ask]);
 
 	const search = useRef<HTMLButtonElement>(null);
+	const settings = useRef<HTMLButtonElement>(null);
+	/** Where Settings goes back to. */
+	const before = useRef<Route>({ view: "today" });
+	if (list.view !== "settings") before.current = list;
+	const leaveSettings = () => {
+		settings.current?.focus();
+		onRoute(before.current);
+	};
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.metaKey && event.key === "k") {
@@ -162,7 +173,6 @@ export function AppWindow({
 		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
-	const title = project?.name ?? TITLES[list.view];
 	// Which of the two was asked for last, so a draft of the other waits.
 	// After the window reopens, whichever has a draft.
 	const [adding, setAdding] = useState<"memory" | "note">(() =>
@@ -180,116 +190,91 @@ export function AppWindow({
 		opener.current = add.current;
 		onRoute(next);
 	};
-	const nav = (
-		to: Route,
-		Icon: () => React.ReactNode,
-		label: string,
-		badge?: string,
-	) => (
+	const tab = (to: Route, label: string, on: boolean, badge?: string) => (
 		<button
-			key={label}
 			type="button"
-			className="row nav-row aria-[current=page]:bg-surface-strong"
-			aria-current={
-				to.view === list.view &&
-				("id" in to ? "id" in list && to.id === list.id : true)
-					? "page"
-					: undefined
-			}
+			className="py-1 text-secondary aria-[current=page]:text-foreground"
+			aria-current={on ? "page" : undefined}
 			onClick={() => open(to)}
 		>
-			<span className="text-secondary">
-				<Icon />
-			</span>
-			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{label}
 			{badge && (
-				<span className="caption tabular-nums">
+				<span className="caption pl-1.5 tabular-nums">
 					{badge}
-					<span className="sr-only"> new</span>
+					<span className="sr-only"> to review</span>
 				</span>
 			)}
 		</button>
 	);
+	const filter = (to: Route, label: string, on: boolean) => (
+		<button
+			key={label}
+			type="button"
+			className="button button-ghost first-of-type:-ml-[0.7rem] aria-pressed:bg-surface-strong aria-pressed:text-foreground"
+			aria-pressed={on}
+			onClick={() => open(to)}
+		>
+			{label}
+		</button>
+	);
+	/** The same kinds, narrowed to a project or to none. */
+	const narrowed = (view: (typeof KINDS)[number]["view"], id = project) =>
+		({ view, ...(id && { project: id }) }) as Route;
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: Escape leaves a page.
 		<div
-			className="flex h-screen"
+			className="flex h-screen flex-col"
 			onKeyDown={(event) => {
 				// The sheet closes itself; the same key must not also leave the page.
 				if (event.key !== "Escape" || asking || searching) return;
 				// An open menu takes it, and closes itself.
 				if (document.querySelector(":popover-open")) return;
 				if (isPage(route)) onRoute(list);
+				else if (list.view === "settings") leaveSettings();
 			}}
 		>
-			<div className="flex w-52 shrink-0 flex-col border-line border-r">
-				{/* Room for the window's traffic lights. */}
-				<div className="drag h-[52px] shrink-0" />
-				<div className="shrink-0 px-2 pb-2">
-					<button
-						ref={search}
-						type="button"
-						className="row nav-row"
-						aria-keyshortcuts="Meta+K"
-						onClick={() => setSearching(true)}
-					>
-						<span className="text-secondary">
-							<SearchIcon />
-						</span>
-						<span className="flex-1">Search</span>
-						<kbd className="caption font-sans text-tertiary">⌘K</kbd>
-					</button>
-				</div>
-				<nav
-					aria-label="Sections"
-					className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"
-					onKeyDown={arrowKeys}
-				>
-					{nav({ view: "today" }, ActivityIcon, "Activity")}
-					{nav({ view: "meetings" }, MeetingsIcon, "Meetings")}
-					{nav({ view: "conversations" }, ChatIcon, "AI chats")}
-					{nav(
+			{/* The window's title bar: it moves the window, past the traffic lights. */}
+			<header className="drag flex h-[52px] shrink-0 items-center gap-4 pr-3 pl-[88px]">
+				<nav aria-label="Sections" className="flex gap-4">
+					{tab(
+						{ view: "today" },
+						"Activity",
+						list.view !== "memory" && list.view !== "settings",
+					)}
+					{tab(
 						{ view: "memory" },
-						MemoryIcon,
 						"Memory",
+						list.view === "memory",
 						proposed?.memories.length
 							? `${proposed.memories.length}${proposed.nextCursor ? "+" : ""}`
 							: undefined,
 					)}
-					{(projects.failed || !!projects.data?.projects.length) && (
-						<h2 className="label px-2 pt-4">Projects</h2>
-					)}
-					{projects.failed && (
-						<Notice onRetry={projects.retry}>Couldn't load projects.</Notice>
-					)}
-					{projects.data?.projects.map((p) =>
-						nav({ view: "project", id: p.id }, ProjectIcon, p.name),
-					)}
-					<div className="mt-auto flex flex-col pt-4">
-						{nav({ view: "settings" }, SettingsIcon, "Settings")}
-					</div>
 				</nav>
-			</div>
-			<main className="@container flex min-w-0 flex-1 flex-col">
-				{/* Nothing but the way back, and somewhere to drag the window by. */}
-				<header
-					className={`drag page-gutter flex h-10 shrink-0 items-center overflow-hidden border-b ${covered && scrolled ? "border-line" : "border-transparent"}`}
+				<button
+					ref={search}
+					type="button"
+					className="button button-ghost ml-auto"
+					aria-label="Search"
+					aria-keyshortcuts="Meta+K"
+					onClick={() => setSearching(true)}
 				>
-					{isPage(route) && (
-						<div className="column w-full px-3">
-							{/* The chevron hangs, so the word starts on the page's edge. */}
-							<button
-								type="button"
-								className="button button-ghost -ml-7 pl-1.5"
-								onClick={() => onRoute(list)}
-							>
-								<BackIcon />
-								{title}
-							</button>
-						</div>
-					)}
-				</header>
+					<SearchIcon />
+					<kbd className="caption font-sans">⌘K</kbd>
+				</button>
+				<button
+					ref={settings}
+					type="button"
+					className="button button-ghost icon-button -ml-3 aria-[current=page]:text-foreground"
+					aria-label="Settings"
+					title="Settings"
+					aria-current={list.view === "settings" ? "page" : undefined}
+					onClick={() => open({ view: "settings" })}
+				>
+					<SettingsIcon />
+				</button>
+			</header>
+			<main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
 				<div className="relative min-h-0 flex-1">
 					{/*
 					 * The list stays mounted, so it keeps its scroll position. It is hidden
@@ -301,23 +286,91 @@ export function AppWindow({
 						className={`flex h-full flex-col outline-none! ${covered ? "invisible" : ""}`}
 						inert={covered}
 					>
-						<div className="page-gutter shrink-0 overflow-hidden pt-2">
-							<div className="column flex items-center gap-3 px-3">
-								<h1 className="title min-w-0 flex-1">{title}</h1>
-								{list.view === "memory" && (
-									<Menu
-										label="Add"
-										buttonRef={add}
-										items={[
-											{ label: "Fact", onSelect: () => start("memory") },
-											{ label: "Note", onSelect: () => start("note") },
-										]}
+						<h1 className="sr-only">{title}</h1>
+						{list.view === "settings" ? (
+							<div className="page-gutter shrink-0 overflow-hidden">
+								<div className="column px-3">
+									<button
+										type="button"
+										className="button button-ghost -ml-7 pl-1.5"
+										onClick={leaveSettings}
 									>
-										Add
-									</Menu>
-								)}
+										<BackIcon />
+										Settings
+									</button>
+								</div>
 							</div>
-						</div>
+						) : (
+							<div className="page-gutter shrink-0 overflow-hidden">
+								<div className="column flex flex-wrap items-center gap-1 px-3">
+									{list.view === "memory" ? (
+										<>
+											<fieldset className="flex gap-1">
+												<legend className="sr-only">Show</legend>
+												{FILTERS.map((name) => (
+													<button
+														key={name}
+														type="button"
+														className="button button-ghost first-of-type:-ml-[0.7rem] aria-pressed:bg-surface-strong aria-pressed:text-foreground"
+														aria-pressed={memoryFilter === name}
+														onClick={() => setMemoryFilter(name)}
+													>
+														{name}
+													</button>
+												))}
+											</fieldset>
+											<span className="ml-auto">
+												<Menu
+													label="Add"
+													icon={<PlusIcon />}
+													buttonRef={add}
+													items={[
+														{ label: "Fact", onSelect: () => start("memory") },
+														{ label: "Note", onSelect: () => start("note") },
+													]}
+												/>
+											</span>
+										</>
+									) : (
+										<fieldset className="flex flex-wrap items-center gap-1">
+											<legend className="sr-only">Show</legend>
+											{KINDS.map(({ view, label }) =>
+												filter(narrowed(view), label, kind === view),
+											)}
+											{!!projects.data?.projects.length && (
+												<select
+													aria-label="Project"
+													// As wide as what's chosen, not the longest name.
+													className="button button-ghost [field-sizing:content]"
+													value={project ?? ""}
+													onChange={(event) =>
+														onRoute(
+															narrowed(kind, event.target.value as ProjectId),
+														)
+													}
+												>
+													<option value="">Any project</option>
+													{projects.data.projects.map((p) => (
+														<option key={p.id} value={p.id}>
+															{p.name}
+														</option>
+													))}
+												</select>
+											)}
+											{projects.failed && (
+												<button
+													type="button"
+													className="button button-ghost"
+													onClick={projects.retry}
+												>
+													Couldn't load projects. Try again
+												</button>
+											)}
+										</fieldset>
+									)}
+								</div>
+							</div>
+						)}
 						{list.view === "settings" ? (
 							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
 								<div className="column px-3">
@@ -354,20 +407,23 @@ export function AppWindow({
 								waiting={proposed?.memories ?? []}
 								onOpen={open}
 								onAdd={start}
+								filter={memoryFilter}
 							/>
-						) : list.view === "today" ? (
-							<Activity client={client} now={now} onOpen={open} />
+						) : kind === "today" ? (
+							<Activity
+								key={project ?? ""}
+								client={client}
+								project={project}
+								now={now}
+								onOpen={open}
+							/>
 						) : (
 							<Timeline
+								key={`${kind} ${project ?? ""}`}
 								client={client}
 								filter={{
-									kind:
-										list.view === "meetings"
-											? "meeting"
-											: list.view === "conversations"
-												? "conversation"
-												: undefined,
-									project: list.view === "project" ? list.id : undefined,
+									kind: kind === "meetings" ? "meeting" : "conversation",
+									project,
 								}}
 								now={now}
 								onOpen={open}
@@ -385,41 +441,58 @@ export function AppWindow({
 									setScrolled(box.scrollTop > 0);
 							}}
 						>
-							{route.view === "record" ? (
-								<Reader
-									key={route.id}
-									client={client}
-									id={route.id}
-									now={now}
-									onOpen={open}
-								/>
-							) : route.view === "note" ? (
-								<NotePage
-									key={route.id}
-									client={client}
-									id={route.id}
-									now={now}
-								/>
-							) : route.view === "memory" && "id" in route ? (
-								<MemoryPage
-									key={route.id}
-									client={client}
-									id={route.id}
-									now={now}
-									onOpen={open}
-									projects={projects.data?.projects ?? []}
-									onForgotten={() => {
-										const now = latest.current;
-										// Forgetting is slow to confirm, and they may have moved on.
-										if (!("id" in now && now.id === route.id)) return;
-										// Its row is about to go, so it can't take focus back.
-										opener.current = search.current;
-										// Not a place opened from outside: a search stays.
-										setShown(list);
-										onRoute(list);
-									}}
-								/>
-							) : null}
+							<div
+								className={`page-gutter flex h-9 shrink-0 items-center overflow-hidden border-b ${scrolled ? "border-line" : "border-transparent"}`}
+							>
+								<div className="column w-full px-3">
+									{/* The chevron hangs, so the word starts on the page's edge. */}
+									<button
+										type="button"
+										className="button button-ghost -ml-7 pl-1.5"
+										onClick={() => onRoute(list)}
+									>
+										<BackIcon />
+										{title}
+									</button>
+								</div>
+							</div>
+							<div className="min-h-0 flex-1">
+								{route.view === "record" ? (
+									<Reader
+										key={route.id}
+										client={client}
+										id={route.id}
+										now={now}
+										onOpen={open}
+									/>
+								) : route.view === "note" ? (
+									<NotePage
+										key={route.id}
+										client={client}
+										id={route.id}
+										now={now}
+									/>
+								) : route.view === "memory" && "id" in route ? (
+									<MemoryPage
+										key={route.id}
+										client={client}
+										id={route.id}
+										now={now}
+										onOpen={open}
+										projects={projects.data?.projects ?? []}
+										onForgotten={() => {
+											const now = latest.current;
+											// Forgetting is slow to confirm, and they may have moved on.
+											if (!("id" in now && now.id === route.id)) return;
+											// Its row is about to go, so it can't take focus back.
+											opener.current = search.current;
+											// Not a place opened from outside: a search stays.
+											setShown(list);
+											onRoute(list);
+										}}
+									/>
+								) : null}
+							</div>
 						</div>
 					)}
 				</div>

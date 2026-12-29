@@ -29,11 +29,11 @@ const profile = mkdtempSync(join(tmpdir(), "scrubjay-demo-"));
 app.setPath("userData", profile);
 app.on("quit", () => rmSync(profile, { recursive: true, force: true }));
 
-// Beside the traffic lights in the window; above the search box in the narrow panel.
-const LABEL = `body::after { content: "Sample data"; position: fixed; left: 92px;
-	top: 19px; font: 11px system-ui; opacity: 0.6; pointer-events: none }
-	@media (max-width: 400px) { body::after { left: 50%; top: 0;
-		transform: translateX(-50%); font-size: 9px } }`;
+// The middle of the top strip in the window; above the search box in the narrow panel.
+const LABEL = `body::after { content: "Sample data"; position: fixed; left: 50%;
+	transform: translateX(-50%); top: 19px; font: 11px system-ui; opacity: 0.6;
+	pointer-events: none }
+	@media (max-width: 400px) { body::after { top: 0; font-size: 9px } }`;
 app.on("web-contents-created", (_, contents) => {
 	contents.on("did-finish-load", () => void contents.insertCSS(LABEL));
 });

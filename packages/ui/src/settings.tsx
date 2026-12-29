@@ -109,7 +109,7 @@ export function Settings({ client }: { client: Client }) {
 						</span>
 						<button
 							type="button"
-							className="button"
+							className="button button-ghost"
 							disabled={action.busy}
 							onClick={() => action.run(() => client.call("auth.signOut", {}))}
 						>
