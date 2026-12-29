@@ -1,4 +1,4 @@
-import type { DesktopOutput, ProjectId } from "@scrubjay/core";
+import type { DesktopOutput, ProjectId, SourceKind } from "@scrubjay/core";
 import { useCallback, useEffect } from "react";
 import { type Client, useLoad } from "./client.ts";
 import {
@@ -71,20 +71,35 @@ function byDay(entries: Entry[]) {
 export function Activity({
 	client,
 	project,
+	source,
 	now,
 	onOpen,
 }: {
 	project?: ProjectId | undefined;
+	source?: SourceKind | undefined;
 	client: Client;
 	now: Date;
 	onOpen: (route: Route) => void;
 }) {
 	const load = useCallback(
 		async (client: Client, cursor: string | undefined) => {
-			const page = await client.call("activity.list", { project, cursor });
+			const page = await client.call("activity.list", {
+				project,
+				source,
+				cursor,
+			});
+			// Older versions of the database ignore the source parameter.
+			if (
+				source &&
+				page.entries.some(
+					(entry) => entry.type !== "record" || entry.source !== source,
+				)
+			) {
+				throw new Error("The database did not apply the source filter.");
+			}
 			return { items: page.entries, nextCursor: page.nextCursor };
 		},
-		[project],
+		[project, source],
 	);
 	const pages = usePages(client, load);
 	const connected = useLoad(client, loadClients);
@@ -105,7 +120,9 @@ export function Activity({
 	if (pages.items.length === 0)
 		return (
 			<ListNotice>
-				Nothing here yet. Meetings, chats and memories appear as they arrive.
+				{source
+					? `No activity from ${SOURCE_NAMES[source]}.`
+					: "Nothing here yet. Meetings, chats and memories appear as they arrive."}
 			</ListNotice>
 		);
 	const names =

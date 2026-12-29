@@ -1,5 +1,5 @@
 import type { DesktopOutput, SourceKind } from "@scrubjay/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, SOURCE_NAMES } from "./format.ts";
 import { ImportIcon, SyncIcon } from "./icons.tsx";
@@ -24,11 +24,29 @@ export function Sources({
 	importing: ReturnType<typeof useImport>;
 }) {
 	const { data, failed, retry } = useLoad(client, loadSources);
+	const today = new Date(
+		now.getFullYear(),
+		now.getMonth(),
+		now.getDate(),
+	).toISOString();
+	const requestedDay = useRef(today);
+	const loadSummary = useCallback(async (client: Client) => {
+		const day = requestedDay.current;
+		return { day, ...(await client.call("sources.summary", { today: day })) };
+	}, []);
+	const summary = useLoad(client, loadSummary);
+	useEffect(() => {
+		if (requestedDay.current === today) return;
+		requestedDay.current = today;
+		summary.retry();
+	}, [today, summary.retry]);
+	const byKind = new Map(summary.data?.sources.map((row) => [row.kind, row]));
+	const currentDay = summary.data?.day === today;
 	/** How much each source that is syncing has read. */
 	const [reading, setReading] = useState<Partial<Record<SourceKind, number>>>(
 		{},
 	);
-	const settled = !!data || failed;
+	const settled = (!!data || failed) && (!!summary.data || summary.failed);
 	useEffect(() => {
 		if (settled) onSettled?.();
 	}, [settled, onSettled]);
@@ -66,6 +84,9 @@ export function Sources({
 							client={client}
 							source={source}
 							read={reading[source.kind]}
+							newToday={
+								currentDay ? (byKind.get(source.kind)?.newToday ?? 0) : 0
+							}
 							now={now}
 						/>
 					))}
@@ -76,30 +97,50 @@ export function Sources({
 					Imported by you
 				</h2>
 				<ul className="-mx-3.5">
-					{EXPORTS.map((kind) => (
-						<li key={kind} className="list-row">
-							{/* Where the others have their dot, so the names line up. */}
-							<span aria-hidden="true" className="size-1.5 shrink-0" />
-							<span className="min-w-0 flex-1">
-								{SOURCE_NAMES[kind]}
-								<span className="block text-[12px] text-secondary">
-									From a ZIP export
+					{EXPORTS.map((kind) => {
+						const stats = byKind.get(kind);
+						return (
+							<li key={kind} className="list-row">
+								{/* Where the others have their dot, so the names line up. */}
+								<span aria-hidden="true" className="size-1.5 shrink-0" />
+								<span className="min-w-0 flex-1">
+									{SOURCE_NAMES[kind]}
+									<span className="block text-[12px] text-secondary">
+										{stats ? (
+											<>
+												Chats up to{" "}
+												{new Date(stats.newestAt).toLocaleDateString(
+													undefined,
+													{ day: "numeric", month: "short", year: "numeric" },
+												)}
+												{" · "}Data received {ago(stats.lastArrivedAt, now)}
+												{currentDay &&
+													stats.newToday > 0 &&
+													` · ${stats.newToday} new today`}
+											</>
+										) : (
+											"From a ZIP export"
+										)}
+									</span>
 								</span>
-							</span>
-							<button
-								type="button"
-								className="button button-ghost icon-button"
-								aria-label={`Import a ${SOURCE_NAMES[kind]} export`}
-								title="Choose the ZIPs to import"
-								disabled={taken}
-								onClick={importing.choose}
-							>
-								<ImportIcon />
-							</button>
-							<span aria-hidden="true" className="w-7" />
-						</li>
-					))}
+								<button
+									type="button"
+									className="button button-ghost icon-button"
+									aria-label={`Import a ${SOURCE_NAMES[kind]} export`}
+									title="Choose the ZIPs to import"
+									disabled={taken}
+									onClick={importing.choose}
+								>
+									<ImportIcon />
+								</button>
+								<span aria-hidden="true" className="w-7" />
+							</li>
+						);
+					})}
 				</ul>
+				{summary.failed && (
+					<Notice onRetry={summary.retry}>Couldn't load source totals.</Notice>
+				)}
 				<ImportExport of={importing} />
 			</section>
 		</>
@@ -111,10 +152,12 @@ function SourceRow({
 	source: { kind, paused, lastError, lastSyncedAt },
 	read,
 	now,
+	newToday,
 }: {
 	client: Client;
 	source: Source;
 	read: number | undefined;
+	newToday: number;
 	now: Date;
 }) {
 	const action = useAction();
@@ -148,6 +191,7 @@ function SourceRow({
 					className={`selectable block text-[12px] ${problem ? "text-danger-text" : "text-secondary"}`}
 				>
 					{state}
+					{newToday > 0 && ` · ${newToday} new today`}
 				</span>
 			</span>
 			<button

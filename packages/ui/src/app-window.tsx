@@ -1,10 +1,11 @@
-import type { ProjectId } from "@scrubjay/core";
+import type { ProjectId, SourceKind } from "@scrubjay/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity } from "./activity.tsx";
 import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { useDraft } from "./editor.tsx";
+import { SOURCE_NAMES } from "./format.ts";
 import { BackIcon, PlusIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { useImport } from "./import.tsx";
 import { FILTERS, type Filter, MemoryList, MemoryPage } from "./memory.tsx";
@@ -56,13 +57,25 @@ export function AppWindow({
 	client,
 	route,
 	onRoute,
-	now = new Date(),
+	now: fixedNow,
 }: {
 	client: Client;
 	route: Route;
 	onRoute: (route: Route) => void;
 	now?: Date;
 }) {
+	const [clock, setClock] = useState(() => new Date());
+	const now = fixedNow ?? clock;
+	useEffect(() => {
+		if (fixedNow) return;
+		const refresh = () => setClock(new Date());
+		const timer = window.setInterval(refresh, 60_000);
+		window.addEventListener("focus", refresh);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", refresh);
+		};
+	}, [fixedNow]);
 	const [searching, setSearching] = useState(false);
 	const importing = useImport(client);
 	const newMemory = useDraft<MemoryText>("new memory");
@@ -97,6 +110,7 @@ export function AppWindow({
 				: undefined;
 	const title = TITLES[list.view] ?? "Activity";
 	const [memoryFilter, setMemoryFilter] = useState<Filter>("All");
+	const [source, setSource] = useState<SourceKind>();
 
 	// The sheet keeps the request it opened with: a newer one must not take its
 	// place under the pointer.
@@ -378,6 +392,25 @@ export function AppWindow({
 													))}
 												</select>
 											)}
+											<select
+												aria-label="Source"
+												className="button button-ghost [field-sizing:content]"
+												value={source ?? ""}
+												onChange={(event) =>
+													setSource(
+														(event.currentTarget.value || undefined) as
+															| SourceKind
+															| undefined,
+													)
+												}
+											>
+												<option value="">Any source</option>
+												{Object.entries(SOURCE_NAMES).map(([kind, name]) => (
+													<option key={kind} value={kind}>
+														{name}
+													</option>
+												))}
+											</select>
 											{projects.failed && (
 												<button
 													type="button"
@@ -433,19 +466,21 @@ export function AppWindow({
 							/>
 						) : kind === "today" ? (
 							<Activity
-								key={project ?? ""}
+								key={`${project ?? ""} ${source ?? ""}`}
 								client={client}
 								project={project}
+								source={source}
 								now={now}
 								onOpen={open}
 							/>
 						) : (
 							<Timeline
-								key={`${kind} ${project ?? ""}`}
+								key={`${kind} ${project ?? ""} ${source ?? ""}`}
 								client={client}
 								filter={{
 									kind: kind === "meetings" ? "meeting" : "conversation",
 									project,
+									source,
 								}}
 								now={now}
 								onOpen={open}

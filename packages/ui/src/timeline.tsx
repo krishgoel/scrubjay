@@ -1,4 +1,9 @@
-import type { ProjectId, RecordKind, StoredRecord } from "@scrubjay/core";
+import type {
+	ProjectId,
+	RecordKind,
+	SourceKind,
+	StoredRecord,
+} from "@scrubjay/core";
 import { useCallback } from "react";
 import type { Client } from "./client.ts";
 import {
@@ -16,6 +21,7 @@ import { VirtualList } from "./virtual-list.tsx";
 export interface Filter {
 	kind?: RecordKind | undefined;
 	project?: ProjectId | undefined;
+	source?: SourceKind | undefined;
 }
 
 type Item =
@@ -44,17 +50,21 @@ export function Timeline({
 	now: Date;
 	onOpen: (route: Route) => void;
 }) {
-	const { kind, project } = filter;
+	const { kind, project, source } = filter;
 	const load = useCallback(
 		async (client: Client, cursor: string | undefined) => {
 			const page = await client.call("timeline.list", {
 				kind,
 				project,
+				source,
 				cursor,
 			});
+			if (source && page.records.some((record) => record.source !== source)) {
+				throw new Error("The source filter was not applied.");
+			}
 			return { items: page.records, nextCursor: page.nextCursor };
 		},
-		[kind, project],
+		[kind, project, source],
 	);
 	const pages = usePages(client, load);
 
@@ -68,7 +78,9 @@ export function Timeline({
 	if (pages.items.length === 0 && !pages.hasMore)
 		return (
 			<ListNotice>
-				Nothing here yet. Meetings and chats appear as they sync.
+				{source
+					? `Nothing here from ${SOURCE_NAMES[source]}.`
+					: "Nothing here yet. Meetings and chats appear as they sync."}
 			</ListNotice>
 		);
 
