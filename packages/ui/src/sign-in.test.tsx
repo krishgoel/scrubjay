@@ -1,11 +1,15 @@
 // Some failures can only be fixed with what the message says, so it must reach the person.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SignInStatus } from "./sign-in.tsx";
+import { SignInAction } from "./sign-in.tsx";
 
 const render = (message: string) =>
 	renderToStaticMarkup(
-		<SignInStatus state={{ error: message }} onCancel={() => {}} />,
+		<SignInAction
+			state={{ error: message }}
+			onSignIn={() => {}}
+			onCancel={() => {}}
+		/>,
 	);
 
 test("a failed sign-in says what the app said, so it can be copied", () => {
