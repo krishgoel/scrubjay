@@ -75,6 +75,8 @@ export function createEngine({
 	changed = () => {},
 }: EngineOptions) {
 	const running = new Map<Watched, Promise<void>>();
+	/** Passes that have found something to read, and so to send. */
+	const working = new Set<Watched>();
 	/** By account and source: one account's trouble is not another's. */
 	const waits = new Map<string, { gap: number; until: number }>();
 	/** Sources asked for again while their pass was under way. */
@@ -140,6 +142,7 @@ export function createEngine({
 			const due = same?.retry && now() >= same.retry.at;
 			const again = asked && !same?.refused && (same?.failed || same?.waiting);
 			if (same && !due && !again) continue;
+			working.add(kind);
 			const job = { source: kind, root, path };
 			let result = await read(job);
 			// It may have died while idle, which says nothing about this file.
@@ -309,7 +312,10 @@ export function createEngine({
 		const off = enabling.has(kind) || (who && state.source(who, kind).paused);
 		if (stopped || !who || waiting || off) return Promise.resolve();
 		const next = run(who, kind, asked)
-			.finally(() => running.delete(kind))
+			.finally(() => {
+				running.delete(kind);
+				working.delete(kind);
+			})
 			.then(() =>
 				wanted.delete(kind) ? sync(kind, { asked: true }) : undefined,
 			);
@@ -319,6 +325,8 @@ export function createEngine({
 
 	return {
 		sync,
+		/** The sources being read or sent now, not those only being looked at. */
+		working: () => [...working],
 		async pause(
 			kind: DesktopOutput<"sources.list">["sources"][number]["kind"],
 			paused: boolean,

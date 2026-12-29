@@ -1,5 +1,13 @@
 import { join } from "node:path";
-import { app, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import {
+	app,
+	dialog,
+	ipcMain,
+	Menu,
+	powerMonitor,
+	safeStorage,
+	shell,
+} from "electron";
 import { CALL } from "../channels.ts";
 import { createAccount, readConfig } from "./auth/account.ts";
 import { OPENAI } from "./auth/openai.ts";
@@ -13,6 +21,7 @@ import { confirmed } from "./library/confirmed.ts";
 import { database } from "./library/database.ts";
 import { reads } from "./library/reads.ts";
 import { writes } from "./library/writes.ts";
+import { counted, guardQuit } from "./quit.ts";
 import { createSettings } from "./settings.ts";
 import { createSync } from "./sync/app.ts";
 import { spawnReader } from "./sync/electron.ts";
@@ -130,11 +139,11 @@ async function start() {
 			});
 		},
 	});
+	const saves = counted({ ...writes(library, changed), ...asked.handlers });
 	const handlers: Handlers = {
 		...connect.handlers,
 		...reads(library),
-		...writes(library, changed),
-		...asked.handlers,
+		...saves.handlers,
 		...sync.handlers,
 		...imports.handlers,
 		...approval.handlers,
@@ -196,6 +205,16 @@ async function start() {
 		),
 	);
 	app.on("will-quit", () => tray.destroy());
+	guardQuit({
+		app,
+		power: powerMonitor,
+		running: () => [
+			...sync.running(),
+			...imports.running(),
+			...saves.running(),
+		],
+		ask: (options) => dialog.showMessageBox(options),
+	});
 	sync.start();
 
 	openLink = (url) => void approval.open(url);

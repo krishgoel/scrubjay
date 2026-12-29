@@ -1,9 +1,14 @@
 /** Sync inside the app: the calls the Sources page makes, and when a pass runs. */
 import { join } from "node:path";
-import type { DesktopOutput, SourceKind } from "@scrubjay/core";
+import {
+	type DesktopOutput,
+	SOURCE_NAMES,
+	type SourceKind,
+} from "@scrubjay/core";
 import { SignedOut } from "../auth/signed-out.ts";
 import { type Handlers, UserError } from "../bridge.ts";
 import type { Library } from "../library/database.ts";
+import type { Work } from "../quit.ts";
 import type { createWindows } from "../windows.ts";
 import { createEngine } from "./engine.ts";
 import { list, roots, WATCHED, type Watched } from "./files.ts";
@@ -101,6 +106,17 @@ export function createSync({
 
 	return {
 		handlers,
+		/** For the question before quitting. */
+		running(): Work[] {
+			const names = engine.working().map((kind) => SOURCE_NAMES[kind]);
+			if (!names.length) return [];
+			return [
+				{
+					doing: `syncing ${new Intl.ListFormat("en").format(names)}`,
+					ifQuit: "Sync carries on by itself the next time Scrubjay opens.",
+				},
+			];
+		},
 		/** At launch and after a sign-in; only sources already on do anything. */
 		start() {
 			clearInterval(timer);

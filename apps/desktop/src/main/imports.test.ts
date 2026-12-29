@@ -543,3 +543,16 @@ test("chats saved with messages out of order are said", async () => {
 	const preview = await choose(zip([chat("c")]));
 	expect(await bring(preview?.id)).toMatchObject({ value: { misplaced: 2 } });
 });
+
+test("an import counts as work while it reads and saves, and not after", async () => {
+	const seen: string[] = [];
+	const { state, imports, choose, bring } = setup();
+	state.during = async () => {
+		seen.push(...imports.running().map((work) => work.doing));
+	};
+	const preview = await choose(zip([chat("c")]));
+	expect(imports.running()).toEqual([]);
+	await bring(preview?.id);
+	expect(seen).toContain("importing your Claude export");
+	expect(imports.running()).toEqual([]);
+});
