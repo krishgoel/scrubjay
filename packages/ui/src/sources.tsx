@@ -15,7 +15,10 @@ export function Sources({
 	client,
 	now,
 	importing,
+	onSettled,
 }: {
+	/** Its rows are in: what is below has moved to where it stays. */
+	onSettled?: () => void;
 	client: Client;
 	now: Date;
 	importing: ReturnType<typeof useImport>;
@@ -25,6 +28,10 @@ export function Sources({
 	const [reading, setReading] = useState<Partial<Record<SourceKind, number>>>(
 		{},
 	);
+	const settled = !!data || failed;
+	useEffect(() => {
+		if (settled) onSettled?.();
+	}, [settled, onSettled]);
 	useEffect(
 		() =>
 			client.on("sync.progress", ({ kind, read, done }) => {

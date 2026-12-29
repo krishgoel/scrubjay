@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { ConnectRequest } from "./approval.tsx";
 import type { Client } from "./client.ts";
 import { ConnectedAI } from "./connected.tsx";
@@ -22,13 +22,20 @@ export function SettingsPage({
 	onReview: (request: ConnectRequest) => void;
 }) {
 	const ais = useRef<HTMLElement>(null);
-	useEffect(() => {
+	const toAis = useCallback(() => {
 		if (to.view === "connected") ais.current?.scrollIntoView();
 	}, [to]);
+	// Asked for again while here, and again once the rows above have arrived.
+	useEffect(toAis, [toAis]);
 	return (
 		// Rows stand on the page itself, not in cards.
 		<div className="plain">
-			<Sources client={client} now={now} importing={importing} />
+			<Sources
+				client={client}
+				now={now}
+				importing={importing}
+				onSettled={toAis}
+			/>
 			<section ref={ais} aria-labelledby="connected-ais">
 				<h2 id="connected-ais" className="label px-0!">
 					Connected AIs
