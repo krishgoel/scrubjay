@@ -1,5 +1,5 @@
 import type { DesktopOutput, SourceKind } from "@scrubjay/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, SOURCE_NAMES } from "./format.ts";
 import { ImportIcon, SyncIcon } from "./icons.tsx";
@@ -29,12 +29,19 @@ export function Sources({
 		now.getMonth(),
 		now.getDate(),
 	).toISOString();
-	const loadSummary = useCallback(
-		(client: Client) => client.call("sources.summary", { today }),
-		[today],
-	);
+	const requestedDay = useRef(today);
+	const loadSummary = useCallback(async (client: Client) => {
+		const day = requestedDay.current;
+		return { day, ...(await client.call("sources.summary", { today: day })) };
+	}, []);
 	const summary = useLoad(client, loadSummary);
+	useEffect(() => {
+		if (requestedDay.current === today) return;
+		requestedDay.current = today;
+		summary.retry();
+	}, [today, summary.retry]);
 	const byKind = new Map(summary.data?.sources.map((row) => [row.kind, row]));
+	const currentDay = summary.data?.day === today;
 	/** How much each source that is syncing has read. */
 	const [reading, setReading] = useState<Partial<Record<SourceKind, number>>>(
 		{},
@@ -77,7 +84,9 @@ export function Sources({
 							client={client}
 							source={source}
 							read={reading[source.kind]}
-							newToday={byKind.get(source.kind)?.newToday ?? 0}
+							newToday={
+								currentDay ? (byKind.get(source.kind)?.newToday ?? 0) : 0
+							}
 							now={now}
 						/>
 					))}
@@ -105,7 +114,9 @@ export function Sources({
 													{ day: "numeric", month: "short", year: "numeric" },
 												)}
 												{" · "}Data received {ago(stats.lastArrivedAt, now)}
-												{stats.newToday > 0 && ` · ${stats.newToday} new today`}
+												{currentDay &&
+													stats.newToday > 0 &&
+													` · ${stats.newToday} new today`}
 											</>
 										) : (
 											"From a ZIP export"

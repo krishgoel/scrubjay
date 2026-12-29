@@ -59,6 +59,9 @@ export function Timeline({
 				source,
 				cursor,
 			});
+			if (source && page.records.some((record) => record.source !== source)) {
+				throw new Error("The source filter was not applied.");
+			}
 			return { items: page.records, nextCursor: page.nextCursor };
 		},
 		[kind, project, source],

@@ -113,9 +113,7 @@ export function Activity({
 	if (pages.failed && !pages.items?.length)
 		return (
 			<ListNotice onRetry={pages.retry}>
-				{source
-					? "Couldn't load this source. Check that your database is up to date."
-					: "Couldn't load your activity."}
+				Couldn't load your activity.
 			</ListNotice>
 		);
 	if (!pages.items || hollow) return <ListNotice>Loading…</ListNotice>;
