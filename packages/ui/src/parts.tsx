@@ -100,8 +100,11 @@ export function Menu({
 	items,
 	children,
 	buttonRef,
+	icon,
 }: {
-	/** What the button says; without it, three dots. */
+	/** In place of the three dots. */
+	icon?: React.ReactNode;
+	/** What the button says; without it, an icon. */
 	children?: React.ReactNode;
 	buttonRef?: React.Ref<HTMLButtonElement>;
 	label: string;
@@ -119,7 +122,7 @@ export function Menu({
 				popoverTarget={id}
 				disabled={disabled}
 			>
-				{children ?? <MoreIcon />}
+				{children ?? icon ?? <MoreIcon />}
 			</button>
 			<div id={id} popover="auto" className="menu panel">
 				{items.map((item) => (

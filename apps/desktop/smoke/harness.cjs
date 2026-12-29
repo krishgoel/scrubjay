@@ -70,8 +70,7 @@ BrowserWindow.prototype.isVisible = function () {
 };
 BrowserWindow.prototype.isFocused = () => focused;
 
-// Nothing answers questions yet, so starting one is made up here, as is a
-// meeting with a memory nobody has approved.
+// A meeting with a memory nobody has approved.
 const at = "2026-03-01T10:00:00Z";
 const meeting = {
 	id: "rec_000000000001",
@@ -101,14 +100,11 @@ const summary = {
 	updated_at: at,
 	history: [],
 };
-const calls = [];
 const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 electron.ipcMain.handle = (channel, listener) =>
 	handle(channel, (event, name, input) => {
-		calls.push(name);
 		if (name === "server.state")
 			return { ok: true, value: { from: "build", host: "built.example" } };
-		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
 		if (name === "activity.list")
 			return {
 				ok: true,
@@ -350,7 +346,7 @@ async function probe() {
 	);
 	const start = await text();
 	result.screens = {
-		sections: ["Activity", "Meetings", "Memory", "Settings"].every((name) =>
+		sections: ["Activity", "Meetings", "Memory", "AI chats"].every((name) =>
 			start.includes(name),
 		),
 		unavailable: start.includes("Couldn't load"),
@@ -363,12 +359,12 @@ async function probe() {
 	await window.loadURL("app://scrubjay/index.html#settings");
 	result.screens.menu = await heading();
 	await js(
-		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 	);
 	await window.loadURL("app://scrubjay/index.html#settings");
 	result.screens.menuAgain = await heading();
 	await js(
-		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 	);
 	// The menu's Search… and New Note, by the menu's own items.
 	const pick = async (label) => {
@@ -379,6 +375,25 @@ async function probe() {
 		);
 	};
 	result.screens.search = await pick("Search…");
+	// Escape closes the bar and clears its query, except while composing.
+	const inSearch = (code) =>
+		js(
+			`const box = document.querySelector('dialog.search-bar input'); ${code}`,
+		);
+	for (const keyCode of ["h", "i"])
+		page.sendInputEvent({ type: "char", keyCode });
+	await inSearch(
+		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
+	);
+	result.composing = {
+		open: await inSearch("return !!box"),
+		query: await inSearch("return box.value"),
+	};
+	page.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+	await sleep(500);
+	result.escape = { closed: !(await inSearch("return !!box")) };
+	await pick("Search…");
+	result.escape.reopenedQuery = await inSearch("return box.value");
 	result.screens.note = await pick("New Note");
 	result.screens.noteOn = await heading();
 	await js(
@@ -393,7 +408,7 @@ async function probe() {
 	// Activity is read again on the way back, now with invented rows.
 	const row = async (title) => {
 		await js(
-			`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+			`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 		);
 		await js(
 			`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Activity").click()`,

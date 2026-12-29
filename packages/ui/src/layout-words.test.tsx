@@ -65,3 +65,25 @@ test.each([
 	render(text);
 	expect(performance.now() - started).toBeLessThan(1500);
 });
+
+test.each([
+	['<badge label="Status:">Ready</badge>', "Status: Ready"],
+	['<badge label="Red"/><badge label="Blue"/>', "Red Blue"],
+	['<badge label="Red"/>, then', "Red, then"],
+])(
+	"labels in a table's cell stay apart from what follows: %s",
+	(cell, said) => {
+		expect(render(`| h |\n| - |\n| ${cell} |`)).toContain(`>${said}</td>`);
+	},
+);
+
+test.each([
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: it is a chat's code.
+	['`Open: ${ok ? "yes" : "no"}`', />yes, no, Open:\s*</],
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: the same.
+	["`Hi ${`dear ${name} you`} there`", />dear\s+you, Hi\s+there</],
+])("a title written as a template says its words once: %s", (code, said) => {
+	const html = render(`<card title={${code}}>x</card>`);
+	expect(html).toMatch(said);
+	expect(words(html)).not.toMatch(/[`"{}]/);
+});

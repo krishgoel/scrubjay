@@ -197,8 +197,34 @@ export async function bundle(
 		[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
 		[FuseV1Options.OnlyLoadAppFromAsar]: true,
 	});
+	// Electron's files say 1980. macOS keeps an app's old icon while its date stays the same.
+	await $`touch ${app}`;
 	await $`codesign --force --deep --sign - ${app}`.quiet();
 	await $`codesign --verify --deep --strict ${app}`;
+}
+
+/** The disk image a release offers: the app, a way into Applications, and the licences it ships under. */
+async function image(project: string, app: string) {
+	const { version } = await Bun.file(join(project, "package.json")).json();
+	const electron = dirname(
+		createRequire(import.meta.url).resolve("electron/package.json"),
+	);
+	const folder = await mkdtemp(join(tmpdir(), "scrubjay-dmg-"));
+	try {
+		const licences = join(folder, "Licenses");
+		const dmg = join(dirname(app), `Scrubjay-${version}-arm64.dmg`);
+		await $`mkdir ${licences} && ditto ${app} ${join(folder, "Scrubjay.app")} && ln -s /Applications ${join(folder, "Applications")}`;
+		await cp(join(project, "../../LICENSE"), join(licences, "Scrubjay.txt"));
+		await cp(join(electron, "dist/LICENSE"), join(licences, "Electron.txt"));
+		await cp(
+			join(electron, "dist/LICENSES.chromium.html"),
+			join(licences, "Chromium.html"),
+		);
+		await $`hdiutil create -volname Scrubjay -srcfolder ${folder} -fs HFS+ -format UDZO -ov ${dmg}`.quiet();
+		return dmg;
+	} finally {
+		await rm(folder, { recursive: true });
+	}
 }
 
 /** `--public` builds with no project in it, whatever .env says. */
@@ -220,7 +246,8 @@ export async function release(
 if (import.meta.main) {
 	const project = import.meta.dirname;
 	const app = join(project, "dist/Scrubjay.app");
-	await release(process.argv.slice(2), project, {
+	const args = process.argv.slice(2);
+	await release(args, project, {
 		build: async (open) => {
 			await $`bun run build`
 				.cwd(project)
@@ -229,4 +256,5 @@ if (import.meta.main) {
 		bundle: () => bundle(project, app),
 	});
 	console.log(app);
+	if (args.includes("--public")) console.log(await image(project, app));
 }

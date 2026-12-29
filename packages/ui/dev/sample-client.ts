@@ -179,10 +179,12 @@ function handlers(
 		"auth.signIn": () => new Promise<typeof signedOut>(() => {}) as never,
 		"auth.cancel": () => ({}),
 		"auth.signOut": () => ({}),
-		"timeline.list": ({ cursor, kind, project }) => {
+		"timeline.list": ({ cursor, kind, project, source }) => {
 			const matching = records.filter(
 				(r) =>
-					(!kind || r.kind === kind) && (!project || r.project_id === project),
+					(!kind || r.kind === kind) &&
+					(!project || r.project_id === project) &&
+					(!source || r.source === source),
 			);
 			const from = Number(cursor ?? 0);
 			return {
@@ -347,9 +349,11 @@ function handlers(
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
-		"activity.list": ({ cursor }) => {
+		"activity.list": ({ cursor, project, source: from }) => {
 			if (empty) return { entries: [], nextCursor: null };
 			const at = (time: string) => prepare({ at: time }).at;
+			const inProject = (id: string | null | undefined) =>
+				!project || id === project;
 			const changed = [
 				{ i: 0, what: "suggested", by: "client_1", when: "05T17:20" },
 				{ i: 1, what: "added", by: "owner", when: "05T12:00" },
@@ -361,14 +365,16 @@ function handlers(
 				{ note: notes.find((n) => !n.record_id && !n.day), by: "owner" },
 			];
 			const entries = [
-				...records.map(({ id, kind, title, source, started_at, ended_at }) => ({
-					type: "record" as const,
-					at: started_at,
-					...{ id, kind, title, source, started_at, ended_at },
-				})),
+				...records
+					.filter((record) => inProject(record.project_id))
+					.map(({ id, kind, title, source, started_at, ended_at }) => ({
+						type: "record" as const,
+						at: started_at,
+						...{ id, kind, title, source, started_at, ended_at },
+					})),
 				...changed.flatMap(({ i, what, by, when }) => {
 					const memory = memories[i];
-					if (!memory) return [];
+					if (!memory || !inProject(memory.project_id)) return [];
 					const { id, statement } = memory;
 					const time = at(`2026-03-${when}:00Z`);
 					return [
@@ -377,6 +383,8 @@ function handlers(
 				}),
 				...written.flatMap(({ note, by }) => {
 					if (!note) return [];
+					const record = records.find((record) => record.id === note.record_id);
+					if (!inProject(note.project_id ?? record?.project_id)) return [];
 					const { id, title, record_id, updated_at } = note;
 					const what = "added" as const;
 					return [
@@ -389,18 +397,41 @@ function handlers(
 				}),
 			];
 			entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-			const from = Number(cursor ?? 0);
+			const shown = from
+				? entries.filter((e) => "source" in e && e.source === from)
+				: entries;
+			const start = Number(cursor ?? 0);
 			return {
-				entries: entries.slice(from, from + PAGE),
-				nextCursor: from + PAGE < entries.length ? String(from + PAGE) : null,
+				entries: shown.slice(start, start + PAGE),
+				nextCursor: start + PAGE < shown.length ? String(start + PAGE) : null,
 			};
 		},
 		"sources.list": () => ({ sources }),
+		"sources.summary": ({ today }) => ({
+			sources: sources.flatMap(({ kind }) => {
+				const times = records
+					.filter((r) => r.source === kind && r.origin !== "routine")
+					.map((r) => r.started_at)
+					.sort();
+				const newest = times.at(-1);
+				if (!newest) return [];
+				const newToday = times.filter(
+					(t) => Date.parse(t) >= Date.parse(today),
+				).length;
+				return { kind, lastArrivedAt: newest, newestAt: newest, newToday };
+			}),
+		}),
 		"search.query": ({ query, limit }) => ({
-			results: records
-				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
-				.slice(0, limit)
-				.map((r) => ({
+			results: [
+				...memories.map((m) => ({
+					id: m.id,
+					type: "memory" as const,
+					title: m.statement,
+					date: m.updated_at,
+					passage: "",
+					url: null,
+				})),
+				...records.map((r) => ({
 					id: r.id,
 					type: r.kind,
 					title: r.title,
@@ -408,6 +439,9 @@ function handlers(
 					passage: (r.parts[0]?.text ?? "").slice(0, 200),
 					url: r.url,
 				})),
+			]
+				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+				.slice(0, limit),
 		}),
 	};
 }
