@@ -15,6 +15,7 @@ import {
 } from "@scrubjay/sources/summary";
 import { type Describers, type Handlers, UserError } from "./bridge.ts";
 import type { Library } from "./library/database.ts";
+import type { Work } from "./quit.ts";
 import type { createReader } from "./sync/reader.ts";
 import type { send as sendToLibrary } from "./sync/send.ts";
 
@@ -113,6 +114,8 @@ export function createImports({
 		| undefined;
 	let expiry: ReturnType<typeof setTimeout> | undefined;
 	let busy: "reading" | "importing" | undefined;
+	/** What the question before quitting names; choosing a file is not work. */
+	let work: Work | undefined;
 	/** Raised by cancel: whatever began before it must stop. */
 	let turn = 0;
 
@@ -163,6 +166,10 @@ export function createImports({
 		try {
 			const files = picked(await pick());
 			if (!files.length || mine !== turn) return { preview: null };
+			work = {
+				doing: "reading your export",
+				ifQuit: "Nothing from it is saved yet, so choose the file again.",
+			};
 			const result = await read(files).catch((error) => {
 				if (mine !== turn) return undefined;
 				throw error;
@@ -199,6 +206,7 @@ export function createImports({
 			};
 		} finally {
 			busy = undefined;
+			work = undefined;
 		}
 	}
 
@@ -209,6 +217,11 @@ export function createImports({
 		const { who, kind, files, chats } = preview(id);
 		drop();
 		busy = "importing";
+		work = {
+			doing: `importing your ${NAMES[kind]} export`,
+			ifQuit:
+				"The import does not carry on by itself. What was saved stays; import the same file again to finish.",
+		};
 		const mine = turn;
 		const results = new Map<string, string>();
 		/** Chats saved whole, and whether anything was saved at all. */
@@ -282,6 +295,7 @@ export function createImports({
 			throw error;
 		} finally {
 			busy = undefined;
+			work = undefined;
 			emit({ kind, read: saved, done: true });
 			if (kept) changed();
 		}
@@ -318,5 +332,5 @@ export function createImports({
 		},
 	};
 
-	return { handlers, describe, cancel };
+	return { handlers, describe, cancel, running: () => (work ? [work] : []) };
 }

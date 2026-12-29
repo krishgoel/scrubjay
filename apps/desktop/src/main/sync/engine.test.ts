@@ -755,3 +755,40 @@ test("a source that could not be saved as on is not left on by an earlier write"
 	await expect(turning).rejects.toThrow("full");
 	expect([source.paused, disk]).toEqual([true, true]);
 });
+
+test("a pass counts as work only while something new is read or sent", async () => {
+	const seen: unknown[] = [];
+	let engine: ReturnType<typeof createEngine> | undefined;
+	const listing = () => seen.push(engine?.working());
+	const db = fakeDatabase();
+	const one = setup(["a"], {
+		call: async (name, args) => {
+			listing();
+			return db.call(name, args);
+		},
+	});
+	engine = one.engine;
+	await one.on();
+	await engine.sync("codex");
+	expect(seen.length).toBeGreaterThan(0);
+	for (const working of seen) expect(working).toEqual(["codex"]);
+	expect(engine.working()).toEqual([]);
+	// The five-minute check that finds nothing new.
+	const looking: unknown[] = [];
+	const still = setup(["a"], {
+		state: openState(one.path),
+		list: async () => {
+			looking.push(still.engine.working());
+			return {
+				items: [{ path: "a", root: dir, stamp: "1", modified: 0 }],
+				unreadable: 0,
+			};
+		},
+	});
+	await still.engine.sync("codex");
+	expect([looking, still.reads, still.engine.working()]).toEqual([
+		[[]],
+		[],
+		[],
+	]);
+});
