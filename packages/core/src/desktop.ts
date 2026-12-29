@@ -43,8 +43,6 @@ const authState = z.strictObject({
 });
 const settings = z.strictObject({
 	openAtLogin: z.boolean(),
-	/** Electron accelerator that opens search from anywhere. */
-	searchShortcut: z.string().max(50).nullable(),
 });
 export const source = z.strictObject({
 	kind: sourceKind,
@@ -325,7 +323,6 @@ export const desktopContract = {
 	"ask.cancel": call(askRef, none),
 	"settings.get": call(none, settings),
 	"settings.save": call(settings, settings),
-	"app.openWindow": call(none, none),
 } as const;
 
 /** What the main process pushes to the window. */

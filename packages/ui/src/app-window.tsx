@@ -183,6 +183,27 @@ export function AppWindow({
 		if (kind === "note") newNote[1](newNote[0] ?? { title: "", body: "" });
 		else newMemory[1](newMemory[0] ?? BLANK);
 	};
+	// The menu bar's Search… and New Note.
+	const [asked, setAsked] = useState(0);
+	useEffect(() => {
+		const find = () => {
+			if (!asking) setSearching(true);
+		};
+		const note = () => {
+			start("note");
+			// A fresh form takes the keys, wherever they were.
+			setAsked((times) => times + 1);
+			open({ view: "memory" });
+			// Not back to the row an open page came from.
+			opener.current = null;
+		};
+		window.addEventListener("scrubjay:search", find);
+		window.addEventListener("scrubjay:new-note", note);
+		return () => {
+			window.removeEventListener("scrubjay:search", find);
+			window.removeEventListener("scrubjay:new-note", note);
+		};
+	});
 	/** What was just made opens, unless they have gone elsewhere. */
 	const made = (section: Route["view"], next: Route) => {
 		if (latest.current.view !== section) return;
@@ -385,6 +406,7 @@ export function AppWindow({
 							</div>
 						) : list.view === "memory" && adding === "note" && newNote[0] ? (
 							<NewNote
+								key={asked}
 								client={client}
 								draft={newNote}
 								onClose={() => add.current?.focus()}

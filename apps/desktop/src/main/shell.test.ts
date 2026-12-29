@@ -1,105 +1,120 @@
-// The dropdown and tray, over a stand-in for the parts of Electron they touch.
+// The tray menu, over a stand-in for the parts of Electron it touches.
 import { expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { sourceKind } from "@scrubjay/core";
+import type { Reply } from "./bridge.ts";
 
-const made: FakeWindow[] = [];
-class FakeWindow extends EventEmitter {
-	static getFocusedWindow = () => null;
-	visible = false;
-	workspaces: unknown;
-	constructor() {
-		super();
-		made.push(this);
-	}
-	loadURL = async () => {};
-	show = () => {
-		this.visible = true;
-	};
-	hide = () => {
-		this.visible = false;
-	};
-	isDestroyed = () => false;
-	setVisibleOnAllWorkspaces = (_: boolean, options: unknown) => {
-		this.workspaces = options;
-	};
-}
-
-let answer = (_: { response: number }) => {};
-const shown: boolean[] = [];
+type Item = {
+	label?: string;
+	type?: string;
+	role?: string;
+	enabled?: boolean;
+	accelerator?: string;
+	click?: () => void;
+};
 const tray = new EventEmitter();
+const shown: Item[][] = [];
 
 mock.module("electron", () => ({
-	app: { on: () => {} },
-	BrowserWindow: FakeWindow,
-	dialog: {
-		showMessageBox: () =>
-			new Promise((done) => {
-				answer = done;
-			}),
-	},
-	Menu: {
-		buildFromTemplate: (items: { id?: string; checked?: boolean }[]) => ({
-			getMenuItemById: (id: string) => items.find((item) => item.id === id),
-		}),
-	},
+	Menu: { buildFromTemplate: (items: Item[]) => items },
 	nativeImage: { createFromPath: () => ({}) },
 	Tray: class {
 		setToolTip = () => {};
 		on = tray.on.bind(tray);
-		popUpContextMenu = (menu: {
-			getMenuItemById: (id: string) => { checked?: boolean };
-		}) => shown.push(menu.getMenuItemById("pause").checked === true);
+		popUpContextMenu = (menu: Item[]) => shown.push(menu);
 	},
-	protocol: {},
-	screen: {},
-	session: {},
-	shell: {},
 }));
-const { createWindows } = await import("./windows.ts");
-const { createTray } = await import("./tray.ts");
+const { appMenu, createTray } = await import("./tray.ts");
 
-test("the dropdown hides when it loses focus, except during a question", async () => {
-	const windows = createWindows();
-	const dropdown = made.at(-1) as FakeWindow;
-	const blurred = () => {
-		dropdown.show();
-		dropdown.emit("blur");
-		return dropdown.visible;
-	};
-	expect(blurred()).toBe(false);
-	const asked = windows.confirm({ message: "m", detail: "d", action: "Add" });
-	expect(blurred()).toBe(true);
-	answer({ response: 0 });
-	await asked;
-	expect(blurred()).toBe(false);
-	// Changing the process type would take the Dock icon away with it.
-	expect(dropdown.workspaces).toMatchObject({ skipTransformProcessType: true });
+const source = (more: object = {}) => ({
+	kind: "codex",
+	paused: false,
+	lastSyncedAt: "2026-03-01T12:00:00Z",
+	lastError: null,
+	...more,
 });
 
-test("the menu opens with the latest tick, even if nothing answers", async () => {
-	let paused = true;
-	let stuck = false;
-	createTray({} as never, () =>
-		stuck
-			? new Promise<never>(() => {})
-			: Promise.resolve({
-					ok: true,
-					value: {
-						sources: sourceKind.options.map((kind) => ({ kind, paused })),
-					},
-				}),
-	);
-	const rightClick = async () => {
-		tray.emit("right-click");
-		await Bun.sleep(400);
-		return shown.splice(0);
-	};
-	expect(await rightClick()).toEqual([true]);
-	paused = false;
-	expect(await rightClick()).toEqual([false]);
-	paused = true;
-	await rightClick();
+let sources: object[] = [source()];
+let stuck = false;
+const opened: (string | undefined)[] = [];
+createTray(
+	{ open: async (view?: string) => void opened.push(view) },
+	async (): Promise<Reply> => {
+		if (stuck) return new Promise<never>(() => {});
+		return { ok: true, value: { sources } };
+	},
+);
+
+async function menu(event = "click") {
+	tray.emit(event);
+	await Bun.sleep(350);
+	const [items, ...more] = shown.splice(0);
+	expect(more).toEqual([]);
+	return items as Item[];
+}
+test("either click opens the one menu", async () => {
+	for (const event of ["click", "right-click"]) {
+		const items = await menu(event);
+		expect(items.map((item) => item.label ?? item.type)).toEqual([
+			"Open Scrubjay",
+			"Search…",
+			"New Note",
+			"separator",
+			"Settings…",
+			"separator",
+			"Quit Scrubjay",
+		]);
+		expect(items.at(-1)).toMatchObject({
+			role: "quit",
+			accelerator: "Command+Q",
+		});
+	}
+});
+
+test("each item opens its place", async () => {
+	const items = await menu();
+	for (const label of ["Open Scrubjay", "Search…", "New Note", "Settings…"])
+		items.find((item) => item.label === label)?.click?.();
+	expect(opened.splice(0)).toEqual([
+		undefined,
+		"search",
+		"new-note",
+		"settings",
+	]);
+});
+
+test("a source that needs the owner is on top, and opens Settings", async () => {
+	sources = [
+		source({ kind: "pocket" }),
+		source({ lastError: "Files with something not saved: 2. Trying again." }),
+	];
+	const [line, rule, next] = await menu();
+	expect(line?.label).toBe("Codex: Files with something not saved: 2.");
+	expect([rule?.type, next?.label]).toEqual(["separator", "Open Scrubjay"]);
+	line?.click?.();
+	expect(opened.splice(0)).toEqual(["settings"]);
+});
+
+test("a source that is off, or one that is fine, adds no line", async () => {
+	for (const list of [[], [source({ paused: true, lastError: "old" })]]) {
+		sources = list;
+		expect((await menu())[0]?.label).toBe("Open Scrubjay");
+	}
+});
+
+test("the menu still opens, with Quit, if nothing answers", async () => {
 	stuck = true;
-	expect(await rightClick()).toEqual([true]);
+	const items = await menu();
+	expect(items[0]?.label).toBe("Open Scrubjay");
+	expect(items.at(-1)?.label).toBe("Quit Scrubjay");
+	stuck = false;
+});
+
+// A tray menu's ⌘, works only while it is open; the window needs its own.
+test("the app's own menu has Settings on ⌘, too", () => {
+	const items = appMenu({ open: async (view) => void opened.push(view) });
+	const settings = items.find((item) => item.label === "Settings…");
+	expect(settings?.accelerator).toBe("Command+,");
+	const click = settings?.click as (() => void) | undefined;
+	click?.();
+	expect(opened.splice(0)).toEqual(["settings"]);
 });

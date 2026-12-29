@@ -107,20 +107,21 @@ test("a window can't do a confirmed call on its own", async () => {
 	expect(ran).toBe(0);
 });
 
-test("only a real input in the window brings it forward", async () => {
+// The menu bar panel and the search shortcut are gone, and so are their ways in.
+test("what only the panel and the shortcut used is refused", async () => {
 	let ran = 0;
+	const handler = async () => {
+		ran++;
+		return {} as never;
+	};
 	const { call } = bridge({
-		"app.openWindow": async () => {
-			ran++;
-			return {};
-		},
-	});
-	const open = (spendInput?: () => boolean) =>
-		call({ ...window, spendInput }, "app.openWindow", {});
-	for (const none of [undefined, () => false])
-		expect((await open(none)).ok).toBe(false);
+		"app.openWindow": handler,
+		"settings.save": handler,
+	} as Handlers);
+	expect((await call(clicked, "app.openWindow", {})).ok).toBe(false);
+	const shortcut = { openAtLogin: true, searchShortcut: "Command+Shift+J" };
+	expect((await call(clicked, "settings.save", shortcut)).ok).toBe(false);
 	expect(ran).toBe(0);
-	expect((await open(() => true)).ok).toBe(true);
 });
 
 test("starting, stopping or ending a sign-in needs a real input", async () => {
@@ -161,7 +162,7 @@ test("starting, stopping or ending a sign-in needs a real input", async () => {
 });
 
 test("saving settings and every question need a real input", async () => {
-	const run = async () => ({ openAtLogin: false, searchShortcut: null });
+	const run = async () => ({ openAtLogin: false });
 	const asked: string[] = [];
 	const call = createBridge({
 		handlers: {
@@ -182,7 +183,7 @@ test("saving settings and every question need a real input", async () => {
 			return yes;
 		},
 	});
-	const save = { openAtLogin: false, searchShortcut: null };
+	const save = { openAtLogin: false };
 	for (const sender of [window, from(false)]) {
 		expect((await call(sender, "settings.save", save)).ok).toBe(false);
 		expect(

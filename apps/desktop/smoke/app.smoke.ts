@@ -4,6 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const MENU = [
+	"Open Scrubjay",
+	"Search…",
+	"New Note",
+	"separator",
+	"Settings…",
+	"separator",
+	"Quit Scrubjay",
+];
+
 test("the built app keeps its page boxed in", async () => {
 	const profile = await mkdtemp(join(tmpdir(), "scrubjay-smoke-"));
 	const run = Bun.spawn(
@@ -24,11 +34,8 @@ test("the built app keeps its page boxed in", async () => {
 	if (!line) throw new Error(`No result (exit ${run.exitCode}): ${errors}`);
 
 	expect(JSON.parse(line.slice("SMOKE ".length))).toEqual({
-		reshownPage: 1,
-		dropdown: { closed: true, rebuilt: true },
-		skipTransform: [true, true],
-		hiddenOnBlur: true,
-		hidden: { openWindow: ["Not allowed.", "Not allowed."], opened: [] },
+		menu: MENU,
+		rightMenu: MENU,
 		boundsKept: true,
 		scriptedSave: "Not allowed.",
 		space: { saved: ["ran"], opened: [] },
@@ -41,10 +48,12 @@ test("the built app keeps its page boxed in", async () => {
 		screens: {
 			sections: true,
 			unavailable: true,
-			dropdownSearch: true,
 			menu: "Settings",
 			menuAgain: "Settings",
-			dropdown: "Settings",
+			search: "Search",
+			note: "Title",
+			noteOn: "Memory",
+			noteFromPage: "Title",
 			signedOut: true,
 			signedIn: false,
 			unapproved: true,
@@ -70,7 +79,7 @@ test("the built app keeps its page boxed in", async () => {
 			refused: "connect-src",
 			notify: "denied",
 			permissions: ["denied", "denied"],
-			openWindow: "Not allowed.",
+			removed: "Not allowed.",
 		},
 		focusTaken: 0,
 		scripted: {

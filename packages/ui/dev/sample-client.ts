@@ -81,7 +81,7 @@ function handlers(
 					}),
 				},
 			];
-	let settings = { openAtLogin: true, searchShortcut: null };
+	let settings = { openAtLogin: true };
 	let count = 0;
 	/** An id no sample row has. */
 	const invented = () => `f${(++count).toString(16).padStart(11, "0")}`;
@@ -171,11 +171,6 @@ function handlers(
 			}),
 		"settings.get": () => settings,
 		"settings.save": (next) => {
-			// The app's own words for one of its refusals.
-			if (next.searchShortcut && next.searchShortcut.split("+").length < 3)
-				throw new Error(
-					"Use Command or Control with at least one more modifier.",
-				);
 			settings = next as typeof settings;
 			return settings;
 		},

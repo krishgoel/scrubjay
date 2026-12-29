@@ -29,11 +29,9 @@ const profile = mkdtempSync(join(tmpdir(), "scrubjay-demo-"));
 app.setPath("userData", profile);
 app.on("quit", () => rmSync(profile, { recursive: true, force: true }));
 
-// The middle of the top strip in the window; above the search box in the narrow panel.
-const LABEL = `body::after { content: "Sample data"; position: fixed; left: 50%;
-	transform: translateX(-50%); top: 19px; font: 11px system-ui; opacity: 0.6;
-	pointer-events: none }
-	@media (max-width: 400px) { body::after { top: 0; font-size: 9px } }`;
+// Beside Search and Settings.
+const LABEL = `body::after { content: "Sample data"; position: fixed; right: 112px;
+	top: 19px; font: 11px system-ui; opacity: 0.6; pointer-events: none }`;
 app.on("web-contents-created", (_, contents) => {
 	contents.on("did-finish-load", () => void contents.insertCSS(LABEL));
 });
@@ -72,10 +70,6 @@ async function start() {
 			(input: never) => sample.call(name, input),
 		]),
 	);
-	handlers["app.openWindow"] = async () => {
-		windows.open();
-		return {};
-	};
 	const bridge = createBridge({
 		handlers,
 		describe: {

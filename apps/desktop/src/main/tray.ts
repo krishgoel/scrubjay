@@ -1,13 +1,57 @@
 import { join } from "node:path";
-import { type DesktopCall, sourceKind } from "@scrubjay/core";
-import { dialog, Menu, nativeImage, Tray } from "electron";
+import {
+	type DesktopCall,
+	type DesktopOutput,
+	SOURCE_NAMES,
+} from "@scrubjay/core";
+import {
+	Menu,
+	type MenuItemConstructorOptions,
+	nativeImage,
+	Tray,
+} from "electron";
 import type { Reply } from "./bridge.ts";
-import { allPaused, setPaused } from "./pause.ts";
-import type { createWindows } from "./windows.ts";
+
+type Call = (name: DesktopCall, input: unknown) => Promise<Reply>;
+
+/**
+ * What is wrong with the first source that is on and has trouble, or nothing.
+ * The app writes these errors itself, with counts and never anything from a file.
+ */
+async function trouble(call: Call) {
+	const reply = await call("sources.list", {});
+	if (!reply.ok) return null;
+	const { sources } = reply.value as DesktopOutput<"sources.list">;
+	const source = sources.find((s) => !s.paused && s.lastError);
+	if (!source) return null;
+	const [first] = (source.lastError as string).split(/(?<=\.) /);
+	return `${SOURCE_NAMES[source.kind]}: ${first}`;
+}
+
+/** The app's own menu, so ⌘, also works while a window has the keys. */
+export const appMenu = (windows: {
+	open: (view?: string) => unknown;
+}): MenuItemConstructorOptions[] => [
+	{ role: "about" },
+	{ type: "separator" },
+	{
+		label: "Settings…",
+		accelerator: "Command+,",
+		click: () => void windows.open("settings"),
+	},
+	{ type: "separator" },
+	{ role: "services" },
+	{ type: "separator" },
+	{ role: "hide" },
+	{ role: "hideOthers" },
+	{ role: "unhide" },
+	{ type: "separator" },
+	{ role: "quit" },
+];
 
 export function createTray(
-	windows: ReturnType<typeof createWindows>,
-	call: (name: DesktopCall, input: unknown) => Promise<Reply>,
+	windows: { open: (view?: string) => unknown },
+	call: Call,
 ) {
 	const icon = nativeImage.createFromPath(
 		join(import.meta.dirname, "../../resources/trayTemplate.png"),
@@ -15,48 +59,36 @@ export function createTray(
 	const tray = new Tray(icon);
 	tray.setToolTip("Scrubjay");
 
-	const show = (error: string) => dialog.showErrorBox("Scrubjay", error);
-
-	async function syncNow() {
-		for (const kind of sourceKind.options) {
-			const reply = await call("sources.sync", { kind });
-			if (!reply.ok) return show(reply.error);
-		}
-	}
-
-	const menu = Menu.buildFromTemplate([
-		{ label: "Sync now", click: () => void syncNow() },
-		{
-			id: "pause",
-			label: "Pause",
-			type: "checkbox",
-			click: async (item) => {
-				const { checked, error } = await setPaused(call, item.checked);
-				item.checked = checked;
-				if (error) show(error);
-			},
-		},
-		{ label: "Settings", click: () => windows.open("settings") },
-		{ type: "separator" },
-		{ role: "quit", label: "Quit" },
-	]);
-
-	// macOS may report a double-click as two clicks, so both are handled.
-	let clicked = 0;
-	tray.on("click", () => {
-		if (Date.now() - clicked < 400) return void windows.open();
-		clicked = Date.now();
-		windows.toggleDropdown(tray.getBounds());
+	const item = (label: string, view?: string) => ({
+		label,
+		click: () => void windows.open(view),
 	});
-	tray.on("double-click", () => windows.open());
-	tray.on("right-click", async () => {
-		const pause = menu.getMenuItemById("pause");
+	/** Built each time, since a native menu's labels can't change. */
+	const menu = (wrong: string | null) =>
+		Menu.buildFromTemplate([
+			...(wrong
+				? [item(wrong, "settings"), { type: "separator" as const }]
+				: []),
+			item("Open Scrubjay"),
+			item("Search…", "search"),
+			item("New Note", "new-note"),
+			{ type: "separator" },
+			{ ...item("Settings…", "settings"), accelerator: "Command+," },
+			{ type: "separator" },
+			{ role: "quit", label: "Quit Scrubjay", accelerator: "Command+Q" },
+		]);
+
+	let opening = false;
+	async function popUp() {
+		if (opening) return;
+		opening = true;
 		// The menu holds Quit, so it can't wait long on whoever answers.
 		const late = new Promise<null>((done) => setTimeout(done, 200, null));
-		if (pause)
-			pause.checked =
-				(await Promise.race([allPaused(call), late])) ?? pause.checked;
-		tray.popUpContextMenu(menu);
-	});
+		const wrong = await Promise.race([trouble(call), late]).catch(() => null);
+		opening = false;
+		tray.popUpContextMenu(menu(wrong));
+	}
+	tray.on("click", popUp);
+	tray.on("right-click", popUp);
 	return tray;
 }

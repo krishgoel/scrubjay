@@ -1,9 +1,9 @@
 // A page to look at the screens:
-// index.html?view=window|dropdown|signin&state=empty|loading|error&rows=50000&backdrop=light|dark
+// index.html?view=window|signin&state=empty|loading|error&rows=50000&backdrop=light|dark
 import type { DesktopOutput } from "@scrubjay/core";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AppWindow, Dropdown, type Route, SignIn } from "../src/index.ts";
+import { AppWindow, type Route, SignIn } from "../src/index.ts";
 import { type SampleState, sampleClient } from "./sample-client.ts";
 
 /** The sample data's "today". */
@@ -39,16 +39,6 @@ if (broken)
 function Page() {
 	const [route, setRoute] = useState<Route>({ view: "today" });
 	if (params.get("view") === "signin") return <SignIn client={client} />;
-	if (params.get("view") !== "window")
-		return (
-			<div className="popover">
-				<Dropdown
-					client={client}
-					now={now}
-					onOpen={(route) => console.log("open", route)}
-				/>
-			</div>
-		);
 	return (
 		<AppWindow client={client} now={now} route={route} onRoute={setRoute} />
 	);

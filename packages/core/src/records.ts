@@ -22,6 +22,16 @@ export const sourceKind = z.enum([
 	"pocket",
 	"wispr",
 ]);
+export const SOURCE_NAMES: Record<z.infer<typeof sourceKind>, string> = {
+	littlebird: "Littlebird",
+	chatgpt: "ChatGPT",
+	claude: "Claude",
+	grok: "Grok",
+	claude_code: "Claude Code",
+	codex: "Codex",
+	pocket: "Pocket",
+	wispr: "Wispr Flow",
+};
 export const recordKind = z.enum(["meeting", "conversation"]);
 export const origin = z.enum(["main", "routine", "meeting"]);
 /**
