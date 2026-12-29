@@ -24,7 +24,7 @@ export function Dropdown({ client, onOpen, now = new Date() }: Props) {
 		const onKey = (event: KeyboardEvent) => {
 			// An input method uses Escape to drop what it is composing.
 			if (event.key !== "Escape" || event.isComposing) return;
-			// Emptied before closing, which cancels a running answer.
+			// Emptied before closing, so it opens empty next time.
 			flushSync(() => setQuery(""));
 			window.close();
 		};
@@ -42,8 +42,8 @@ export function Dropdown({ client, onOpen, now = new Date() }: Props) {
 				<input
 					type="search"
 					className="field w-full"
-					placeholder="Search or ask…"
-					aria-label="Search or ask"
+					placeholder="Search"
+					aria-label="Search"
 					maxLength={200}
 					// biome-ignore lint/a11y/noAutofocus: the menu opens to be typed into.
 					autoFocus

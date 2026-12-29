@@ -25,7 +25,7 @@ const loadActivity = async (client: Client, cursor: string | undefined) => {
 const loadClients = (client: Client) => client.call("connect.list", {});
 
 /** What one entry is, what it says about itself, and where it leads. */
-function show(entry: Entry, names: Map<string, string> | undefined) {
+export function show(entry: Entry, names: Map<string, string> | undefined) {
 	if (entry.type === "record") {
 		const meeting = entry.kind === "meeting";
 		return {

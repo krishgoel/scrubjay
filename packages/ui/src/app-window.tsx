@@ -21,7 +21,7 @@ import { NotePage } from "./notes.tsx";
 import { arrowKeys, Menu, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
-import { SearchResults } from "./search.tsx";
+import { SearchBar } from "./search-bar.tsx";
 import { SettingsPage } from "./settings-page.tsx";
 import { Timeline } from "./timeline.tsx";
 
@@ -69,7 +69,7 @@ export function AppWindow({
 	onRoute: (route: Route) => void;
 	now?: Date;
 }) {
-	const [query, setQuery] = useState("");
+	const [searching, setSearching] = useState(false);
 	const importing = useImport(client);
 	const newMemory = useDraft<MemoryText>("new memory");
 	const newNote = useDraft<NoteText>("new note");
@@ -79,13 +79,13 @@ export function AppWindow({
 	);
 	if (!isPage(route) && placeOf(route) !== list) setList(placeOf(route));
 
-	// A place opened from outside, such as the menu, must not hide behind a search.
+	// A place opened from outside, such as the menu, must not hide behind the bar.
 	const [shown, setShown] = useState(route);
 	// The top strip draws its line only once a page under it has scrolled.
 	const [scrolled, setScrolled] = useState(false);
 	if (route !== shown) {
 		setShown(route);
-		setQuery("");
+		setSearching(false);
 		setScrolled(false);
 	}
 	const projects = useLoad(client, loadProjects);
@@ -111,18 +111,22 @@ export function AppWindow({
 	);
 	useEffect(() => client.on("connect.requested", ask), [client, ask]);
 
-	const search = useRef<HTMLInputElement>(null);
+	const search = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.metaKey && event.key === "k") {
 				event.preventDefault();
-				search.current?.focus();
-				search.current?.select();
+				// Not over the sheet: it asks for an answer first.
+				if (asking) return;
+				// Closed by the dialog itself, so focus goes back where it was.
+				const bar = document.querySelector<HTMLDialogElement>(".search-bar");
+				if (bar) bar.close();
+				else setSearching(true);
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	}, [asking]);
 
 	// A way into or out of Settings goes with its screen; keys must still work.
 	const screen = useRef<HTMLDivElement>(null);
@@ -139,10 +143,9 @@ export function AppWindow({
 		// Jumping between pages keeps the row in the list as the way back.
 		if (isPage(next) && !isPage(route))
 			opener.current = document.activeElement as HTMLElement;
-		setQuery("");
 		onRoute(next);
 	};
-	const covered = isPage(route) || query.trim() !== "";
+	const covered = isPage(route);
 	// A page takes focus itself, so keys work in it and nothing wears a ring.
 	const page = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -155,7 +158,7 @@ export function AppWindow({
 		const to = opener.current;
 		if (covered || !to) return;
 		opener.current = null;
-		// A search result is gone by now, so its place is the search box.
+		// A row that has gone leaves focus to the search button.
 		(to.isConnected ? to : search.current)?.focus();
 	}, [covered]);
 
@@ -209,53 +212,34 @@ export function AppWindow({
 	);
 
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: Escape leaves search or a page.
+		// biome-ignore lint/a11y/noStaticElementInteractions: Escape leaves a page.
 		<div
 			className="flex h-screen"
 			onKeyDown={(event) => {
 				// The sheet closes itself; the same key must not also leave the page.
-				if (event.key !== "Escape" || asking) return;
+				if (event.key !== "Escape" || asking || searching) return;
 				// An open menu takes it, and closes itself.
 				if (document.querySelector(":popover-open")) return;
-				if (query) {
-					setQuery("");
-					// The focused result is about to go.
-					search.current?.focus();
-				} else if (isPage(route)) onRoute(list);
+				if (isPage(route)) onRoute(list);
 			}}
 		>
 			<div className="flex w-52 shrink-0 flex-col border-line border-r">
 				{/* Room for the window's traffic lights. */}
 				<div className="drag h-[52px] shrink-0" />
-				<div className="relative shrink-0 px-2 pb-2">
-					<span className="pointer-events-none absolute top-1.5 left-4 text-secondary">
-						<SearchIcon />
-					</span>
-					<input
+				<div className="shrink-0 px-2 pb-2">
+					<button
 						ref={search}
-						type="search"
-						className="field peer block w-full pl-7!"
-						placeholder="Search or ask…"
-						aria-label="Search or ask"
+						type="button"
+						className="row nav-row"
 						aria-keyshortcuts="Meta+K"
-						maxLength={200}
-						value={query}
-						onChange={(event) => setQuery(event.target.value)}
-						// Tab goes on to the results, not down the sidebar in between.
-						onKeyDown={(event) => {
-							if (event.key !== "Tab" || event.shiftKey || !query.trim())
-								return;
-							const first = page.current?.querySelector("button");
-							if (!first) return;
-							event.preventDefault();
-							first.focus();
-						}}
-					/>
-					{!query && (
-						<kbd className="caption pointer-events-none absolute top-1.5 right-4 font-sans text-tertiary peer-focus:hidden">
-							⌘K
-						</kbd>
-					)}
+						onClick={() => setSearching(true)}
+					>
+						<span className="text-secondary">
+							<SearchIcon />
+						</span>
+						<span className="flex-1">Search</span>
+						<kbd className="caption font-sans text-tertiary">⌘K</kbd>
+					</button>
 				</div>
 				<nav
 					aria-label="Sections"
@@ -292,7 +276,7 @@ export function AppWindow({
 				<header
 					className={`drag page-gutter flex h-10 shrink-0 items-center overflow-hidden border-b ${covered && scrolled ? "border-line" : "border-transparent"}`}
 				>
-					{!query.trim() && isPage(route) && (
+					{isPage(route) && (
 						<div className="column w-full px-3">
 							{/* The chevron hangs, so the word starts on the page's edge. */}
 							<button
@@ -401,21 +385,7 @@ export function AppWindow({
 									setScrolled(box.scrollTop > 0);
 							}}
 						>
-							{query.trim() ? (
-								// biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between results.
-								<div
-									className="page-gutter h-full overflow-y-auto py-3"
-									onKeyDown={arrowKeys}
-								>
-									<div className="column">
-										<SearchResults
-											client={client}
-											query={query.trim()}
-											onOpen={open}
-										/>
-									</div>
-								</div>
-							) : route.view === "record" ? (
+							{route.view === "record" ? (
 								<Reader
 									key={route.id}
 									client={client}
@@ -454,6 +424,15 @@ export function AppWindow({
 					)}
 				</div>
 			</main>
+			{/* An approval opens above it, and what was typed stays underneath. */}
+			{searching && (
+				<SearchBar
+					client={client}
+					now={now}
+					onOpen={open}
+					onClose={() => setSearching(false)}
+				/>
+			)}
 			{asking && (
 				<ApprovalSheet
 					key={asking.requestId}

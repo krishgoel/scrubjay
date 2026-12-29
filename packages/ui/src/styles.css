@@ -272,6 +272,21 @@ body {
 		background: none;
 	}
 
+	/* The search box over the window, a little above the middle. */
+	.search-bar {
+		width: min(600px, 92vw);
+		margin: 13vh auto auto;
+		padding: 0;
+		border: 0;
+		border-radius: 0.9rem;
+		color: var(--foreground);
+		box-shadow: var(--shadow);
+	}
+
+	.search-bar::backdrop {
+		background: color-mix(in oklab, var(--backdrop) 50%, transparent);
+	}
+
 	/* The type scale. Weight 600 is for a page's one title. */
 	.title {
 		font-size: 26px;
