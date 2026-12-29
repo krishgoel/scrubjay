@@ -382,7 +382,7 @@ async function probe() {
 		),
 		unavailable: start.includes("Couldn't load"),
 		dropdownSearch: await below.webContents.executeJavaScript(
-			`!!document.querySelector('input[aria-label="Search or ask"]')`,
+			`!!document.querySelector('input[aria-label="Search"]')`,
 		),
 	};
 	const heading = () =>
@@ -436,11 +436,10 @@ async function probe() {
 	};
 	result.screens.blocked = await js("return window.blocked");
 
-	// Escape empties the search, cancels a running answer and puts the dropdown
-	// away. While an input method is composing it does none of that.
+	// Escape empties the search and puts the dropdown away. While an input method is composing it does none of that.
 	const inDropdown = (code) =>
 		dropdown().webContents.executeJavaScript(
-			`(() => { const box = document.querySelector('input[aria-label="Search or ask"]'); ${code} })()`,
+			`(() => { const box = document.querySelector('input[aria-label="Search"]'); ${code} })()`,
 		);
 	below.show();
 	await sleep(500);
@@ -449,23 +448,17 @@ async function probe() {
 		below.webContents.sendInputEvent({ type: "char", keyCode });
 	await sleep(500);
 	await inDropdown(
-		`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Ask")).click()`,
-	);
-	await sleep(500);
-	await inDropdown(
 		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
 	);
 	await sleep(500);
 	result.composing = {
 		open: !below.isDestroyed() && below.isVisible(),
 		query: await inDropdown("return box.value"),
-		cancelled: calls.includes("ask.cancel"),
 	};
 	below.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
 	await sleep(500);
 	result.escape = {
 		closed: below.isDestroyed(),
-		cancelled: calls.includes("ask.cancel"),
 	};
 	tray.emit("click");
 	await sleep(1500);

@@ -421,10 +421,16 @@ function handlers(
 			}),
 		}),
 		"search.query": ({ query, limit }) => ({
-			results: records
-				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
-				.slice(0, limit)
-				.map((r) => ({
+			results: [
+				...memories.map((m) => ({
+					id: m.id,
+					type: "memory" as const,
+					title: m.statement,
+					date: m.updated_at,
+					passage: "",
+					url: null,
+				})),
+				...records.map((r) => ({
 					id: r.id,
 					type: r.kind,
 					title: r.title,
@@ -432,6 +438,9 @@ function handlers(
 					passage: (r.parts[0]?.text ?? "").slice(0, 200),
 					url: r.url,
 				})),
+			]
+				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+				.slice(0, limit),
 		}),
 	};
 }
