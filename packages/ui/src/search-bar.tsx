@@ -145,6 +145,12 @@ export function SearchBar({
 			aria-label="Search"
 			className="search-bar panel"
 			onClose={onClose}
+			onCancel={(event) => {
+				// Escape closes now. Chromium reports close on a later frame.
+				event.preventDefault();
+				event.currentTarget.close();
+				onClose();
+			}}
 			onClick={(event) => {
 				// A click beside the box lands on the dialog itself.
 				if (event.target === dialog.current) dialog.current?.close();

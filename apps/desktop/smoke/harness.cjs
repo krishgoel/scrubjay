@@ -367,33 +367,59 @@ async function probe() {
 		`[...document.querySelectorAll("nav button")].find((b) => b.textContent.startsWith("Memory")).click()`,
 	);
 	// The menu's Search… and New Note, by the menu's own items.
-	const pick = async (label) => {
+	const choose = async (label) => {
 		(await menu("click")).items.find((i) => i.label === label).click();
+	};
+	const pick = async (label) => {
+		await choose(label);
 		await sleep(700);
 		return js(
 			"return document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName",
 		);
 	};
-	result.screens.search = await pick("Search…");
-	// Escape closes the bar and clears its query, except while composing.
-	const inSearch = (code) =>
-		js(
-			`const box = document.querySelector('dialog.search-bar input'); ${code}`,
-		);
+	const searchState = () =>
+		js(`const dialog = document.querySelector('dialog.search-bar');
+			const box = dialog?.querySelector('input');
+			return { mounted: !!dialog, open: !!dialog?.open,
+				label: box && document.activeElement === box ? box.getAttribute('aria-label') : null,
+				query: box?.value ?? null }`);
+	const waitForSearch = async (step, ready) => {
+		const until = Date.now() + 4000;
+		let state;
+		do {
+			state = await searchState();
+			if (ready(state)) return state;
+			await sleep(50);
+		} while (Date.now() < until);
+		throw new Error(`Search ${step}: ${JSON.stringify(state)}`);
+	};
+	const focusedSearch = ({ open, label }) => open && label === "Search";
+	await choose("Search…");
+	result.screens.search = (await waitForSearch("opening", focusedSearch)).label;
 	for (const keyCode of ["h", "i"])
 		page.sendInputEvent({ type: "char", keyCode });
-	await inSearch(
-		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
+	await waitForSearch("typing", ({ query }) => query === "hi");
+	await js(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+		key: "Escape", isComposing: true, bubbles: true,
+	}));`);
+	const composed = await searchState();
+	result.composing = { open: composed.open, query: composed.query };
+	// Chromium queues close on an animation frame. Keep that event from the
+	// app so reopening still works when the next frame has not arrived.
+	await js(`window.holdSearchClose = new AbortController();
+		document.addEventListener("close", (event) => {
+			if (event.target.matches("dialog.search-bar")) event.stopImmediatePropagation();
+		}, { capture: true, signal: window.holdSearchClose.signal });`);
+	for (const type of ["keyDown", "keyUp"])
+		page.sendInputEvent({ type, keyCode: "Escape" });
+	const closed = await waitForSearch(
+		"closing after Escape",
+		({ mounted }) => !mounted,
 	);
-	result.composing = {
-		open: await inSearch("return !!box"),
-		query: await inSearch("return box.value"),
-	};
-	page.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-	await sleep(500);
-	result.escape = { closed: !(await inSearch("return !!box")) };
-	await pick("Search…");
-	result.escape.reopenedQuery = await inSearch("return box.value");
+	await js("window.holdSearchClose.abort()");
+	await choose("Search…");
+	const reopened = await waitForSearch("reopening", focusedSearch);
+	result.escape = { closed: !closed.mounted, reopenedQuery: reopened.query };
 	result.screens.note = await pick("New Note");
 	result.screens.noteOn = await heading();
 	await js(
