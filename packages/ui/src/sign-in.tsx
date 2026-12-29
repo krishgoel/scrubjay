@@ -89,7 +89,7 @@ export function SignInAction({
 	return (
 		<>
 			<div className="flex h-10 items-center gap-2">
-				<span role="status" className="text-secondary empty:hidden">
+				<span role="status" className="text-secondary empty:sr-only">
 					{state === "waiting" && "Waiting for your browser…"}
 				</span>
 				{state === "waiting" ? (
