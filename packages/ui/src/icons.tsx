@@ -49,9 +49,9 @@ export const SearchIcon = () => (
 	</Icon>
 );
 
-export const ActivityIcon = () => (
+export const PlusIcon = () => (
 	<Icon>
-		<path d="M1.75 8H4.5l2-4.75 3 9.5 2-4.75h2.75" />
+		<path d="M8 3v10M3 8h10" />
 	</Icon>
 );
 
@@ -71,12 +71,6 @@ export const ChatIcon = () => (
 export const MemoryIcon = () => (
 	<Icon>
 		<path d="M4 2.25h8v11.5L8 11l-4 2.75z" />
-	</Icon>
-);
-
-export const ProjectIcon = () => (
-	<Icon>
-		<path d="M2 4.5a1 1 0 0 1 1-1h3.25l1.5 1.75H13a1 1 0 0 1 1 1v5.25a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
 	</Icon>
 );
 

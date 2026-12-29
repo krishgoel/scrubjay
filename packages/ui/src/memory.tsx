@@ -40,12 +40,20 @@ const loadNotes = async (client: Client, cursor: string | undefined) => {
 	return { items: page.notes, nextCursor: page.nextCursor };
 };
 
-const FILTERS = ["All", "Facts", "Notes"] as const;
-type Filter = (typeof FILTERS)[number];
+export const FILTERS = ["All", "Facts", "Notes"] as const;
+export type Filter = (typeof FILTERS)[number];
 
-type Item = { topic: string } | { memory: Memory } | { note: Note };
+type Item =
+	| { topic: string }
+	| { memory: Memory }
+	| { note: Note }
+	| { toggle: true };
 
-/** What waits for an answer, then everything under its project or person. */
+/** No longer true: replaced by another fact, or taken back. */
+const isOld = ({ status }: Memory) =>
+	status === "replaced" || status === "withdrawn";
+
+/** What waits for an answer, then facts under their project or person, then notes. */
 function byTopic(
 	memories: Memory[],
 	notes: Note[],
@@ -65,8 +73,7 @@ function byTopic(
 	for (const memory of memories)
 		if (!asked.has(memory.id))
 			put(project(memory.project_id) ?? memory.about ?? "General", { memory });
-	for (const note of notes)
-		put(project(note.project_id) ?? "General", { note });
+	for (const note of notes) put("Notes", { note });
 	return [...topics.values()].flat();
 }
 
@@ -83,7 +90,10 @@ export function MemoryList({
 	waiting,
 	onOpen,
 	onAdd,
+	filter,
 }: {
+	/** Which of the two are listed. */
+	filter: Filter;
 	client: Client;
 	projects: Project[];
 	/** Proposed memories, which stay on top until the owner answers. */
@@ -93,7 +103,6 @@ export function MemoryList({
 }) {
 	const memories = usePages(client, loadMemories);
 	const notes = usePages(client, loadNotes);
-	const [filter, setFilter] = useState<Filter>("All");
 	const shown = [
 		...(filter === "Notes" ? [] : [memories]),
 		...(filter === "Facts" ? [] : [notes]),
@@ -103,33 +112,20 @@ export function MemoryList({
 		for (const pages of shown) if (pages.failed) pages.retry();
 	};
 	const loading = shown.some((pages) => !pages.items && !pages.failed);
+	const [old, setOld] = useState(false);
+	const facts = filter === "Notes" ? [] : (memories.items ?? []);
 	const items = byTopic(
-		filter === "Notes" ? [] : (memories.items ?? []),
+		old ? facts : facts.filter((memory) => !isOld(memory)),
 		filter === "Facts" ? [] : (notes.items ?? []),
 		filter === "Notes" ? [] : waiting,
 		projects,
 	);
+	if (facts.some(isOld)) items.push({ toggle: true });
 	const more = () => {
 		for (const pages of shown) if (!pages.failed) pages.more();
 	};
 	return (
 		<>
-			<div className="page-gutter shrink-0 overflow-hidden pt-4">
-				<fieldset className="column flex gap-1 px-3">
-					<legend className="sr-only">Show</legend>
-					{FILTERS.map((name) => (
-						<button
-							key={name}
-							type="button"
-							className="button button-ghost first-of-type:-ml-[0.7rem] aria-pressed:bg-surface-strong"
-							aria-pressed={filter === name}
-							onClick={() => setFilter(name)}
-						>
-							{name}
-						</button>
-					))}
-				</fieldset>
-			</div>
 			{failed && (
 				<ListNotice onRetry={retry}>Couldn't load everything here.</ListNotice>
 			)}
@@ -146,16 +142,26 @@ export function MemoryList({
 					label="Memories and notes"
 					items={items}
 					itemKey={(item) =>
-						"topic" in item
-							? item.topic
-							: "note" in item
-								? item.note.id
-								: item.memory.id
+						"toggle" in item
+							? "toggle"
+							: "topic" in item
+								? item.topic
+								: "note" in item
+									? item.note.id
+									: item.memory.id
 					}
 					estimate={33}
 					onEnd={more}
 					render={(item) =>
-						"topic" in item ? (
+						"toggle" in item ? (
+							<button
+								type="button"
+								className="row text-secondary"
+								onClick={() => setOld(!old)}
+							>
+								{old ? "Hide old facts" : "Show old facts"}
+							</button>
+						) : "topic" in item ? (
 							<h2 className="label">{item.topic}</h2>
 						) : "note" in item ? (
 							<Row

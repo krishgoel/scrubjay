@@ -26,3 +26,22 @@ test("sending back the source's own project doesn't make it the owner's", async 
 	await save(project_id);
 	expect((await read()).project_by_owner).toBe(false);
 });
+
+test("a saved meeting note appears in its project's activity", async () => {
+	const client = sampleClient("ready");
+	const { records } = await client.call("timeline.list", { kind: "meeting" });
+	const meeting = records.find((record) => record.project_id);
+	if (!meeting?.project_id) throw new Error("No sample meeting in a project");
+	const { note } = await client.call("notes.save", {
+		kind: "note",
+		title: "Meeting notes",
+		body: "Follow up with the group.",
+		record_id: meeting.id,
+	});
+	const activity = await client.call("activity.list", {
+		project: meeting.project_id,
+	});
+	expect(activity.entries).toContainEqual(
+		expect.objectContaining({ type: "note", id: note.id }),
+	);
+});

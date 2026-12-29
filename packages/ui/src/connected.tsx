@@ -44,7 +44,7 @@ export function ConnectedAI({
 				</code>
 				<button
 					type="button"
-					className="button"
+					className="button button-ghost"
 					onClick={() =>
 						// The copy command only works while the click is still being handled.
 						copy.run(async () => {
@@ -80,7 +80,7 @@ export function ConnectedAI({
 						</span>
 						<button
 							type="button"
-							className="button"
+							className="button button-ghost text-accent-text!"
 							onClick={() => onReview(request)}
 						>
 							Review
@@ -101,7 +101,7 @@ export function ConnectedAI({
 						</span>
 						<button
 							type="button"
-							className="button"
+							className="button button-ghost"
 							disabled={action.busy}
 							onClick={() =>
 								action.run(async () => {
