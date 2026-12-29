@@ -409,7 +409,7 @@ function handlers(
 		"sources.summary": ({ today }) => ({
 			sources: sources.flatMap(({ kind }) => {
 				const times = records
-					.filter((r) => r.source === kind)
+					.filter((r) => r.source === kind && r.origin !== "routine")
 					.map((r) => r.started_at)
 					.sort();
 				const newest = times.at(-1);
