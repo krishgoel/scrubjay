@@ -173,6 +173,23 @@ export function AppWindow({
 		if (kind === "note") newNote[1](newNote[0] ?? { title: "", body: "" });
 		else newMemory[1](newMemory[0] ?? BLANK);
 	};
+	// The menu bar's Search… and New Note.
+	useEffect(() => {
+		const find = () => {
+			search.current?.focus();
+			search.current?.select();
+		};
+		const note = () => {
+			start("note");
+			open({ view: "memory" });
+		};
+		window.addEventListener("scrubjay:search", find);
+		window.addEventListener("scrubjay:new-note", note);
+		return () => {
+			window.removeEventListener("scrubjay:search", find);
+			window.removeEventListener("scrubjay:new-note", note);
+		};
+	});
 	/** What was just made opens, unless they have gone elsewhere. */
 	const made = (section: Route["view"], next: Route) => {
 		if (latest.current.view !== section) return;

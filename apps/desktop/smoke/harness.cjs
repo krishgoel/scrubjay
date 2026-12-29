@@ -1,7 +1,7 @@
 // Starts the built app inside a probe and prints what a page can and can't do.
 // Only what a test run can't have is replaced: the browser, and visible windows.
 const electron = require("electron");
-const { app, BrowserWindow, dialog, globalShortcut, session, shell } = electron;
+const { app, BrowserWindow, dialog, session, shell } = electron;
 const dgram = require("node:dgram");
 const http = require("node:http");
 const net = require("node:net");
@@ -43,18 +43,9 @@ app.on("web-contents-created", (_, contents) => {
 	contents.on("did-create-window", (window) => window.destroy());
 });
 
-// Never a real shortcut or login item on this Mac.
-globalShortcut.register = () => true;
-globalShortcut.unregister = () => {};
+// Never a real login item on this Mac.
 let loginItems = 0;
 app.setLoginItemSettings = () => loginItems++;
-const workspaces = [];
-const onAll = BrowserWindow.prototype.setVisibleOnAllWorkspaces;
-BrowserWindow.prototype.setVisibleOnAllWorkspaces = function (...args) {
-	workspaces.push(args[1]);
-	return onAll.apply(this, args);
-};
-
 // The app's own idea of home is the throwaway profile.
 app.setPath("home", app.getPath("userData"));
 
@@ -118,6 +109,25 @@ electron.ipcMain.handle = (channel, listener) =>
 		if (name === "server.state")
 			return { ok: true, value: { from: "build", host: "built.example" } };
 		if (name === "ask.start") return { ok: true, value: { askId: "smoke" } };
+		if (name === "activity.list")
+			return {
+				ok: true,
+				value: {
+					entries: [
+						{ ...meeting, type: "record", kind: "meeting", at },
+						{
+							type: "note",
+							at,
+							id: summary.id,
+							title: summary.title,
+							what: "added",
+							by: "owner",
+							record_id: null,
+						},
+					],
+					nextCursor: null,
+				},
+			};
 		if (name === "notes.get") return { ok: true, value: { note: summary } };
 		if (name === "record.get")
 			return {
@@ -127,6 +137,9 @@ electron.ipcMain.handle = (channel, listener) =>
 		return listener(event, name, input);
 	});
 
+// A menu is kept, never put on screen.
+const menus = [];
+electron.Tray.prototype.popUpContextMenu = (menu) => menus.push(menu);
 let tray;
 const listenOn = electron.Tray.prototype.on;
 electron.Tray.prototype.on = function (...args) {
@@ -162,51 +175,14 @@ async function probe() {
 	const js = (code) =>
 		page.executeJavaScript(`(async () => { ${code} })()`, false);
 	const result = {};
-	const dropdown = () =>
-		BrowserWindow.getAllWindows().find((w) =>
-			w.webContents.getURL().endsWith("#dropdown"),
-		);
-	// Hiding and showing keeps the page; a page closing itself doesn't end it.
-	const first = dropdown();
-	await first.webContents.executeJavaScript("window.kept = 1");
-	tray.emit("click");
-	await sleep(500);
-	tray.emit("click");
-	await sleep(500);
-	result.reshownPage = await first.webContents.executeJavaScript("window.kept");
-	await first.webContents.executeJavaScript("window.close()");
-	await sleep(500);
-	const closed = first.isDestroyed();
-	tray.emit("click");
-	await sleep(1500);
-	result.dropdown = { closed, rebuilt: dropdown()?.isVisible() === true };
-	result.skipTransform = workspaces.map((o) => o.skipTransformProcessType);
-	dropdown().emit("blur");
-	result.hiddenOnBlur = !dropdown().isVisible();
-
-	// A real click in the dropdown while it is hidden does nothing.
-	const below = dropdown();
-	below.hide();
-	await below.webContents.executeJavaScript(`
-		const b = document.createElement("button");
-		b.textContent = "x"; b.style.cssText = "position:fixed;left:0;top:200px;width:100px;height:40px;-webkit-app-region:no-drag";
-		window.asked = [];
-		const say = (p) => p.then(() => asked.push("ran"), (e) => asked.push(e.message));
-		b.onclick = () => { window.open("https://example.invalid/hidden"); say(window.scrubjay.call("app.openWindow", {})); say(window.scrubjay.call("settings.save", { openAtLogin: true, searchShortcut: null })); };
-		document.body.append(b); 1`);
-	for (const type of ["mouseDown", "mouseUp"])
-		below.webContents.sendInputEvent({
-			type,
-			x: 40,
-			y: 220,
-			button: "left",
-			clickCount: 1,
-		});
-	await sleep(500);
-	result.hidden = {
-		openWindow: await below.webContents.executeJavaScript("window.asked"),
-		opened: opened.splice(0),
+	const menu = async (event) => {
+		tray.emit(event);
+		await sleep(500);
+		return menus.pop();
 	};
+	const labels = (items) => items.map((i) => i.label || i.type);
+	result.menu = labels((await menu("click")).items);
+	result.rightMenu = labels((await menu("right-click")).items);
 
 	const metric = app
 		.getAppMetrics()
@@ -230,7 +206,7 @@ async function probe() {
 		}),
 		notify: await Notification.requestPermission(),
 		permissions: [Notification.permission, (await navigator.permissions.query({ name: "geolocation" })).state],
-		openWindow: await window.scrubjay.call("app.openWindow", {}).then(() => "ran", (e) => e.message),
+		removed: await window.scrubjay.call("app.openWindow", {}).then(() => "ran", (e) => e.message),
 	}`);
 
 	result.focusTaken = focusTaken - taken;
@@ -285,24 +261,21 @@ async function probe() {
 	result.enter = opened.splice(0);
 
 	await js(`window.asked = []; document.getElementById("probe").onclick = () => {
-		for (let i = 0; i < 3; i++) window.scrubjay.call("app.openWindow", {}).then(() => asked.push("ran"), (e) => asked.push(e.message));
+		for (let i = 0; i < 3; i++) window.scrubjay.call("server.forget", {}).then(() => asked.push("ran"), (e) => asked.push(e.message));
 	}`);
 	await click();
 	result.openClick = await js("return window.asked.sort()");
 	await js(`document.getElementById("probe").onclick = null`);
 
 	// A page can't size or place its own window.
-	const bounds = () => JSON.stringify([window.getBounds(), below.getBounds()]);
+	const bounds = () => JSON.stringify(window.getBounds());
 	const was = bounds();
-	for (const contents of [page, below.webContents])
-		await contents.executeJavaScript(
-			"window.resizeTo(1400, 900); window.moveTo(0, 0); 1",
-		);
+	await js("window.resizeTo(1400, 900); window.moveTo(0, 0); return 1");
 	await sleep(500);
 	result.boundsKept = bounds() === was;
 
 	// Settings are saved by a click or Space, never by script alone.
-	const save = `window.scrubjay.call("settings.save", { openAtLogin: true, searchShortcut: "Command+Alt+Shift+F19" })`;
+	const save = `window.scrubjay.call("settings.save", { openAtLogin: true })`;
 	result.scriptedSave = await js(
 		`return ${save}.then(() => "ran", (e) => e.message)`,
 	);
@@ -367,7 +340,7 @@ async function probe() {
 	await sleep(500);
 	result.secondLaunch = { code, broughtForward: focusTaken - before2 };
 
-	// The real screens, and the route a menu or the dropdown asks for.
+	// The real screens, and the places the menu asks for.
 	const text = () =>
 		js(
 			`await new Promise((r) => setTimeout(r, 700)); return document.body.innerText`,
@@ -381,9 +354,6 @@ async function probe() {
 			start.includes(name),
 		),
 		unavailable: start.includes("Couldn't load"),
-		dropdownSearch: await below.webContents.executeJavaScript(
-			`!!document.querySelector('input[aria-label="Search or ask"]')`,
-		),
 	};
 	const heading = () =>
 		js(
@@ -400,34 +370,44 @@ async function probe() {
 	await js(
 		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
 	);
-	// The dropdown's own Settings button, with a real click.
-	below.show();
-	const spot = await below.webContents.executeJavaScript(
-		`(() => { const r = document.querySelector('button[aria-label="Settings"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+	// The menu's Search… and New Note, by the menu's own items.
+	const pick = async (label) => {
+		(await menu("click")).items.find((i) => i.label === label).click();
+		await sleep(700);
+		return js(
+			"return document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName",
+		);
+	};
+	result.screens.search = await pick("Search…");
+	result.screens.note = await pick("New Note");
+	result.screens.noteOn = await heading();
+	await js(
+		`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Activity").click()`,
 	);
-	for (const type of ["mouseDown", "mouseUp"])
-		below.webContents.sendInputEvent({
-			type,
-			...spot,
-			button: "left",
-			clickCount: 1,
-		});
-	result.screens.dropdown = await heading();
 	for (const signedIn of [false, true]) {
 		page.send("scrubjay:event:auth.changed", { signedIn, email: null });
 		result.screens[signedIn ? "signedIn" : "signedOut"] = (
 			await text()
 		).includes("Continue with ChatGPT");
 	}
+	// Activity is read again on the way back, now with invented rows.
+	const row = async (title) => {
+		await js(
+			`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Meetings").click()`,
+		);
+		await js(
+			`[...document.querySelectorAll("nav button")].find((b) => b.textContent === "Activity").click()`,
+		);
+		await text();
+		await js(
+			`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("${title}")).click()`,
+		);
+	};
 	// A memory beside a meeting says when it isn't approved.
-	await below.webContents.executeJavaScript(
-		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "record", id: "${meeting.id}" }))`,
-	);
+	await row(meeting.title);
 	result.screens.unapproved = (await text()).includes("Unsure\nNew");
 	// A summary with no meeting yet says why it can't be edited.
-	await below.webContents.executeJavaScript(
-		`localStorage.setItem("scrubjay:route", JSON.stringify({ view: "note", id: "${summary.id}" }))`,
-	);
+	await row(summary.title);
 	result.screens.unlinked = {
 		why: (await text()).includes("once its meeting is imported"),
 		editable: await js(
@@ -435,41 +415,6 @@ async function probe() {
 		),
 	};
 	result.screens.blocked = await js("return window.blocked");
-
-	// Escape empties the search, cancels a running answer and puts the dropdown
-	// away. While an input method is composing it does none of that.
-	const inDropdown = (code) =>
-		dropdown().webContents.executeJavaScript(
-			`(() => { const box = document.querySelector('input[aria-label="Search or ask"]'); ${code} })()`,
-		);
-	below.show();
-	await sleep(500);
-	await inDropdown("box.focus()");
-	for (const keyCode of ["h", "i"])
-		below.webContents.sendInputEvent({ type: "char", keyCode });
-	await sleep(500);
-	await inDropdown(
-		`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Ask")).click()`,
-	);
-	await sleep(500);
-	await inDropdown(
-		`box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }))`,
-	);
-	await sleep(500);
-	result.composing = {
-		open: !below.isDestroyed() && below.isVisible(),
-		query: await inDropdown("return box.value"),
-		cancelled: calls.includes("ask.cancel"),
-	};
-	below.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-	await sleep(500);
-	result.escape = {
-		closed: below.isDestroyed(),
-		cancelled: calls.includes("ask.cancel"),
-	};
-	tray.emit("click");
-	await sleep(1500);
-	result.escape.reopenedQuery = await inDropdown("return box.value");
 
 	// A page that isn't the app's, holding the same bridge.
 	const other = new BrowserWindow({

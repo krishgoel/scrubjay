@@ -47,7 +47,6 @@ const CONFIRMED: ReadonlySet<DesktopCall> = new Set([
 // These take focus, change what the Mac does or ask a question, so each needs a
 // real click or key in the window. So does resuming a source.
 const GESTURE: ReadonlySet<DesktopCall> = new Set([
-	"app.openWindow",
 	"settings.save",
 	"sources.chooseImport",
 	// A script could otherwise fill the browser with sign-in tabs, or end the

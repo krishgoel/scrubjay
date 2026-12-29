@@ -1,46 +1,26 @@
 import type { Route } from "@scrubjay/ui";
 
-// The dropdown can't name a place when it asks for the window, so it leaves one
-// in the storage both pages share, where the window picks it up.
-const KEY = "scrubjay:route";
+/** What the menu asks the window to do rather than a place to show. */
+const ACTIONS: Record<string, string> = {
+	search: "scrubjay:search",
+	"new-note": "scrubjay:new-note",
+};
 
-export function openInWindow(route: Route) {
-	localStorage.setItem(KEY, JSON.stringify(route));
-	window.scrubjay
-		.call("app.openWindow", {})
-		.catch(() => localStorage.removeItem(KEY));
-}
-
-export function takeRoute(): Route | null {
-	const left = localStorage.getItem(KEY);
-	localStorage.removeItem(KEY);
-	try {
-		return left ? (JSON.parse(left) as Route) : null;
-	} catch {
-		return null;
-	}
-}
-
-/** Calls `go` for every place the dropdown or the menu asks the window to show. */
+/**
+ * Main names a place in the address: the menu, or a link from an AI. Calls `go`
+ * for a place; search and a new note are events, which the window listens for.
+ */
 export function onRouteAsked(go: (route: Route) => void) {
-	const take = () => {
-		const route = takeRoute();
-		if (route) go(route);
-	};
-	// Main names a place in the address: the menu, or a link from an AI. Cleared,
-	// so asking again is heard.
 	const fromMain = () => {
 		const view = window.location.hash.slice(1);
-		if (view !== "settings" && view !== "connected") return;
+		const action = Object.hasOwn(ACTIONS, view) ? ACTIONS[view] : undefined;
+		if (!action && view !== "settings" && view !== "connected") return;
+		// Cleared, so asking again is heard.
 		window.history.replaceState(null, "", "#window");
-		go({ view });
+		if (action) window.dispatchEvent(new Event(action));
+		else go({ view } as Route);
 	};
-	take();
 	fromMain();
-	window.addEventListener("storage", take);
 	window.addEventListener("hashchange", fromMain);
-	return () => {
-		window.removeEventListener("storage", take);
-		window.removeEventListener("hashchange", fromMain);
-	};
+	return () => window.removeEventListener("hashchange", fromMain);
 }

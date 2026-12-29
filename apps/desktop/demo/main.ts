@@ -72,10 +72,6 @@ async function start() {
 			(input: never) => sample.call(name, input),
 		]),
 	);
-	handlers["app.openWindow"] = async () => {
-		windows.open();
-		return {};
-	};
 	const bridge = createBridge({
 		handlers,
 		describe: {

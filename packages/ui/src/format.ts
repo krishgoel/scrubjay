@@ -1,15 +1,6 @@
-import type { SourceKind, StoredRecord } from "@scrubjay/core";
+import { SOURCE_NAMES, type StoredRecord } from "@scrubjay/core";
 
-export const SOURCE_NAMES: Record<SourceKind, string> = {
-	littlebird: "Littlebird",
-	chatgpt: "ChatGPT",
-	claude: "Claude",
-	grok: "Grok",
-	claude_code: "Claude Code",
-	codex: "Codex",
-	pocket: "Pocket",
-	wispr: "Wispr Flow",
-};
+export { SOURCE_NAMES };
 
 /** The local calendar day, as `YYYY-MM-DD`. */
 export function dayKey(date: Date) {

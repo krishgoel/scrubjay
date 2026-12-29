@@ -1,13 +1,5 @@
 import { join } from "node:path";
-import {
-	app,
-	dialog,
-	globalShortcut,
-	ipcMain,
-	Menu,
-	safeStorage,
-	shell,
-} from "electron";
+import { app, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
 import { CALL } from "../channels.ts";
 import { createAccount, readConfig } from "./auth/account.ts";
 import { OPENAI } from "./auth/openai.ts";
@@ -60,16 +52,11 @@ async function start() {
 
 	const windows = createWindows();
 	const connect = createConnect(app.getPath("home"));
-	const openSearch = () => windows.showDropdown(tray.getBounds(), "search");
 	const settings = createSettings(
 		join(app.getPath("userData"), "settings.json"),
-		{
-			register: (shortcut) => globalShortcut.register(shortcut, openSearch),
-			unregister: (shortcut) => globalShortcut.unregister(shortcut),
-			// An unpackaged app would register Electron itself as the login item.
-			openAtLogin: (openAtLogin) => {
-				if (app.isPackaged) app.setLoginItemSettings({ openAtLogin });
-			},
+		// An unpackaged app would register Electron itself as the login item.
+		(openAtLogin) => {
+			if (app.isPackaged) app.setLoginItemSettings({ openAtLogin });
 		},
 	);
 	// The build's own (see .env.example), or the one the owner types in.
@@ -177,10 +164,6 @@ async function start() {
 		},
 		"settings.get": async () => settings.get(),
 		"settings.save": (next) => settings.save(next),
-		"app.openWindow": async () => {
-			windows.open();
-			return {};
-		},
 	};
 	const bridge = createBridge({
 		handlers,
@@ -204,6 +187,7 @@ async function start() {
 		),
 	);
 	// A choice in the menu is a person's own.
+	// Kept: a collected Tray takes its menu, and Quit, with it.
 	const tray = createTray(windows, (name, input) =>
 		bridge(
 			{ url: `${APP_ORIGIN}/`, isMainFrame: true, spendInput: () => true },
@@ -211,6 +195,7 @@ async function start() {
 			input,
 		),
 	);
+	app.on("will-quit", () => tray.destroy());
 	sync.start();
 
 	openLink = (url) => void approval.open(url);

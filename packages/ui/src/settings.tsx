@@ -2,7 +2,6 @@ import type { DesktopInput } from "@scrubjay/core";
 import { useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { Notice } from "./parts.tsx";
-import { accelerator } from "./shortcut.ts";
 import { useAction } from "./use-action.ts";
 
 const loadSettings = (client: Client) => client.call("settings.get", {});
@@ -13,8 +12,6 @@ export function Settings({ client }: { client: Client }) {
 	const { data, failed, retry } = useLoad(client, loadSettings);
 	const auth = useLoad(client, loadAuth).data;
 	const action = useAction();
-	/** A shortcut pressed but not yet saved. */
-	const [pressed, setPressed] = useState<string>();
 	/** Why the app said no, in its own words. */
 	const [refusal, setRefusal] = useState("");
 	/** What the last save left. Nothing but this screen changes settings. */
@@ -33,11 +30,9 @@ export function Settings({ client }: { client: Client }) {
 		action.run(async () => {
 			try {
 				setKept(await client.call("settings.save", next));
-				// Only what was sent is done with: not a shortcut still waiting.
-				setPressed((now) => (now === next.searchShortcut ? undefined : now));
 			} catch (error) {
 				setRefusal((error as Error).message);
-				// A refusal can still have saved the other fields.
+				// Shows what is really saved.
 				setKept(await client.call("settings.get", {}));
 				throw error;
 			}
@@ -57,51 +52,6 @@ export function Settings({ client }: { client: Client }) {
 						}
 					/>
 				</label>
-				<form
-					className="list-row"
-					onSubmit={(event) => {
-						event.preventDefault();
-						if (pressed) save({ ...settings, searchShortcut: pressed });
-					}}
-				>
-					<label className="flex-1" htmlFor="shortcut">
-						Search shortcut
-					</label>
-					<input
-						id="shortcut"
-						className="field w-52"
-						readOnly
-						placeholder="Press the keys"
-						value={pressed ?? settings.searchShortcut ?? ""}
-						onKeyDown={(event) => {
-							const next = accelerator(event);
-							if (!next) return;
-							// Or the window would take ⌘K for its own search.
-							event.preventDefault();
-							event.stopPropagation();
-							setPressed(next);
-						}}
-					/>
-					<button
-						type="submit"
-						className="button"
-						disabled={action.busy || !pressed}
-					>
-						Save
-					</button>
-					<button
-						type="button"
-						className="button"
-						disabled={action.busy || !(pressed || settings.searchShortcut)}
-						onClick={() => {
-							setPressed(undefined);
-							if (settings.searchShortcut)
-								save({ ...settings, searchShortcut: null });
-						}}
-					>
-						Clear
-					</button>
-				</form>
 				{auth && (
 					<div className="list-row">
 						<span className="min-w-0 flex-1 truncate">

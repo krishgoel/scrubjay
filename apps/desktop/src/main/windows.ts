@@ -7,8 +7,6 @@ import {
 	dialog,
 	type OpenDialogOptions,
 	protocol,
-	type Rectangle,
-	screen,
 	session,
 	shell,
 	type WebContents,
@@ -34,7 +32,6 @@ const TYPES: Record<string, string> = {
 	".png": "image/png",
 	".woff2": "font/woff2",
 };
-const DROPDOWN = { width: 360, height: 520 };
 // Native blur behind a page that paints nothing opaque, so nothing flashes.
 const GLASS = {
 	visualEffectState: "active",
@@ -110,7 +107,6 @@ app.on("web-contents-created", (_, contents) => {
 
 export function createWindows() {
 	let main: BrowserWindow | null = null;
-	let asking = false;
 
 	function create(options: Electron.BrowserWindowConstructorOptions) {
 		return new BrowserWindow({
@@ -128,51 +124,7 @@ export function createWindows() {
 	const load = (window: BrowserWindow, view: string) =>
 		window.loadURL(`${APP_ORIGIN}/index.html#${view}`);
 
-	let dropdown: BrowserWindow | null = null;
-	/** Built at launch and only hidden, so a click shows it at once. */
-	function warmDropdown() {
-		// A page can close its own window, so it is rebuilt when that happens.
-		if (dropdown && !dropdown.isDestroyed()) return dropdown;
-		const window = create({
-			...DROPDOWN,
-			...GLASS,
-			vibrancy: "popover",
-			type: "panel",
-			frame: false,
-			resizable: false,
-			fullscreenable: false,
-			alwaysOnTop: true,
-		});
-		window.setVisibleOnAllWorkspaces(true, {
-			visibleOnFullScreen: true,
-			// Changing the process type takes the Dock icon away.
-			skipTransformProcessType: true,
-		});
-		window.on("blur", () => {
-			if (!asking) window.hide();
-		});
-		void load(window, "dropdown");
-		dropdown = window;
-		return window;
-	}
-	warmDropdown();
-
-	function showDropdown(anchor: Rectangle, view: string) {
-		const { workArea } = screen.getDisplayMatching(anchor);
-		const centred = anchor.x + anchor.width / 2 - DROPDOWN.width / 2;
-		const right = workArea.x + workArea.width - DROPDOWN.width;
-		const window = warmDropdown();
-		window.setBounds({
-			...DROPDOWN,
-			x: Math.round(Math.max(workArea.x, Math.min(centred, right))),
-			y: workArea.y,
-		});
-		void load(window, view);
-		window.show();
-	}
-
 	function open(view = "window") {
-		if (dropdown?.isDestroyed() === false) dropdown.hide();
 		if (!main) {
 			main = create({
 				width: 1100,
@@ -200,43 +152,27 @@ export function createWindows() {
 
 	return {
 		open,
-		showDropdown,
-		toggleDropdown(anchor: Rectangle) {
-			if (dropdown?.isDestroyed() === false && dropdown.isVisible())
-				dropdown.hide();
-			else showDropdown(anchor, "dropdown");
-		},
 		async confirm(question: Question) {
-			asking = true;
-			try {
-				const parent = BrowserWindow.getFocusedWindow();
-				return await ask(
-					(options) =>
-						parent
-							? dialog.showMessageBox(parent, options)
-							: dialog.showMessageBox(options),
-					question,
-				);
-			} finally {
-				asking = false;
-			}
+			const parent = BrowserWindow.getFocusedWindow();
+			return ask(
+				(options) =>
+					parent
+						? dialog.showMessageBox(parent, options)
+						: dialog.showMessageBox(options),
+				question,
+			);
 		},
 		/** The native file picker. Empty if closed. */
 		async pick() {
-			asking = true;
-			try {
-				const options: OpenDialogOptions = {
-					properties: ["openFile", "multiSelections"],
-					filters: [{ name: "Exports", extensions: ["zip"] }],
-				};
-				const parent = BrowserWindow.getFocusedWindow();
-				const { filePaths } = await (parent
-					? dialog.showOpenDialog(parent, options)
-					: dialog.showOpenDialog(options));
-				return filePaths;
-			} finally {
-				asking = false;
-			}
+			const options: OpenDialogOptions = {
+				properties: ["openFile", "multiSelections"],
+				filters: [{ name: "Exports", extensions: ["zip"] }],
+			};
+			const parent = BrowserWindow.getFocusedWindow();
+			const { filePaths } = await (parent
+				? dialog.showOpenDialog(parent, options)
+				: dialog.showOpenDialog(options));
+			return filePaths;
 		},
 		emit<Name extends keyof typeof desktopEvents>(
 			name: Name,

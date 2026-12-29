@@ -31,27 +31,8 @@ html {
 	}
 }
 
-#root,
-.popover {
-	background: var(--material);
-	backdrop-filter: blur(60px) saturate(1.8);
-}
-
 #root {
 	min-height: 100vh;
-}
-
-.popover {
-	width: fit-content;
-	overflow: hidden;
-	border-radius: 12px;
-	box-shadow: var(--shadow);
-}
-
-#root:has(.popover) {
-	width: fit-content;
-	min-height: 0;
-	margin: 24px;
-	background: none;
-	backdrop-filter: none;
+	background: var(--material);
+	backdrop-filter: blur(60px) saturate(1.8);
 }
