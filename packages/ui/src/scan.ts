@@ -40,6 +40,9 @@ export function expression(text: string, from: number, budget: Budget) {
 	const limit = Math.min(text.length, from + MAX_VALUE, from + budget.left);
 	const open: string[] = [];
 	const said: string[] = [];
+	/** Each open string: where it began, and what it said before its last `${}`. */
+	const strings: { from: number; text: string }[] = [];
+	/** Where the words not yet taken from the innermost string begin. */
 	let start = 0;
 	let i = from;
 	let end = -1;
@@ -52,9 +55,11 @@ export function expression(text: string, from: number, budget: Budget) {
 			if (c === "\\") i++;
 			else if (c === inside) {
 				open.pop();
-				const word = text.slice(start, i).replace(/\$\{[^{}]*\}/g, " ");
+				const string = strings.pop();
+				const first = string?.from ?? start;
+				const word = (string?.text ?? "") + text.slice(start, i);
 				// A key, or the value behind a label, is not something to read.
-				const before = text.slice(Math.max(0, start - 12), start - 1);
+				const before = text.slice(Math.max(0, first - 12), first - 1);
 				const key =
 					/[{,]\s*$/.test(before) && /^\s*:/.test(text.slice(i + 1, i + 8));
 				if (/\p{L}|\p{N}/u.test(word) && !key)
@@ -64,16 +69,20 @@ export function expression(text: string, from: number, budget: Budget) {
 					)
 						said.push(word);
 			} else if (inside === "`" && c === "$" && text[i + 1] === "{") {
+				const string = strings.at(-1);
+				if (string) string.text += `${text.slice(start, i)} `;
 				open.push("{");
 				i++;
 			} else if (c === "\n" && inside !== "`") {
 				open.pop();
+				strings.pop();
 				broken = true;
 			}
 		} else if (c === "{") open.push(c);
 		else if (c === "}") {
 			open.pop();
 			if (!open.length) end = i;
+			else if (open.at(-1) === "`") start = i + 1;
 		} else if (
 			(c === '"' || c === "'" || c === "`") &&
 			// After a letter, or what stands for a word, it is an apostrophe.
@@ -81,6 +90,7 @@ export function expression(text: string, from: number, budget: Budget) {
 		) {
 			open.push(c);
 			start = i + 1;
+			strings.push({ from: start, text: "" });
 		}
 	}
 	budget.left -= i - from;

@@ -210,18 +210,21 @@ async function image(project: string, app: string) {
 		createRequire(import.meta.url).resolve("electron/package.json"),
 	);
 	const folder = await mkdtemp(join(tmpdir(), "scrubjay-dmg-"));
-	const licences = join(folder, "Licenses");
-	const dmg = join(dirname(app), `Scrubjay-${version}-arm64.dmg`);
-	await $`mkdir ${licences} && ditto ${app} ${join(folder, "Scrubjay.app")} && ln -s /Applications ${join(folder, "Applications")}`;
-	await cp(join(project, "../../LICENSE"), join(licences, "Scrubjay.txt"));
-	await cp(join(electron, "dist/LICENSE"), join(licences, "Electron.txt"));
-	await cp(
-		join(electron, "dist/LICENSES.chromium.html"),
-		join(licences, "Chromium.html"),
-	);
-	await $`hdiutil create -volname Scrubjay -srcfolder ${folder} -fs HFS+ -format UDZO -ov ${dmg}`.quiet();
-	await rm(folder, { recursive: true });
-	return dmg;
+	try {
+		const licences = join(folder, "Licenses");
+		const dmg = join(dirname(app), `Scrubjay-${version}-arm64.dmg`);
+		await $`mkdir ${licences} && ditto ${app} ${join(folder, "Scrubjay.app")} && ln -s /Applications ${join(folder, "Applications")}`;
+		await cp(join(project, "../../LICENSE"), join(licences, "Scrubjay.txt"));
+		await cp(join(electron, "dist/LICENSE"), join(licences, "Electron.txt"));
+		await cp(
+			join(electron, "dist/LICENSES.chromium.html"),
+			join(licences, "Chromium.html"),
+		);
+		await $`hdiutil create -volname Scrubjay -srcfolder ${folder} -fs HFS+ -format UDZO -ov ${dmg}`.quiet();
+		return dmg;
+	} finally {
+		await rm(folder, { recursive: true });
+	}
 }
 
 /** `--public` builds with no project in it, whatever .env says. */
