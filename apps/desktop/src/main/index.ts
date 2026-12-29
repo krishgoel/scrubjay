@@ -19,7 +19,7 @@ import { spawnReader } from "./sync/electron.ts";
 import { createReader } from "./sync/reader.ts";
 import { send } from "./sync/send.ts";
 import { accountKey } from "./sync/state.ts";
-import { createTray } from "./tray.ts";
+import { appMenu, createTray } from "./tray.ts";
 import { APP_ORIGIN } from "./urls.ts";
 import {
 	createWindows,
@@ -40,17 +40,17 @@ app.on("open-url", (event, url) => {
 async function start() {
 	await app.whenReady();
 	app.dock?.hide();
+	lockDown(join(import.meta.dirname, "../renderer"));
+
+	const windows = createWindows();
 	// No reload or developer tools in the menu.
 	Menu.setApplicationMenu(
 		Menu.buildFromTemplate([
-			{ role: "appMenu" },
+			{ label: app.name, submenu: appMenu(windows) },
 			{ role: "editMenu" },
 			{ role: "windowMenu" },
 		]),
 	);
-	lockDown(join(import.meta.dirname, "../renderer"));
-
-	const windows = createWindows();
 	const connect = createConnect(app.getPath("home"));
 	const settings = createSettings(
 		join(app.getPath("userData"), "settings.json"),

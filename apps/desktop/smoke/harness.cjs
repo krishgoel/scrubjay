@@ -406,6 +406,8 @@ async function probe() {
 	// A memory beside a meeting says when it isn't approved.
 	await row(meeting.title);
 	result.screens.unapproved = (await text()).includes("Unsure\nNew");
+	// New Note from an open page: the title keeps the keys.
+	result.screens.noteFromPage = await pick("New Note");
 	// A summary with no meeting yet says why it can't be edited.
 	await row(summary.title);
 	result.screens.unlinked = {

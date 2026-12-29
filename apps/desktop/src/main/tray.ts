@@ -4,7 +4,12 @@ import {
 	type DesktopOutput,
 	SOURCE_NAMES,
 } from "@scrubjay/core";
-import { Menu, nativeImage, Tray } from "electron";
+import {
+	Menu,
+	type MenuItemConstructorOptions,
+	nativeImage,
+	Tray,
+} from "electron";
 import type { Reply } from "./bridge.ts";
 
 type Call = (name: DesktopCall, input: unknown) => Promise<Reply>;
@@ -22,6 +27,27 @@ async function trouble(call: Call) {
 	const [first] = (source.lastError as string).split(/(?<=\.) /);
 	return `${SOURCE_NAMES[source.kind]}: ${first}`;
 }
+
+/** The app's own menu, so ⌘, also works while a window has the keys. */
+export const appMenu = (windows: {
+	open: (view?: string) => unknown;
+}): MenuItemConstructorOptions[] => [
+	{ role: "about" },
+	{ type: "separator" },
+	{
+		label: "Settings…",
+		accelerator: "Command+,",
+		click: () => void windows.open("settings"),
+	},
+	{ type: "separator" },
+	{ role: "services" },
+	{ type: "separator" },
+	{ role: "hide" },
+	{ role: "hideOthers" },
+	{ role: "unhide" },
+	{ type: "separator" },
+	{ role: "quit" },
+];
 
 export function createTray(
 	windows: { open: (view?: string) => unknown },

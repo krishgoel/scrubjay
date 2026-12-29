@@ -23,7 +23,7 @@ mock.module("electron", () => ({
 		popUpContextMenu = (menu: Item[]) => shown.push(menu);
 	},
 }));
-const { createTray } = await import("./tray.ts");
+const { appMenu, createTray } = await import("./tray.ts");
 
 const source = (more: object = {}) => ({
 	kind: "codex",
@@ -107,4 +107,14 @@ test("the menu still opens, with Quit, if nothing answers", async () => {
 	expect(items[0]?.label).toBe("Open Scrubjay");
 	expect(items.at(-1)?.label).toBe("Quit Scrubjay");
 	stuck = false;
+});
+
+// A tray menu's ⌘, works only while it is open; the window needs its own.
+test("the app's own menu has Settings on ⌘, too", () => {
+	const items = appMenu({ open: async (view) => void opened.push(view) });
+	const settings = items.find((item) => item.label === "Settings…");
+	expect(settings?.accelerator).toBe("Command+,");
+	const click = settings?.click as (() => void) | undefined;
+	click?.();
+	expect(opened.splice(0)).toEqual(["settings"]);
 });

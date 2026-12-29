@@ -53,6 +53,7 @@ test("the built app keeps its page boxed in", async () => {
 			search: "Search or ask",
 			note: "Title",
 			noteOn: "Memory",
+			noteFromPage: "Title",
 			signedOut: true,
 			signedIn: false,
 			unapproved: true,

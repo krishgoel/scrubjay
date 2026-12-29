@@ -11,7 +11,7 @@ bun install
 bun run check
 bun run test
 bun run build
-bun run demo    # opens the app on invented data; quit from its menu bar icon (right click)
+bun run demo    # opens the app on invented data; quit from its menu bar icon
 ```
 
 To install on your Mac: copy `apps/desktop/.env.example` to `apps/desktop/.env` and fill it in, then run `bun run --filter @scrubjay/desktop package`.

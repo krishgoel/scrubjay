@@ -80,7 +80,7 @@ export function createSync({
 			return {};
 		},
 		"sources.pause": async ({ kind, paused }) => {
-			// The menu bar pauses every kind there is.
+			// A kind that isn't watched has nothing to pause.
 			if (!watched(kind)) return {};
 			if (!paused) signedIn();
 			try {
