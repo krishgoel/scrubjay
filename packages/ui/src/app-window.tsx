@@ -3,7 +3,6 @@ import { Activity } from "./activity.tsx";
 import { NewMemory, NewNote, type NoteText } from "./add.tsx";
 import { ApprovalSheet, type ConnectRequest } from "./approval.tsx";
 import { type Client, useLoad } from "./client.ts";
-import { ConnectedAI } from "./connected.tsx";
 import { useDraft } from "./editor.tsx";
 import {
 	ActivityIcon,
@@ -23,8 +22,7 @@ import { arrowKeys, Menu, Notice } from "./parts.tsx";
 import { Reader } from "./reader.tsx";
 import type { Route } from "./route.ts";
 import { SearchResults } from "./search.tsx";
-import { Settings } from "./settings.tsx";
-import { Sources } from "./sources.tsx";
+import { SettingsPage } from "./settings-page.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** The places with a list of their own. Anything else opens over one. */
@@ -47,14 +45,13 @@ const TITLES: Partial<Record<Route["view"], string>> = {
 	meetings: "Meetings",
 	conversations: "AI chats",
 	memory: "Memory",
-	sources: "Sources",
-	connected: "Connected AI",
 	settings: "Settings",
 };
 
-/** The places that are reached through Settings, and go back to it. */
-const inSettings = (route: Route) =>
-	route.view === "sources" || route.view === "connected";
+const SETTINGS: Route = { view: "settings" };
+/** Sources and connected AIs are parts of Settings; their routes land on it. */
+const placeOf = (route: Route) =>
+	route.view === "sources" || route.view === "connected" ? SETTINGS : route;
 
 const loadProjects = (client: Client) => client.call("projects.list", {});
 const loadProposed = (client: Client) =>
@@ -78,9 +75,9 @@ export function AppWindow({
 	const newNote = useDraft<NoteText>("new note");
 	const add = useRef<HTMLButtonElement>(null);
 	const [list, setList] = useState<Route>(
-		isPage(route) ? { view: "today" } : route,
+		isPage(route) ? { view: "today" } : placeOf(route),
 	);
-	if (!isPage(route) && route !== list) setList(route);
+	if (!isPage(route) && placeOf(route) !== list) setList(placeOf(route));
 
 	// A place opened from outside, such as the menu, must not hide behind a search.
 	const [shown, setShown] = useState(route);
@@ -191,7 +188,7 @@ export function AppWindow({
 			type="button"
 			className="row nav-row aria-[current=page]:bg-surface-strong"
 			aria-current={
-				to.view === (inSettings(list) ? "settings" : list.view) &&
+				to.view === list.view &&
 				("id" in to ? "id" in list && to.id === list.id : true)
 					? "page"
 					: undefined
@@ -225,7 +222,6 @@ export function AppWindow({
 					// The focused result is about to go.
 					search.current?.focus();
 				} else if (isPage(route)) onRoute(list);
-				else if (inSettings(route)) open({ view: "settings" });
 			}}
 		>
 			<div className="flex w-52 shrink-0 flex-col border-line border-r">
@@ -296,18 +292,16 @@ export function AppWindow({
 				<header
 					className={`drag page-gutter flex h-10 shrink-0 items-center overflow-hidden border-b ${covered && scrolled ? "border-line" : "border-transparent"}`}
 				>
-					{!query.trim() && (isPage(route) || inSettings(route)) && (
+					{!query.trim() && isPage(route) && (
 						<div className="column w-full px-3">
 							{/* The chevron hangs, so the word starts on the page's edge. */}
 							<button
 								type="button"
 								className="button button-ghost -ml-7 pl-1.5"
-								onClick={() =>
-									isPage(route) ? onRoute(list) : open({ view: "settings" })
-								}
+								onClick={() => onRoute(list)}
 							>
 								<BackIcon />
-								{isPage(route) ? title : "Settings"}
+								{title}
 							</button>
 						</div>
 					)}
@@ -340,38 +334,16 @@ export function AppWindow({
 								)}
 							</div>
 						</div>
-						{list.view === "sources" ||
-						list.view === "connected" ||
-						list.view === "settings" ? (
+						{list.view === "settings" ? (
 							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
 								<div className="column px-3">
-									{list.view === "sources" ? (
-										<Sources client={client} now={now} importing={importing} />
-									) : list.view === "connected" ? (
-										<ConnectedAI client={client} now={now} onReview={ask} />
-									) : (
-										<>
-											<div className="grouped mb-3">
-												{[
-													{ view: "sources" as const },
-													{ view: "connected" as const },
-												].map((to) => (
-													<button
-														key={to.view}
-														type="button"
-														className="list-row w-full text-left"
-														onClick={() => open(to)}
-													>
-														<span className="flex-1">{TITLES[to.view]}</span>
-														<span className="rotate-180 text-secondary">
-															<BackIcon />
-														</span>
-													</button>
-												))}
-											</div>
-											<Settings client={client} />
-										</>
-									)}
+									<SettingsPage
+										client={client}
+										now={now}
+										importing={importing}
+										to={route}
+										onReview={ask}
+									/>
 								</div>
 							</div>
 						) : list.view === "memory" && adding === "note" && newNote[0] ? (

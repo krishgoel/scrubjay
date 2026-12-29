@@ -24,6 +24,18 @@ export const SettingsIcon = () => (
 	</Icon>
 );
 
+export const SyncIcon = () => (
+	<Icon>
+		<path d="M13 8a5 5 0 1 1-1.500-3.500M13 2v3h-3" />
+	</Icon>
+);
+
+export const ImportIcon = () => (
+	<Icon>
+		<path d="M8 10.500v-7.500M5 6l3-3 3 3M3 13h10" />
+	</Icon>
+);
+
 export const BackIcon = () => (
 	<Icon>
 		<path d="M10 3.5 5.5 8l4.5 4.5" />

@@ -37,7 +37,7 @@ export function ConnectedAI({
 		);
 	return (
 		<>
-			<p className="caption px-3">Add this address to an AI to connect it:</p>
+			<p className="caption">Add this address to an AI to connect it:</p>
 			<div className="grouped list-row mt-2 mb-4">
 				<code className="selectable min-w-0 flex-1 break-all">
 					{data.serverUrl}
@@ -118,7 +118,7 @@ export function ConnectedAI({
 				))}
 			</ul>
 			{(disconnected || data.clients.length > 0) && (
-				<p role="status" className="caption px-3 pt-2">
+				<p role="status" className="caption pt-2">
 					{disconnected
 						? "Disconnected. Its access has ended."
 						: "Disconnecting an AI ends its access at once."}

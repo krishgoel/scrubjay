@@ -2,6 +2,7 @@ import type { DesktopOutput, SourceKind } from "@scrubjay/core";
 import { useEffect, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, SOURCE_NAMES } from "./format.ts";
+import { ImportIcon, SyncIcon } from "./icons.tsx";
 import { EXPORTS, ImportExport, type useImport } from "./import.tsx";
 import { Menu, Notice } from "./parts.tsx";
 import { useAction } from "./use-action.ts";
@@ -40,21 +41,60 @@ export function Sources({
 		) : (
 			<Notice>Loading…</Notice>
 		);
+	// An export is brought in by hand, so it has a row of its own below.
+	const synced = data.sources.filter(({ kind }) => !EXPORTS.includes(kind));
+	const taken =
+		importing.phase !== "idle" || (!!importing.preview && !importing.result);
 	return (
 		<>
-			{data.sources.length === 0 && <Notice>No sources yet.</Notice>}
-			<ul className={data.sources.length ? "grouped" : ""}>
-				{data.sources.map((source) => (
-					<SourceRow
-						key={source.kind}
-						client={client}
-						source={source}
-						read={reading[source.kind]}
-						now={now}
-					/>
-				))}
-			</ul>
-			<ImportExport of={importing} />
+			<section aria-labelledby="syncs">
+				<h2 id="syncs" className="label px-0! pt-0!">
+					Syncs by itself
+				</h2>
+				{synced.length === 0 && <Notice>No sources yet.</Notice>}
+				<ul className="-mx-3.5">
+					{synced.map((source) => (
+						<SourceRow
+							key={source.kind}
+							client={client}
+							source={source}
+							read={reading[source.kind]}
+							now={now}
+						/>
+					))}
+				</ul>
+			</section>
+			<section aria-labelledby="imports">
+				<h2 id="imports" className="label px-0!">
+					Imported by you
+				</h2>
+				<ul className="-mx-3.5">
+					{EXPORTS.map((kind) => (
+						<li key={kind} className="list-row">
+							{/* Where the others have their dot, so the names line up. */}
+							<span aria-hidden="true" className="size-1.5 shrink-0" />
+							<span className="min-w-0 flex-1">
+								{SOURCE_NAMES[kind]}
+								<span className="block text-[12px] text-secondary">
+									From a ZIP export
+								</span>
+							</span>
+							<button
+								type="button"
+								className="button button-ghost icon-button"
+								aria-label={`Import a ${SOURCE_NAMES[kind]} export`}
+								title="Choose the ZIPs to import"
+								disabled={taken}
+								onClick={importing.choose}
+							>
+								<ImportIcon />
+							</button>
+							<span aria-hidden="true" className="w-7" />
+						</li>
+					))}
+				</ul>
+				<ImportExport of={importing} />
+			</section>
 		</>
 	);
 }
@@ -82,8 +122,19 @@ function SourceRow({
 	const failed = pausing.failed || (action.failed && read === undefined);
 	if (failed) state = "That didn't work.";
 	const problem = failed || (!paused && !!lastError);
+	const act = paused ? "Resume" : lastError ? "Try again" : "Sync now";
 	return (
 		<li className="list-row">
+			<span
+				aria-hidden="true"
+				className={`size-1.5 shrink-0 rounded-full ${
+					problem
+						? "bg-(--speaker-5)"
+						: paused || !lastSyncedAt
+							? "bg-tertiary"
+							: "bg-success"
+				}`}
+			/>
 			<span className="min-w-0 flex-1">
 				<span>{SOURCE_NAMES[kind]}</span>
 				<span
@@ -94,8 +145,9 @@ function SourceRow({
 			</span>
 			<button
 				type="button"
-				className="button"
-				aria-label={`${paused ? "Resume" : lastError ? "Try again" : "Sync now"}: ${SOURCE_NAMES[kind]}`}
+				className="button button-ghost icon-button"
+				aria-label={`${act}: ${SOURCE_NAMES[kind]}`}
+				title={act}
 				disabled={action.busy || read !== undefined}
 				onClick={() =>
 					action.run(() =>
@@ -105,7 +157,7 @@ function SourceRow({
 					)
 				}
 			>
-				{paused ? "Resume" : lastError ? "Try again" : "Sync now"}
+				<SyncIcon />
 			</button>
 			{!paused && (
 				<Menu
@@ -122,6 +174,8 @@ function SourceRow({
 					]}
 				/>
 			)}
+			{/* Keeps the icons on one edge where there is no menu. */}
+			{paused && <span aria-hidden="true" className="w-7" />}
 		</li>
 	);
 }
