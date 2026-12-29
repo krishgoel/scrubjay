@@ -184,10 +184,12 @@ function handlers(
 		"auth.signIn": () => new Promise<typeof signedOut>(() => {}) as never,
 		"auth.cancel": () => ({}),
 		"auth.signOut": () => ({}),
-		"timeline.list": ({ cursor, kind, project }) => {
+		"timeline.list": ({ cursor, kind, project, source }) => {
 			const matching = records.filter(
 				(r) =>
-					(!kind || r.kind === kind) && (!project || r.project_id === project),
+					(!kind || r.kind === kind) &&
+					(!project || r.project_id === project) &&
+					(!source || r.source === source),
 			);
 			const from = Number(cursor ?? 0);
 			return {
@@ -352,7 +354,7 @@ function handlers(
 				.map(({ evidence: _, history: __, ...memory }) => memory),
 			nextCursor: null,
 		}),
-		"activity.list": ({ cursor }) => {
+		"activity.list": ({ cursor, source: from }) => {
 			if (empty) return { entries: [], nextCursor: null };
 			const at = (time: string) => prepare({ at: time }).at;
 			const changed = [
@@ -394,13 +396,30 @@ function handlers(
 				}),
 			];
 			entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-			const from = Number(cursor ?? 0);
+			const shown = from
+				? entries.filter((e) => "source" in e && e.source === from)
+				: entries;
+			const start = Number(cursor ?? 0);
 			return {
-				entries: entries.slice(from, from + PAGE),
-				nextCursor: from + PAGE < entries.length ? String(from + PAGE) : null,
+				entries: shown.slice(start, start + PAGE),
+				nextCursor: start + PAGE < shown.length ? String(start + PAGE) : null,
 			};
 		},
 		"sources.list": () => ({ sources }),
+		"sources.summary": ({ today }) => ({
+			sources: sources.flatMap(({ kind }) => {
+				const times = records
+					.filter((r) => r.source === kind && r.origin !== "routine")
+					.map((r) => r.started_at)
+					.sort();
+				const newest = times.at(-1);
+				if (!newest) return [];
+				const newToday = times.filter(
+					(t) => Date.parse(t) >= Date.parse(today),
+				).length;
+				return { kind, lastArrivedAt: newest, newestAt: newest, newToday };
+			}),
+		}),
 		"search.query": ({ query, limit }) => ({
 			results: records
 				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))

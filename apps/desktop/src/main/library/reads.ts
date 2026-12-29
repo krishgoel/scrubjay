@@ -14,6 +14,7 @@ import {
 	record as recordShape,
 	run,
 	runId,
+	sourceSummary,
 	tools,
 } from "@scrubjay/core";
 import { z } from "zod";
@@ -200,10 +201,19 @@ export function reads(library: Library): Handlers {
 	const current = { superseded_at: "is.null" };
 
 	const handlers = {
-		"timeline.list": async ({ cursor, kind, project }) => {
+		"timeline.list": async ({ cursor, kind, project, source: from }) => {
+			const sourceId =
+				from &&
+				((await all("sources", { select: "id", kind: `eq.${from}` }))[0]?.id as
+					| string
+					| undefined);
+			if (from && !sourceId) return { records: [], nextCursor: null };
 			const { rows, nextCursor } = await list(
 				"records",
-				{ select: RECORD, ...only({ kind, project_id: project }) },
+				{
+					select: RECORD,
+					...only({ kind, project_id: project, source_id: sourceId }),
+				},
 				cursor,
 				{
 					tag: "timeline",
@@ -299,6 +309,23 @@ export function reads(library: Library): Handlers {
 			return {
 				entries: usable("activity", activityEntry, found.entries),
 				nextCursor: found.next_cursor,
+			};
+		},
+		"sources.summary": async (input) => {
+			const found = (await library.call("sources_summary", { input })) as {
+				sources: Record<string, unknown>[];
+			};
+			return {
+				sources: usable(
+					"source",
+					sourceSummary,
+					found.sources.map((row) => ({
+						kind: row.kind,
+						lastArrivedAt: row.last_arrived_at,
+						newestAt: row.newest_at,
+						newToday: row.new_today,
+					})),
+				),
 			};
 		},
 		"search.query": async (input) => {
