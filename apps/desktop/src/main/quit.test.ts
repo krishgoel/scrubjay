@@ -13,6 +13,7 @@ function setup() {
 	const asked: { message: string; detail: string; buttons: string[] }[] = [];
 	let answer = (_: number) => {};
 	let quit = 0;
+	let cancelled = false;
 	const power = new EventEmitter();
 	const app = Object.assign(new EventEmitter(), {
 		focus: () => {},
@@ -24,7 +25,7 @@ function setup() {
 					stopped = true;
 				},
 			});
-			if (!stopped) quit++;
+			if (!stopped && !cancelled) quit++;
 		},
 	});
 	guardQuit({
@@ -42,7 +43,17 @@ function setup() {
 		answer(button);
 		await Bun.sleep(0);
 	};
-	return { app, power, work, asked, press, quits: () => quit };
+	return {
+		app,
+		power,
+		work,
+		asked,
+		press,
+		quits: () => quit,
+		cancelQuit: (cancel: boolean) => {
+			cancelled = cancel;
+		},
+	};
 }
 
 test("with nothing running, it quits at once", () => {
@@ -95,10 +106,9 @@ test("however often Quit is pressed, there is one question", () => {
 });
 
 test("a shutdown, restart or logout is never held up", () => {
-	const { app, power, work, asked, quits } = setup();
+	const { power, work, asked, quits } = setup();
 	work.push(importing);
 	power.emit("shutdown");
-	app.quit();
 	expect([asked.length, quits()]).toEqual([0, 1]);
 });
 
@@ -107,8 +117,17 @@ test("a shutdown while the question is open goes ahead", () => {
 	work.push(importing);
 	app.quit();
 	power.emit("shutdown");
-	app.quit();
 	expect(quits()).toBe(1);
+});
+
+test("a cancelled shutdown leaves the next busy quit protected", () => {
+	const { app, power, work, asked, quits, cancelQuit } = setup();
+	work.push(importing);
+	cancelQuit(true);
+	power.emit("shutdown");
+	cancelQuit(false);
+	app.quit();
+	expect([asked.length, quits()]).toEqual([1, 0]);
 });
 
 test("a save counts from its start until its answer, however it ends", async () => {

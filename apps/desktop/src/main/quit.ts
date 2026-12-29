@@ -4,9 +4,6 @@ import type { Handlers } from "./bridge.ts";
 /** Something under way: what Scrubjay is "still" doing, and what quitting does. */
 export type Work = { doing: string; ifQuit: string };
 
-/** How long a shutdown is taken to be under way, in case it is called off. */
-const ENDING = 10 * 60_000;
-
 export function guardQuit({
 	app,
 	power,
@@ -33,15 +30,21 @@ export function guardQuit({
 	}) => Promise<{ response: number }>;
 }) {
 	let asking = false;
-	/** The owner said Quit Anyway. */
-	let agreed = false;
-	let endingUntil = 0;
-	// macOS says this before it asks apps to quit, for logout, restart and shutdown.
-	power.on("shutdown", () => {
-		endingUntil = Date.now() + ENDING;
-	});
+	let allow = false;
+	function quitWithoutWarning() {
+		allow = true;
+		try {
+			// Electron emits before-quit synchronously from app.quit().
+			app.quit();
+		} finally {
+			allow = false;
+		}
+	}
+	// Start this quit when macOS asks. Another app may cancel the logout, so
+	// the notice must not grant a later, unrelated quit permission to interrupt work.
+	power.on("shutdown", quitWithoutWarning);
 	app.on("before-quit", (event) => {
-		if (agreed || Date.now() < endingUntil) return;
+		if (allow) return;
 		const work = running();
 		if (!work.length) return;
 		event.preventDefault();
@@ -58,9 +61,7 @@ export function guardQuit({
 			cancelId: 0,
 		}).then(({ response }) => {
 			asking = false;
-			if (response !== 1) return;
-			agreed = true;
-			app.quit();
+			if (response === 1) quitWithoutWarning();
 		});
 	});
 }
