@@ -371,7 +371,10 @@ function handlers(
 			];
 			const entries = [
 				...records
-					.filter((record) => inProject(record.project_id))
+					.filter(
+						(record) =>
+							record.origin !== "routine" && inProject(record.project_id),
+					)
 					.map(({ id, kind, title, source, started_at, ended_at }) => ({
 						type: "record" as const,
 						at: started_at,
