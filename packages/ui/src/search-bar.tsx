@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import type { DesktopOutput } from "@scrubjay/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { show } from "./activity.tsx";
 import { type Client, useLoad } from "./client.ts";
 import { dayKey, dayName, SOURCE_NAMES } from "./format.ts";
@@ -11,7 +12,45 @@ import {
 } from "./icons.tsx";
 import { Notice } from "./parts.tsx";
 import type { Route } from "./route.ts";
-import { routeTo, type SearchResult, useSearch } from "./search.tsx";
+
+type SearchResult = DesktopOutput<"search.query">["results"][number];
+
+const routeTo = (result: SearchResult): Route =>
+	({
+		view:
+			result.type === "memory" || result.type === "note"
+				? result.type
+				: "record",
+		id: result.id,
+	}) as Route;
+
+/** `value`, once it has stopped changing. Absent until it first does. */
+function useSettled(value: string, ms: number) {
+	const [settled, setSettled] = useState<string>();
+	useEffect(() => {
+		const timer = setTimeout(() => setSettled(value), ms);
+		return () => clearTimeout(timer);
+	}, [value, ms]);
+	return settled;
+}
+
+/** Matches for `query`, once it has stopped changing: one search a pause. */
+function useSearch(client: Client, query: string) {
+	const settled = useSettled(query, 150);
+	const load = useCallback(
+		(client: Client) =>
+			settled
+				? client.call("search.query", {
+						query: settled,
+						in: ["memory", "notes", "meetings", "conversations"],
+						limit: 20,
+					})
+				: new Promise<never>(() => {}),
+		[settled],
+	);
+	// An answer to an earlier query is dropped, however late it comes.
+	return { settled, ...useLoad(client, load) };
+}
 
 const KINDS = {
 	memory: { group: "Memory", Icon: MemoryIcon },
@@ -88,7 +127,7 @@ export function SearchBar({
 	useEffect(() => dialog.current?.showModal(), []);
 	const [query, setQuery] = useState("");
 	const text = query.trim();
-	const { settled, data, failed, retry } = useSearch(client, text, 20);
+	const { settled, data, failed, retry } = useSearch(client, text);
 	const recent = useLoad(client, loadRecent);
 
 	// A bare date is already a day; read as a time, it can land on the one before.
