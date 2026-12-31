@@ -1,0 +1,127 @@
+:root {
+	color-scheme: light;
+	font-family: system-ui, sans-serif;
+	color: #172b2a;
+	background: #f7f5ee;
+	line-height: 1.5;
+}
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+}
+a {
+	color: inherit;
+	text-underline-offset: 0.2em;
+}
+a:focus-visible {
+	outline: 2px solid #176458;
+	outline-offset: 5px;
+}
+.frame {
+	width: min(calc(100% - 3rem), 68rem);
+	margin-inline: auto;
+}
+header,
+footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding-block: 1.25rem;
+}
+header {
+	border-bottom: 1px solid #d8dfd6;
+}
+.brand {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	font-weight: 700;
+	text-decoration: none;
+}
+.brand img {
+	border-radius: 0.4rem;
+}
+.hero {
+	padding-block: clamp(3.5rem, 10vw, 7.5rem) 2.75rem;
+}
+h1 {
+	max-width: 15ch;
+	margin: 0;
+	font-family: Georgia, serif;
+	font-size: clamp(2.7rem, 7.5vw, 6rem);
+	font-weight: 400;
+	letter-spacing: -0.062em;
+	line-height: 0.99;
+	text-wrap: balance;
+}
+.hero > p {
+	max-width: 46ch;
+	font-size: clamp(1rem, 2.4vw, 1.25rem);
+}
+.actions {
+	display: flex;
+	align-items: center;
+	gap: 1.25rem;
+	flex-wrap: wrap;
+	margin-block: 1.4rem;
+}
+.primary {
+	background: #1a544b;
+	color: white;
+	padding: 0.72em 1.05em;
+	border-radius: 0.45rem;
+	font-weight: 600;
+	text-decoration: none;
+}
+.primary:hover {
+	background: #123e37;
+}
+.hero .fine {
+	font-size: 0.875rem;
+	color: #4a5d59;
+}
+figure {
+	margin: 0;
+	padding: clamp(0.6rem, 3vw, 2.1rem);
+	border-radius: 1.2rem;
+	background: #dce7dd;
+}
+.app-preview {
+	display: block;
+	width: 100%;
+	height: auto;
+	border-radius: 0.65rem;
+	box-shadow: 0 0.75rem 2rem #23383330;
+}
+.features {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 2rem;
+	padding-block: 2.5rem;
+}
+h2 {
+	font-size: 1.1rem;
+	margin: 0;
+}
+.features p {
+	margin: 0.35rem 0 0;
+	max-width: 36ch;
+	color: #4a5d59;
+}
+footer {
+	border-top: 1px solid #d8dfd6;
+	flex-wrap: wrap;
+	justify-content: flex-start;
+}
+@media (max-width: 40rem) {
+	.frame {
+		width: calc(100% - 2rem);
+	}
+	.features {
+		grid-template-columns: 1fr;
+		gap: 1.25rem;
+	}
+}
