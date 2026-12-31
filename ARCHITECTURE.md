@@ -2,7 +2,7 @@
 
 This file records boundaries, decisions and where code goes. Behaviour is documented in comments next to the code that has it.
 
-Scrubjay has three parts: a Mac app on the user's machine, a Supabase project the user owns, and a static page. Folders are created when their first code is written.
+Scrubjay has three parts: a Mac app on the user's machine, a Supabase project the user owns, and static web pages. Folders are created when their first code is written.
 
 ## Where code goes
 
@@ -13,7 +13,7 @@ Scrubjay has three parts: a Mac app on the user's machine, a Supabase project th
 | `packages/sources` | One folder per source: `FORMAT.md`, schema, fixtures and a pure parser. |
 | `packages/ui` | Screens. |
 | `supabase` | Migrations, access rules, tests and the MCP server (`functions/mcp`). |
-| `site` | The static approval page, served by GitHub Pages. |
+| `site` | The GitHub Pages approval page and the separate static landing page. |
 
 Before merging a change to the app, run `bun run --filter @scrubjay/desktop smoke` on a Mac: CI runs it only after the merge.
 
