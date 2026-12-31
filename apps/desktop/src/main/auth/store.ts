@@ -42,18 +42,23 @@ const tokens = z.object({
 export type Tokens = z.infer<typeof tokens>;
 
 /** One sign-in. It is never an ID token or a nonce. */
-const secrets = z.object({
+const credentials = z.object({
 	clientId: z.string(),
 	email: z.string(),
-	openai: tokens,
+	openai: tokens.nullable(),
 	server: tokens,
+	provider: z.literal("google").optional(),
+	ownerId: z.uuid().optional(),
 	/** The address of the project `server` came from, and may go back to. */
 	project: z.string().optional(),
 });
+const secrets = credentials.refine(({ openai, provider, ownerId }) =>
+	provider === "google" ? openai === null && !!ownerId : openai !== null,
+);
 export type Secrets = z.infer<typeof secrets>;
 
 /** Tokens given up and still to be revoked. Either half may be missing. */
-const parked = secrets.extend({
+const parked = credentials.extend({
 	openai: tokens.nullable(),
 	server: tokens.nullable(),
 });

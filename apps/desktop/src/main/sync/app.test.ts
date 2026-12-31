@@ -48,7 +48,7 @@ function setup({
 	const sync = createSync({
 		home,
 		data,
-		email: () => who.email,
+		owner: () => who.email,
 		project: () => who.project,
 		built,
 		call: db.call,

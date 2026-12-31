@@ -1,7 +1,9 @@
 // The three calls to Supabase's auth server. No client library: its background
 // renewal would be a second owner of the session.
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
+import { listen, stillWanted } from "./browser.ts";
 
 export type Config = { url: string; key: string };
 
@@ -60,6 +62,68 @@ export function createServerAuth({ url, key }: Config) {
 		post("logout?scope=local", {}, accessToken);
 
 	return {
+		async signInGoogle(
+			openBrowser: (url: string) => Promise<void>,
+			signal: AbortSignal,
+		) {
+			const state = randomBytes(32).toString("base64url");
+			const verifier = randomBytes(32).toString("base64url");
+			const listener = await listen(
+				state,
+				`${url}/auth/v1`,
+				signal,
+				undefined,
+				"Google",
+			);
+			try {
+				const target = new URL("/auth/v1/authorize", url);
+				const callback = new URL(listener.redirectUri);
+				callback.searchParams.set("state", state);
+				target.search = new URLSearchParams({
+					provider: "google",
+					redirect_to: callback.href,
+					code_challenge: createHash("sha256")
+						.update(verifier)
+						.digest("base64url"),
+					code_challenge_method: "s256",
+				}).toString();
+				stillWanted(signal);
+				await openBrowser(target.href);
+				const params = await listener.callback;
+				stillWanted(signal);
+				const [code, duplicate] = params.getAll("code");
+				if (!code || duplicate !== undefined)
+					throw new UserError("Google didn’t finish signing you in.");
+				const response = await post("token?grant_type=pkce", {
+					auth_code: code,
+					code_verifier: verifier,
+				});
+				const body: unknown = await response.json().catch(() => null);
+				if (!response.ok)
+					throw new UserError("Your server refused the Google sign-in.");
+				const parsed = session
+					.extend({
+						user: z.object({ id: z.uuid(), email: z.string().min(1) }),
+					})
+					.safeParse(body);
+				if (!parsed.success) {
+					const opened = session.pick({ access_token: true }).safeParse(body);
+					if (opened.success)
+						await logout(opened.data.access_token).catch(() => null);
+					throw new UserError(
+						"Your server's answer wasn't understood. Try again.",
+					);
+				}
+				return {
+					email: parsed.data.user.email,
+					ownerId: parsed.data.user.id,
+					tokens: toTokens(parsed.data),
+				};
+			} finally {
+				listener.close();
+			}
+		},
+
 		/** A session for this ID token and its raw nonce, or why not. */
 		async signIn(idToken: string, nonce: string) {
 			const response = await post("token?grant_type=id_token", {

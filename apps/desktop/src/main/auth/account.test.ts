@@ -847,3 +847,81 @@ test("a sign-in saved before projects were recorded", async () => {
 	expect(built.account.state().signedIn).toBe(true);
 	expect(JSON.parse(await built.saved()).project).toBe(supabase.url);
 });
+
+test("hosted Google sign-in exchanges only the current browser callback and persists the server session", async () => {
+	const folder = await mkdtemp(join(tmpdir(), "scrubjay-google-"));
+	const exchanges: unknown[] = [];
+	let challenge: string | null = null;
+	const project = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const url = new URL(request.url);
+			if (
+				url.pathname === "/auth/v1/token" &&
+				url.searchParams.get("grant_type") === "pkce"
+			) {
+				const body = await request.json();
+				exchanges.push(body);
+				if (
+					body.auth_code !== "right-code" ||
+					createHash("sha256")
+						.update(body.code_verifier)
+						.digest("base64url") !== challenge
+				)
+					return new Response(null, { status: 400 });
+				return Response.json({
+					access_token: "server-access",
+					refresh_token: "server-refresh",
+					expires_in: 3600,
+					user: {
+						id: "aaaaaaaa-0000-4000-8000-00000000000a",
+						email: "owner@example.com",
+					},
+					provider_token: "unused-google-token",
+				});
+			}
+			return new Response(null, { status: 404 });
+		},
+	});
+	try {
+		const store = createStore(folder, cipher);
+		const account = createAccount({
+			provider: openai.provider,
+			google: true,
+			store,
+			config: () => ({ url: project.url.origin, key: "sb_publishable_test" }),
+			openBrowser: async (url) => {
+				const login = new URL(url);
+				expect(login.origin).toBe(project.url.origin);
+				expect(login.pathname).toBe("/auth/v1/authorize");
+				expect(login.searchParams.get("provider")).toBe("google");
+				challenge = login.searchParams.get("code_challenge");
+				const callback = new URL(login.searchParams.get("redirect_to") ?? "");
+				callback.searchParams.set("code", "wrong-code");
+				const wrong = new URL(callback);
+				wrong.searchParams.set("state", "wrong-state");
+				expect((await fetch(wrong)).status).toBe(400);
+				expect(exchanges).toHaveLength(0);
+				callback.searchParams.set("code", "right-code");
+				expect((await fetch(callback)).status).toBe(200);
+			},
+			onChange: () => {},
+		});
+		accounts.push(account);
+		expect(await account.signIn()).toEqual({
+			signedIn: true,
+			email: "owner@example.com",
+		});
+		expect(exchanges).toHaveLength(1);
+		expect(store.load()?.server.accessToken).toBe("server-access");
+		expect(store.load()?.openai).toBeNull();
+		expect(account.localOwner()).toBe(
+			"supabase:aaaaaaaa-0000-4000-8000-00000000000a",
+		);
+		expect(JSON.stringify(store.load())).not.toContain("unused-google-token");
+	} finally {
+		project.stop(true);
+		await rm(folder, { recursive: true, force: true });
+	}
+});

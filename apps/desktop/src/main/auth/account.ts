@@ -2,13 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { DesktopOutput } from "@scrubjay/core";
 import { z } from "zod";
 import { UserError } from "../bridge.ts";
+import { stillWanted } from "./browser.ts";
 import { databaseUrl } from "./database-url.ts";
-import {
-	authorize,
-	createOpenAI,
-	type Provider,
-	stillWanted,
-} from "./openai.ts";
+import { authorize, createOpenAI, type Provider } from "./openai.ts";
 import { SignedOut } from "./signed-out.ts";
 import type { Parked, Secrets, Store, Tokens } from "./store.ts";
 import { type Config, createServerAuth } from "./supabase.ts";
@@ -52,6 +48,7 @@ type Half = "openai" | "server";
  */
 export function createAccount(options: {
 	provider: Provider;
+	google?: boolean;
 	store: Store;
 	/** The project now, which can change only while signed out. */
 	config: () => Config | null;
@@ -183,8 +180,7 @@ export function createAccount(options: {
 		keep(current);
 	}
 
-	async function renew(session: Secrets, half: Half) {
-		const held = session[half];
+	async function renew(session: Secrets, half: Half, held: Tokens) {
 		const next =
 			half === "openai"
 				? await openai.refresh(session.clientId, held.refreshToken)
@@ -212,18 +208,21 @@ export function createAccount(options: {
 		if (current !== session) throw new SignedOut();
 		if (unsaved) keep(session);
 		const held = session[half];
+		if (!held) throw new SignedOut();
 		if (held.accessToken !== rejected && held.expiresAt - Date.now() > 60_000)
 			return held.accessToken;
 		let renewal = renewals.get(held);
 		if (!renewal) {
-			renewal = renew(session, half);
+			renewal = renew(session, half, held);
 			renewals.set(held, renewal);
 			renewal.catch(() => renewals.delete(held));
 		}
 		return renewal;
 	}
 
-	async function signIn(): Promise<State> {
+	async function signIn(
+		method = options.google ? "google" : "openai",
+	): Promise<State> {
 		const target = config();
 		const server = serverAuth();
 		if (!target || !server)
@@ -233,6 +232,34 @@ export function createAccount(options: {
 		attempt?.abort();
 		attempt = new AbortController();
 		const { signal } = attempt;
+		if (method === "google") {
+			if (!options.google)
+				throw new UserError("Google sign-in is unavailable for this build.");
+			const { email, ownerId, tokens } = await server.signInGoogle(
+				options.openBrowser,
+				signal,
+			);
+			const session: Secrets = {
+				clientId: "",
+				email,
+				provider: "google",
+				ownerId,
+				openai: null,
+				server: tokens,
+				project: target.url,
+			};
+			try {
+				stillWanted(signal);
+				store.retire();
+				store.save(session);
+				current = session;
+			} catch (failure) {
+				await drop(session);
+				throw failure;
+			}
+			changed();
+			return state();
+		}
 		const known = store.registration();
 		const hostId = known.hostId ?? `urn:uuid:${randomUUID()}`;
 		store.register({ ...known, hostId });
@@ -369,6 +396,11 @@ export function createAccount(options: {
 
 	return {
 		state,
+		/** Google accounts use the server’s stable owner id for local source preferences. */
+		localOwner: () =>
+			current?.ownerId
+				? `supabase:${current.ownerId}`
+				: (current?.email ?? null),
 		/** The sign-in in use, only to tell it apart from a later one. */
 		session: (): object | null => current,
 		signIn,

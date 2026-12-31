@@ -144,7 +144,10 @@ const instructionsRef = z.strictObject({
 /** Everything the window may ask of the main process. Nothing else is allowed. */
 export const desktopContract = {
 	"auth.state": call(none, authState),
-	"auth.signIn": call(none, authState),
+	"auth.signIn": call(
+		z.strictObject({ provider: z.enum(["google", "openai"]).optional() }),
+		authState,
+	),
 	"auth.cancel": call(none, none),
 	"auth.signOut": call(none, none),
 	// The Supabase project: the build's own, or the one the owner typed in.
@@ -153,6 +156,7 @@ export const desktopContract = {
 		z.strictObject({
 			from: z.enum(["build", "owner"]).nullable(),
 			host: z.string().nullable(),
+			google: z.literal(true).optional(),
 		}),
 	),
 	"server.save": call(
