@@ -96,6 +96,16 @@ figure {
 	border-radius: 0.65rem;
 	box-shadow: 0 0.75rem 2rem #23383330;
 }
+.demo {
+	padding-block-start: 2rem;
+}
+.demo video {
+	display: block;
+	width: 100%;
+	margin-block-start: 0.75rem;
+	border-radius: 0.65rem;
+	background: #e4eae3;
+}
 .features {
 	display: grid;
 	grid-template-columns: repeat(3, 1fr);

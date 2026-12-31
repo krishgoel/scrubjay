@@ -26,7 +26,7 @@ bunx supabase test db
 | `packages/sources` | per-source format, schema, fixtures and parser |
 | `packages/ui` | screens |
 | `supabase` | migrations, access rules, tests, MCP function |
-| `site` | static approval page |
+| `site` | static approval and landing pages |
 
 ## How we work
 
