@@ -109,6 +109,26 @@ const textOf = async (response: Response) => {
 	return { isError: !!result.isError, text: result.content[0]?.text ?? "" };
 };
 
+test("connector branding is available on initialize only after authentication", async () => {
+	const request = rpc("initialize", { protocolVersion: "2025-11-25" });
+	expect((await post(request)).status).toBe(401);
+	const response = await post(request, await sign());
+	const body = await response.json();
+	expect(body.result.serverInfo).toMatchObject({
+		title: "Scrubjay",
+		description:
+			"Search your Scrubjay meetings, AI conversations, and notes. Save useful context back to your library.",
+		icons: [
+			{
+				src: expect.stringMatching(/^data:image\/png;base64,/),
+				sizes: ["32x32"],
+				mimeType: "image/png",
+			},
+		],
+	});
+	expect(calls).toHaveLength(0);
+});
+
 const listed = [
 	...Object.keys(tools).map((name) =>
 		rpc("tools/call", { name, arguments: {} }),
