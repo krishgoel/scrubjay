@@ -59,7 +59,11 @@ async function start() {
 	lockDown(join(import.meta.dirname, "../renderer"));
 
 	const windows = createWindows();
-	const sample = sampleClient("ready", 0, around(new Date()));
+	const sample = sampleClient(
+		process.argv.includes("--empty") ? "empty" : "ready",
+		0,
+		around(new Date()),
+	);
 	for (const name of Object.keys(
 		desktopEvents,
 	) as (keyof typeof desktopEvents)[])
@@ -75,7 +79,7 @@ async function start() {
 		describe: {
 			"connect.approve": asks("Let this AI in?", "Approve"),
 			"memories.forget": asks("Forget this memory?", "Forget"),
-			"sources.importFile": asks("Import 12 chats from Claude?", "Import"),
+			"sources.importFile": asks("Import this sample archive?", "Import"),
 		},
 		confirm: windows.confirm,
 	});

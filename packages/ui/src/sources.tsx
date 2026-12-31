@@ -76,6 +76,10 @@ export function Sources({
 				<h2 id="syncs" className="label px-0! pt-0!">
 					Syncs by itself
 				</h2>
+				<p className="caption mb-2">
+					Enabled sources check for changes while Scrubjay runs. Use Sync now
+					when you want to check immediately.
+				</p>
 				{synced.length === 0 && <Notice>No sources yet.</Notice>}
 				<ul className="-mx-3.5">
 					{synced.map((source) => (
@@ -96,6 +100,10 @@ export function Sources({
 				<h2 id="imports" className="label px-0!">
 					Imported by you
 				</h2>
+				<p className="caption mb-2">
+					Use an export to bring your history when setting up Scrubjay or
+					switching chat apps.
+				</p>
 				<ul className="-mx-3.5">
 					{EXPORTS.map((kind) => {
 						const stats = byKind.get(kind);

@@ -43,6 +43,7 @@ function handlers(
 ): Handlers {
 	const data = prepare(sample);
 	const records = empty ? [] : timeline(data, rows);
+	const archive = data.records.filter((record) => record.source === "claude");
 	const memories = empty ? [] : structuredClone(data.memories);
 	const notes = empty ? [] : structuredClone(data.notes);
 	const find = (id: string) => {
@@ -138,7 +139,7 @@ function handlers(
 				id: "preview_1",
 				kind: "claude",
 				zips: 1,
-				chats: 12,
+				chats: archive.length,
 				...prepare({
 					from: "2025-11-02T10:00:00Z",
 					to: "2026-03-05T16:00:00Z",
@@ -150,17 +151,24 @@ function handlers(
 			},
 		}),
 		"sources.cancelImport": () => ({}),
-		"sources.importFile": () => ({
-			report: {
-				read: 12,
-				added: 3,
-				updated: 1,
-				unchanged: 8,
-				failed: 0,
-				notes: 0,
-				unknown: {},
-			},
-		}),
+		"sources.importFile": () => {
+			const newRecords = archive.filter(
+				(item) => !records.some((record) => record.id === item.id),
+			);
+			records.push(...newRecords);
+			emit("data.changed", {});
+			return {
+				report: {
+					read: archive.length,
+					added: newRecords.length,
+					updated: 0,
+					unchanged: archive.length - newRecords.length,
+					failed: 0,
+					notes: 0,
+					unknown: {},
+				},
+			};
+		},
 		"connect.info": () => ({ serverUrl: "https://project.example/mcp" }),
 		"connect.list": () => ({ requests, clients }),
 		"connect.approve": ({ requestId }) => decide(requestId),
@@ -350,7 +358,6 @@ function handlers(
 			nextCursor: null,
 		}),
 		"activity.list": ({ cursor, project, source: from }) => {
-			if (empty) return { entries: [], nextCursor: null };
 			const at = (time: string) => prepare({ at: time }).at;
 			const inProject = (id: string | null | undefined) =>
 				!project || id === project;
@@ -434,6 +441,14 @@ function handlers(
 					passage: "",
 					url: null,
 				})),
+				...notes.map((note) => ({
+					id: note.id,
+					type: "note" as const,
+					title: note.title,
+					date: note.updated_at,
+					passage: note.body.slice(0, 200),
+					url: null,
+				})),
 				...records.map((r) => ({
 					id: r.id,
 					type: r.kind,
@@ -443,7 +458,9 @@ function handlers(
 					url: r.url,
 				})),
 			]
-				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+				.filter((r) =>
+					`${r.title} ${r.passage}`.toLowerCase().includes(query.toLowerCase()),
+				)
 				.slice(0, limit),
 		}),
 	};

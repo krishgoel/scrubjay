@@ -74,12 +74,14 @@ export function Activity({
 	source,
 	now,
 	onOpen,
+	onNewNote,
 }: {
 	project?: ProjectId | undefined;
 	source?: SourceKind | undefined;
 	client: Client;
 	now: Date;
 	onOpen: (route: Route) => void;
+	onNewNote: () => void;
 }) {
 	const load = useCallback(
 		async (client: Client, cursor: string | undefined) => {
@@ -117,6 +119,32 @@ export function Activity({
 			</ListNotice>
 		);
 	if (!pages.items || hollow) return <ListNotice>Loading…</ListNotice>;
+	if (pages.items.length === 0 && !project && !source && !pages.failed)
+		return (
+			<section className="page-gutter pt-8" aria-labelledby="first-items">
+				<div className="column px-3">
+					<h2 id="first-items" className="font-semibold">
+						Bring in your first conversation
+					</h2>
+					<p className="mt-2 text-secondary">
+						Sync a source from your Mac or import a chat archive. Once an item
+						appears here, use Search to find a phrase you remember.
+					</p>
+					<div className="mt-4 flex flex-wrap gap-2">
+						<button
+							type="button"
+							className="button button-primary"
+							onClick={() => onOpen({ view: "sources" })}
+						>
+							Open sources
+						</button>
+						<button type="button" className="button" onClick={onNewNote}>
+							Write a note
+						</button>
+					</div>
+				</div>
+			</section>
+		);
 	if (pages.items.length === 0)
 		return (
 			<ListNotice>

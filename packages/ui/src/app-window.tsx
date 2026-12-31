@@ -199,17 +199,16 @@ export function AppWindow({
 	};
 	// The menu bar's Search… and New Note.
 	const [asked, setAsked] = useState(0);
+	const note = () => {
+		start("note");
+		// A fresh form takes the keys, wherever it was opened from.
+		setAsked((times) => times + 1);
+		open({ view: "memory" });
+		opener.current = null;
+	};
 	useEffect(() => {
 		const find = () => {
 			if (!asking) setSearching(true);
-		};
-		const note = () => {
-			start("note");
-			// A fresh form takes the keys, wherever they were.
-			setAsked((times) => times + 1);
-			open({ view: "memory" });
-			// Not back to the row an open page came from.
-			opener.current = null;
 		};
 		window.addEventListener("scrubjay:search", find);
 		window.addEventListener("scrubjay:new-note", note);
@@ -472,6 +471,7 @@ export function AppWindow({
 								source={source}
 								now={now}
 								onOpen={open}
+								onNewNote={note}
 							/>
 						) : (
 							<Timeline
