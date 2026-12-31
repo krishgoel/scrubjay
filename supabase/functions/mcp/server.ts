@@ -3,6 +3,11 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
 import {
+	connectorDescription,
+	connectorIcon,
+	connectorName,
+} from "../../../packages/core/src/connector.ts";
+import {
 	serverInstructions,
 	type ToolName,
 	tools,
@@ -227,7 +232,19 @@ export function createHandler(config: Config) {
 					? params.protocolVersion
 					: PROTOCOLS[0],
 				capabilities: { tools: {} },
-				serverInfo: { name: "scrubjay", version: "1.0.0" },
+				serverInfo: {
+					name: "scrubjay",
+					version: "1.0.0",
+					title: connectorName,
+					description: connectorDescription,
+					icons: [
+						{
+							src: connectorIcon,
+							sizes: ["32x32"],
+							mimeType: "image/png",
+						},
+					],
+				},
 				instructions: serverInstructions,
 			});
 		if (method === "ping") return reply({});
