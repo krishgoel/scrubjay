@@ -56,7 +56,9 @@ Changes to access rules, login, tokens, MCP, file parsing, the app's process bou
 |---|---|
 | start a task or scope work | .claude/skills/kickoff/SKILL.md |
 | add a file, a contract or a process boundary | ARCHITECTURE.md |
-| set up or change a hosted Supabase project | supabase/README.md |
+| install the app or import a first source | docs/getting-started.md |
+| build or package the app | docs/development.md |
+| set up or change a self-hosted Supabase project | supabase/README.md |
 | write, change or review a test, or fix a bug | .claude/skills/writing-tests/SKILL.md |
 | verify, describe or open a PR | .claude/skills/ship-pr/SKILL.md |
 | run the PR review loop or address PR comments | .claude/skills/pr-review-loop/SKILL.md |
