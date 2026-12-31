@@ -12,6 +12,7 @@ bun run build
 bun run format
 bun run --filter @scrubjay/desktop start   # build and open the app
 bun run demo      # the app on invented data; quit from its menu bar icon
+bun run demo --empty  # start with an empty library to walk through onboarding
 bun run --filter @scrubjay/desktop smoke   # check the built app, needs a Mac
 bunx supabase start   # local database, needs Docker
 bunx supabase test db

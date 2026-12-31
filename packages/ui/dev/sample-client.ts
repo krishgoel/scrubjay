@@ -43,7 +43,9 @@ function handlers(
 ): Handlers {
 	const data = prepare(sample);
 	const records = empty ? [] : timeline(data, rows);
-	const archive = data.records.filter((record) => record.source === "claude");
+	const archive = data.records.filter(
+		(record) => record.source === "claude" && record.origin !== "routine",
+	);
 	const memories = empty ? [] : structuredClone(data.memories);
 	const notes = empty ? [] : structuredClone(data.notes);
 	const find = (id: string) => {
@@ -156,6 +158,16 @@ function handlers(
 				(item) => !records.some((record) => record.id === item.id),
 			);
 			records.push(...newRecords);
+			if (
+				newRecords.length &&
+				!sources.some((source) => source.kind === "claude")
+			)
+				sources.push({
+					kind: "claude",
+					paused: true,
+					lastError: null,
+					lastSyncedAt: null,
+				});
 			emit("data.changed", {});
 			return {
 				report: {
@@ -339,7 +351,13 @@ function handlers(
 			if (!old) throw new Error("No such version");
 			return change(id, { statement: old.statement, status: old.status });
 		},
-		"projects.list": () => ({ projects: empty ? [] : data.projects }),
+		"projects.list": () => ({
+			projects: empty
+				? data.projects.filter((project) =>
+						records.some((record) => record.project_id === project.id),
+					)
+				: data.projects,
+		}),
 		"notes.list": ({ kind }) => ({
 			notes: notes
 				// As the app does: with no kind, only the notes that stand alone.
@@ -382,7 +400,7 @@ function handlers(
 						at: started_at,
 						...{ id, kind, title, source, started_at, ended_at },
 					})),
-				...changed.flatMap(({ i, what, by, when }) => {
+				...(empty ? [] : changed).flatMap(({ i, what, by, when }) => {
 					const memory = memories[i];
 					if (!memory || !inProject(memory.project_id)) return [];
 					const { id, statement } = memory;
