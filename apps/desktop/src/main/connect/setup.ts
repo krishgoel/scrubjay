@@ -1,8 +1,13 @@
 // How to connect each AI, as data for the window. Vendors move their menus: check the pages in `docs` again
 // before changing a step, and update the date.
-import { chatgptSetup } from "@scrubjay/core";
+import {
+	chatgptSetup,
+	connectorDescription,
+	connectorName,
+} from "@scrubjay/core";
 import { ROUTINE_PROMPT } from "./routine.ts";
 
+// Default date for guides without a newer verification date.
 export const CHECKED_ON = "2026-12-24";
 
 export const TEST_PROMPT =
@@ -13,6 +18,7 @@ export type Step = { text: string; copy?: string };
 export type SetupGuide = {
 	id: "claude_code" | "codex" | "claude" | "chatgpt" | "grok";
 	name: string;
+	checkedOn?: string;
 	/** Which plans can do this, as the vendor states it. */
 	plans: string;
 	connect: Step[];
@@ -107,9 +113,13 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "chatgpt",
 		name: "ChatGPT",
+		checkedOn: chatgptSetup.checkedOn,
 		plans: chatgptSetup.unavailable,
 		connect: [
-			{ text: chatgptSetup.start, copy: serverUrl },
+			{ text: chatgptSetup.start },
+			{ text: "Name", copy: connectorName },
+			{ text: "Description", copy: connectorDescription },
+			{ text: "Server URL", copy: serverUrl },
 			{ text: chatgptSetup.approve },
 		],
 		routine: null,

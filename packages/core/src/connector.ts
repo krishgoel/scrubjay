@@ -2,8 +2,9 @@ export const connectorName = "Scrubjay";
 export const connectorDescription =
 	"Search your Scrubjay meetings, AI conversations, and notes. Save useful context back to your library.";
 
-// ChatGPT setup was verified against OpenAI’s custom MCP guide on 2026-12-31.
+// ChatGPT setup, as documented in OpenAI’s custom MCP guide.
 export const chatgptSetup = {
+	checkedOn: "2026-12-31",
 	url: "https://chatgpt.com/plugins",
 	docs: "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt",
 	start:
