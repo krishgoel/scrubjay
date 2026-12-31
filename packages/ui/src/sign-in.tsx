@@ -90,7 +90,7 @@ export function SignInAction({
 }) {
 	return (
 		<>
-			<div className="flex h-10 items-center gap-2">
+			<div className="flex min-h-11 items-center justify-center gap-2">
 				<span role="status" className="text-secondary empty:sr-only">
 					{state === "waiting" && "Waiting for your browser…"}
 				</span>
@@ -106,7 +106,7 @@ export function SignInAction({
 					<button
 						type="button"
 						data-oai-siwc-button={google ? undefined : true}
-						className="flex h-10 items-center gap-2 rounded-lg bg-black px-4 text-[14px] text-white dark:bg-white dark:text-black"
+						className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-foreground px-4 text-sm font-medium text-on-foreground transition-opacity hover:opacity-90"
 						onClick={onSignIn}
 					>
 						{!google && <ChatGPTLogo />}
@@ -128,7 +128,7 @@ export function SignInAction({
 }
 
 /** Shown while signed out. The app swaps it for the window on `auth.changed`. */
-export function SignIn({ client }: { client: Client }) {
+export function SignIn({ client, icon }: { client: Client; icon?: string }) {
 	const [state, setState] = useState<State>("idle");
 	const server = useLoad(client, loadServer);
 	const change = useAction();
@@ -146,15 +146,18 @@ export function SignIn({ client }: { client: Client }) {
 		);
 	};
 	return (
-		<main className="flex h-screen flex-col">
+		<main className="flex h-screen flex-col bg-[light-dark(#f7f8f5,#202322)]">
 			{/* The title bar is hidden, so this strip moves the window. */}
 			<div className="drag h-[52px] shrink-0" />
 			<div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 pb-[52px]">
 				<div className="flex w-full max-w-[320px] flex-col">
-					<h1 className="title">Scrubjay</h1>
-					<p className="pt-1 pb-6 text-secondary">
-						Your meetings and AI chats, in one place you own.
-					</p>
+					<header className="mb-6 text-center">
+						{icon && <img className="mx-auto mb-3 size-14" src={icon} alt="" />}
+						<h1 className="text-3xl font-semibold tracking-tight">Scrubjay</h1>
+						<p className="mx-auto mt-2 max-w-[24ch] text-sm leading-5 text-secondary">
+							Your meetings, AI chats, and notes in one place.
+						</p>
+					</header>
 					{server.failed ? (
 						<button type="button" className="button" onClick={server.retry}>
 							Couldn’t check sign-in. Try again
@@ -180,7 +183,7 @@ export function SignIn({ client }: { client: Client }) {
 							{server.data?.google && state !== "waiting" && (
 								<button
 									type="button"
-									className="button button-ghost self-start"
+									className="button button-ghost mt-2 w-full justify-center"
 									onClick={() => signIn("openai")}
 								>
 									Sign in to an existing ChatGPT account

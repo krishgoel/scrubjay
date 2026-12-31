@@ -1,6 +1,7 @@
 import { AppWindow, type Route, SignIn } from "@scrubjay/ui";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import appIcon from "../../resources/icon.png";
 import { onRouteAsked } from "./route.ts";
 import "./styles.css";
 
@@ -32,7 +33,7 @@ function Window() {
 function App() {
 	const signedIn = useSignedIn();
 	if (signedIn === undefined) return null;
-	if (signedIn === false) return <SignIn client={client} />;
+	if (signedIn === false) return <SignIn client={client} icon={appIcon} />;
 	return <Window />;
 }
 
