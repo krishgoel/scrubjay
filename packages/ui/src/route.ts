@@ -10,7 +10,6 @@ export type Route =
 	| {
 			view: "memory" | "sources" | "connected" | "settings";
 	  }
-	| { view: "project"; id: ProjectId }
 	| { view: "record"; id: RecordId }
 	| { view: "note"; id: NoteId }
 	| { view: "memory"; id: MemoryId };

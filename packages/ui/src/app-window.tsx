@@ -23,7 +23,6 @@ const SECTIONS = [
 	"today",
 	"meetings",
 	"conversations",
-	"project",
 	"memory",
 	"sources",
 	"connected",
@@ -97,17 +96,12 @@ export function AppWindow({
 	}
 	const projects = useLoad(client, loadProjects);
 	const proposed = useLoad(client, loadProposed).data;
-	// What Activity is narrowed to. A project's own route is all of its activity.
+	// What Activity is narrowed to.
 	const kind =
 		list.view === "meetings" || list.view === "conversations"
 			? list.view
 			: "today";
-	const project =
-		list.view === "project"
-			? list.id
-			: "project" in list
-				? list.project
-				: undefined;
+	const project = "project" in list ? list.project : undefined;
 	const title = TITLES[list.view] ?? "Activity";
 	const [memoryFilter, setMemoryFilter] = useState<Filter>("All");
 	const [source, setSource] = useState<SourceKind>();
