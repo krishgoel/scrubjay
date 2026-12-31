@@ -2,6 +2,18 @@ export const connectorName = "Scrubjay";
 export const connectorDescription =
 	"Search your Scrubjay meetings, AI conversations, and notes. Save useful context back to your library.";
 
+// ChatGPT setup was verified against OpenAI’s custom MCP guide on 2026-12-31.
+export const chatgptSetup = {
+	url: "https://chatgpt.com/plugins",
+	docs: "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt",
+	start:
+		"In ChatGPT on the web, open Plugins, choose Add custom MCP server, and paste these details.",
+	approve:
+		"Choose OAuth, create the plugin, and install it. Approve the request in Scrubjay.",
+	unavailable:
+		"If you don’t see Add custom MCP server, check whether your plan supports it or ask your workspace admin.",
+} as const;
+
 // Scrubjay app icon, resized to 32 × 32 for MCP clients.
 export const connectorIcon =
 	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAERlWE" +

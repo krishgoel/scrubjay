@@ -1,4 +1,8 @@
-import { connectorDescription, connectorName } from "@scrubjay/core";
+import {
+	chatgptSetup,
+	connectorDescription,
+	connectorName,
+} from "@scrubjay/core";
 import { useState } from "react";
 import type { ConnectRequest } from "./approval.tsx";
 import { visible } from "./approval.tsx";
@@ -36,11 +40,17 @@ export function ConnectedAI({
 	const copy = useAction();
 	const [disconnected, setDisconnected] = useState(false);
 	const [copied, setCopied] = useState<string>();
+	const [manualCopy, setManualCopy] = useState<string>();
 	const copyField = (label: string, value: string) =>
 		copy.run(async () => {
 			setCopied(undefined);
-			copyText(value);
-			setCopied(label);
+			setManualCopy(undefined);
+			try {
+				copyText(value);
+				setCopied(label);
+			} catch {
+				setManualCopy(value);
+			}
 		});
 	const copyButton = (label: string, value: string, text = "Copy") => (
 		<button
@@ -67,9 +77,7 @@ export function ConnectedAI({
 				</summary>
 				<div className="px-3 pb-3">
 					<p className="caption">
-						In ChatGPT on the web, open Plugins, choose Add custom MCP server,
-						and paste these details. Choose OAuth, create the plugin, and
-						install it. Approve the request in Scrubjay.
+						{chatgptSetup.start} {chatgptSetup.approve}
 					</p>
 					<dl className="mt-2">
 						{(
@@ -91,7 +99,7 @@ export function ConnectedAI({
 					<div className="flex flex-wrap gap-1">
 						<a
 							className="button"
-							href="https://chatgpt.com/plugins"
+							href={chatgptSetup.url}
 							target="_blank"
 							rel="noreferrer"
 						>
@@ -107,10 +115,7 @@ export function ConnectedAI({
 					<div aria-live="polite" className="caption">
 						{copied && copied !== "Server address" && `${copied} copied.`}
 					</div>
-					<p className="caption pt-2">
-						If you don’t see Add custom MCP server, check whether your plan
-						supports it or ask your workspace admin.
-					</p>
+					<p className="caption pt-2">{chatgptSetup.unavailable}</p>
 				</div>
 			</details>
 			<p className="caption">Server address for other AI apps</p>
@@ -123,10 +128,15 @@ export function ConnectedAI({
 			<div aria-live="polite" className="caption">
 				{copied === "Server address" && "Server address copied."}
 			</div>
-			{copy.failed && (
-				<p role="alert" className="pb-3 text-danger-text">
-					Couldn’t copy. Select the text and copy it yourself.
-				</p>
+			{manualCopy && (
+				<div role="alert" className="pb-3">
+					<p className="text-danger-text">
+						Couldn’t copy. Select the text below.
+					</p>
+					<p className="selectable break-words whitespace-pre-wrap">
+						{manualCopy}
+					</p>
+				</div>
 			)}
 			{action.failed && (
 				<p role="alert" className="text-danger-text">

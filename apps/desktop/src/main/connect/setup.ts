@@ -1,5 +1,6 @@
 // How to connect each AI, as data for the window. Vendors move their menus: check the pages in `docs` again
 // before changing a step, and update the date.
+import { chatgptSetup } from "@scrubjay/core";
 import { ROUTINE_PROMPT } from "./routine.ts";
 
 export const CHECKED_ON = "2026-12-24";
@@ -106,19 +107,13 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "chatgpt",
 		name: "ChatGPT",
-		plans:
-			"OpenAI lists custom servers for Business, Enterprise and Edu workspaces only, on the web. Plus and Pro may not allow it, and an admin may have to add it.",
+		plans: chatgptSetup.unavailable,
 		connect: [
-			{ text: "Open Plugins, click the plus, then Add custom MCP server." },
-			{ text: "Name it Scrubjay and paste the address.", copy: serverUrl },
-			{
-				text: "Choose OAuth, accept the warning, create the plugin and install it.",
-			},
+			{ text: chatgptSetup.start, copy: serverUrl },
+			{ text: chatgptSetup.approve },
 		],
 		routine: null,
-		docs: [
-			"https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt",
-		],
+		docs: [chatgptSetup.docs],
 	},
 	{
 		id: "grok",
