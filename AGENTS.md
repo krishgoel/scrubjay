@@ -23,7 +23,7 @@ bunx supabase test db
 | Path | Owns |
 | --- | --- |
 | `apps/desktop` | menu bar, window, collectors, login, routine |
-| `packages/core` | schemas and tool contracts |
+| `packages/core` | schemas, tool contracts and shared connector metadata |
 | `packages/sources` | per-source format, schema, fixtures and parser |
 | `packages/ui` | screens |
 | `supabase` | migrations, access rules, tests, MCP function |
