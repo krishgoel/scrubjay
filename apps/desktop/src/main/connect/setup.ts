@@ -1,5 +1,5 @@
 // How to connect each AI, as data for the window. Vendors move their menus: check the pages in `docs` again
-// before changing a step, and update the date.
+// before changing a step, and update the date for that guide.
 import {
 	chatgptSetup,
 	connectorDescription,
@@ -8,7 +8,7 @@ import {
 import { ROUTINE_PROMPT } from "./routine.ts";
 
 // Default date for guides without a newer verification date.
-export const CHECKED_ON = "2026-12-24";
+const DEFAULT_GUIDE_DATE = "2026-12-24";
 
 export const TEST_PROMPT =
 	"Call Scrubjay's get_context, then tell me what it says about me.";
@@ -18,7 +18,7 @@ export type Step = { text: string; copy?: string };
 export type SetupGuide = {
 	id: "claude_code" | "codex" | "claude" | "chatgpt" | "grok";
 	name: string;
-	checkedOn?: string;
+	checkedOn: string;
 	/** Which plans can do this, as the vendor states it. */
 	plans: string;
 	connect: Step[];
@@ -34,6 +34,7 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "claude_code",
 		name: "Claude Code",
+		checkedOn: DEFAULT_GUIDE_DATE,
 		plans: "Anthropic states no plan limit for adding a server.",
 		connect: [
 			{
@@ -62,6 +63,7 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "codex",
 		name: "Codex",
+		checkedOn: DEFAULT_GUIDE_DATE,
 		plans: "OpenAI states no plan limit. A workspace admin can restrict tools.",
 		connect: [
 			{
@@ -87,6 +89,7 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "claude",
 		name: "Claude",
+		checkedOn: DEFAULT_GUIDE_DATE,
 		plans:
 			"All plans. Free allows one custom connector. On Team and Enterprise an owner adds it first.",
 		connect: [
@@ -128,6 +131,7 @@ export const setupGuides = (serverUrl: string): SetupGuide[] => [
 	{
 		id: "grok",
 		name: "Grok",
+		checkedOn: DEFAULT_GUIDE_DATE,
 		plans:
 			"xAI says connectors are open to all users. On Business and Enterprise an admin adds it first.",
 		connect: [
