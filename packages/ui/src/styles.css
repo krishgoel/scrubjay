@@ -278,6 +278,10 @@ body {
 		background: var(--surface);
 	}
 
+	.settings-column .grouped {
+		margin-inline: 0;
+	}
+
 	.plain .grouped {
 		background: none;
 	}
