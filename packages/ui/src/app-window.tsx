@@ -322,16 +322,17 @@ export function AppWindow({
 					>
 						<h1 className="sr-only">{title}</h1>
 						{list.view === "settings" ? (
-							<div className="page-gutter shrink-0 overflow-hidden">
-								<div className="column px-3">
+							<div className="settings-gutter shrink-0 overflow-hidden">
+								<div className="settings-column relative flex h-11 items-center">
 									<button
 										type="button"
-										className="button button-ghost -ml-7 pl-1.5"
+										className="button button-ghost icon-button absolute right-full"
+										aria-label="Back from Settings"
 										onClick={leaveSettings}
 									>
 										<BackIcon />
-										Settings
 									</button>
+									<span className="font-semibold">Settings</span>
 								</div>
 							</div>
 						) : (
@@ -425,8 +426,8 @@ export function AppWindow({
 							</div>
 						)}
 						{list.view === "settings" ? (
-							<div className="page-gutter min-h-0 flex-1 overflow-y-auto pt-4 pb-8">
-								<div className="column px-3">
+							<div className="settings-gutter min-h-0 flex-1 overflow-y-auto pt-3 pb-8">
+								<div className="settings-column">
 									<SettingsPage
 										client={client}
 										now={now}

@@ -401,7 +401,7 @@ function handlers(
 						...{ id, kind, title, source, started_at, ended_at },
 					})),
 				...(empty ? [] : changed).flatMap(({ i, what, by, when }) => {
-					const memory = memories[i];
+					const memory = memories.find(({ id }) => id === data.memories[i]?.id);
 					if (!memory || !inProject(memory.project_id)) return [];
 					const { id, statement } = memory;
 					const time = at(`2026-03-${when}:00Z`);
@@ -409,6 +409,20 @@ function handlers(
 						{ type: "memory" as const, at: time, id, statement, what, by },
 					];
 				}),
+				...memories
+					.filter(
+						(memory) =>
+							!data.memories.some(({ id }) => id === memory.id) &&
+							inProject(memory.project_id),
+					)
+					.map((m) => ({
+						type: "memory" as const,
+						id: m.id,
+						statement: m.statement,
+						at: m.updated_at,
+						what: "added" as const,
+						by: "owner",
+					})),
 				...written.flatMap(({ note, by }) => {
 					if (!note) return [];
 					const record = records.find((record) => record.id === note.record_id);

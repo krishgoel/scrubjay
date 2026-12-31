@@ -38,7 +38,7 @@ export function ConnectedAI({
 	return (
 		<>
 			<p className="caption">Add this address to an AI to connect it:</p>
-			<div className="grouped list-row mt-2 mb-4">
+			<div className="grouped list-row mt-2 mb-2">
 				<code className="selectable min-w-0 flex-1 break-all">
 					{data.serverUrl}
 				</code>
@@ -67,7 +67,7 @@ export function ConnectedAI({
 				</p>
 			)}
 			{data.requests.length + data.clients.length === 0 && (
-				<Notice>No AI is connected yet.</Notice>
+				<p className="caption pt-1">No AI is connected yet.</p>
 			)}
 			<ul
 				className={data.requests.length + data.clients.length ? "grouped" : ""}
