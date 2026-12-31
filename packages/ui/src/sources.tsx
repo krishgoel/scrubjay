@@ -2,7 +2,7 @@ import type { DesktopOutput, SourceKind } from "@scrubjay/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Client, useLoad } from "./client.ts";
 import { ago, SOURCE_NAMES } from "./format.ts";
-import { ImportIcon, SyncIcon } from "./icons.tsx";
+import { SyncIcon } from "./icons.tsx";
 import { EXPORTS, ImportExport, type useImport } from "./import.tsx";
 import { Menu, Notice } from "./parts.tsx";
 import { useAction } from "./use-action.ts";
@@ -76,33 +76,43 @@ export function Sources({
 				<h2 id="syncs" className="label px-0! pt-0!">
 					Syncs by itself
 				</h2>
-				{synced.length === 0 && <Notice>No sources yet.</Notice>}
-				<ul className="-mx-3.5">
-					{synced.map((source) => (
-						<SourceRow
-							key={source.kind}
-							client={client}
-							source={source}
-							read={reading[source.kind]}
-							newToday={
-								currentDay ? (byKind.get(source.kind)?.newToday ?? 0) : 0
-							}
-							now={now}
-						/>
-					))}
-				</ul>
+				{synced.length === 0 ? (
+					<p className="caption">No local sources available yet.</p>
+				) : (
+					<>
+						<p className="caption mb-2">
+							Enabled sources sync while Scrubjay runs.
+						</p>
+						<ul className="grouped divide-y divide-line">
+							{synced.map((source) => (
+								<SourceRow
+									key={source.kind}
+									client={client}
+									source={source}
+									read={reading[source.kind]}
+									newToday={
+										currentDay ? (byKind.get(source.kind)?.newToday ?? 0) : 0
+									}
+									now={now}
+								/>
+							))}
+						</ul>
+					</>
+				)}
 			</section>
 			<section aria-labelledby="imports">
-				<h2 id="imports" className="label px-0!">
+				<h2 id="imports" className="label px-0! pt-0!">
 					Imported by you
 				</h2>
-				<ul className="-mx-3.5">
+				<p className="caption mb-2">
+					Use an export to bring your history when setting up Scrubjay or
+					switching chat apps.
+				</p>
+				<ul className="grouped divide-y divide-line">
 					{EXPORTS.map((kind) => {
 						const stats = byKind.get(kind);
 						return (
 							<li key={kind} className="list-row">
-								{/* Where the others have their dot, so the names line up. */}
-								<span aria-hidden="true" className="size-1.5 shrink-0" />
 								<span className="min-w-0 flex-1">
 									{SOURCE_NAMES[kind]}
 									<span className="block text-[12px] text-secondary">
@@ -125,15 +135,14 @@ export function Sources({
 								</span>
 								<button
 									type="button"
-									className="button button-ghost icon-button"
+									className="button button-ghost"
 									aria-label={`Import a ${SOURCE_NAMES[kind]} export`}
 									title="Choose the ZIPs to import"
 									disabled={taken}
 									onClick={importing.choose}
 								>
-									<ImportIcon />
+									Import
 								</button>
-								<span aria-hidden="true" className="w-7" />
 							</li>
 						);
 					})}

@@ -164,6 +164,16 @@ body {
 	max-width: 712px;
 }
 
+@utility settings-gutter {
+	padding-inline: --spacing(10);
+	scrollbar-gutter: stable both-edges;
+}
+
+@utility settings-column {
+	max-width: 600px;
+	margin-inline: auto;
+}
+
 @layer components {
 	.panel {
 		background: var(--panel);
@@ -266,6 +276,10 @@ body {
 		margin-inline: -0.875rem;
 		border-radius: 0.6rem;
 		background: var(--surface);
+	}
+
+	.settings-column .grouped {
+		margin-inline: 0;
 	}
 
 	.plain .grouped {

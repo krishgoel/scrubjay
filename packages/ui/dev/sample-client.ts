@@ -43,6 +43,9 @@ function handlers(
 ): Handlers {
 	const data = prepare(sample);
 	const records = empty ? [] : timeline(data, rows);
+	const archive = data.records.filter(
+		(record) => record.source === "claude" && record.origin !== "routine",
+	);
 	const memories = empty ? [] : structuredClone(data.memories);
 	const notes = empty ? [] : structuredClone(data.notes);
 	const find = (id: string) => {
@@ -138,7 +141,7 @@ function handlers(
 				id: "preview_1",
 				kind: "claude",
 				zips: 1,
-				chats: 12,
+				chats: archive.length,
 				...prepare({
 					from: "2025-11-02T10:00:00Z",
 					to: "2026-03-05T16:00:00Z",
@@ -150,17 +153,34 @@ function handlers(
 			},
 		}),
 		"sources.cancelImport": () => ({}),
-		"sources.importFile": () => ({
-			report: {
-				read: 12,
-				added: 3,
-				updated: 1,
-				unchanged: 8,
-				failed: 0,
-				notes: 0,
-				unknown: {},
-			},
-		}),
+		"sources.importFile": () => {
+			const newRecords = archive.filter(
+				(item) => !records.some((record) => record.id === item.id),
+			);
+			records.push(...newRecords);
+			if (
+				newRecords.length &&
+				!sources.some((source) => source.kind === "claude")
+			)
+				sources.push({
+					kind: "claude",
+					paused: true,
+					lastError: null,
+					lastSyncedAt: null,
+				});
+			emit("data.changed", {});
+			return {
+				report: {
+					read: archive.length,
+					added: newRecords.length,
+					updated: 0,
+					unchanged: archive.length - newRecords.length,
+					failed: 0,
+					notes: 0,
+					unknown: {},
+				},
+			};
+		},
 		"connect.info": () => ({ serverUrl: "https://project.example/mcp" }),
 		"connect.list": () => ({ requests, clients }),
 		"connect.approve": ({ requestId }) => decide(requestId),
@@ -331,7 +351,13 @@ function handlers(
 			if (!old) throw new Error("No such version");
 			return change(id, { statement: old.statement, status: old.status });
 		},
-		"projects.list": () => ({ projects: empty ? [] : data.projects }),
+		"projects.list": () => ({
+			projects: empty
+				? data.projects.filter((project) =>
+						records.some((record) => record.project_id === project.id),
+					)
+				: data.projects,
+		}),
 		"notes.list": ({ kind }) => ({
 			notes: notes
 				// As the app does: with no kind, only the notes that stand alone.
@@ -350,7 +376,6 @@ function handlers(
 			nextCursor: null,
 		}),
 		"activity.list": ({ cursor, project, source: from }) => {
-			if (empty) return { entries: [], nextCursor: null };
 			const at = (time: string) => prepare({ at: time }).at;
 			const inProject = (id: string | null | undefined) =>
 				!project || id === project;
@@ -375,8 +400,8 @@ function handlers(
 						at: started_at,
 						...{ id, kind, title, source, started_at, ended_at },
 					})),
-				...changed.flatMap(({ i, what, by, when }) => {
-					const memory = memories[i];
+				...(empty ? [] : changed).flatMap(({ i, what, by, when }) => {
+					const memory = memories.find(({ id }) => id === data.memories[i]?.id);
 					if (!memory || !inProject(memory.project_id)) return [];
 					const { id, statement } = memory;
 					const time = at(`2026-03-${when}:00Z`);
@@ -384,6 +409,20 @@ function handlers(
 						{ type: "memory" as const, at: time, id, statement, what, by },
 					];
 				}),
+				...memories
+					.filter(
+						(memory) =>
+							!data.memories.some(({ id }) => id === memory.id) &&
+							inProject(memory.project_id),
+					)
+					.map((m) => ({
+						type: "memory" as const,
+						id: m.id,
+						statement: m.statement,
+						at: m.updated_at,
+						what: "added" as const,
+						by: "owner",
+					})),
 				...written.flatMap(({ note, by }) => {
 					if (!note) return [];
 					const record = records.find((record) => record.id === note.record_id);
@@ -434,6 +473,14 @@ function handlers(
 					passage: "",
 					url: null,
 				})),
+				...notes.map((note) => ({
+					id: note.id,
+					type: "note" as const,
+					title: note.title,
+					date: note.updated_at,
+					passage: note.body.slice(0, 200),
+					url: null,
+				})),
 				...records.map((r) => ({
 					id: r.id,
 					type: r.kind,
@@ -443,7 +490,9 @@ function handlers(
 					url: r.url,
 				})),
 			]
-				.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+				.filter((r) =>
+					`${r.title} ${r.passage}`.toLowerCase().includes(query.toLowerCase()),
+				)
 				.slice(0, limit),
 		}),
 	};

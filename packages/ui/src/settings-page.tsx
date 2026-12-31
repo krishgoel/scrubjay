@@ -28,8 +28,7 @@ export function SettingsPage({
 	// Asked for again while here, and again once the rows above have arrived.
 	useEffect(toAis, [toAis]);
 	return (
-		// Rows stand on the page itself, not in cards.
-		<div className="plain">
+		<div className="flex flex-col gap-6">
 			<Sources
 				client={client}
 				now={now}
@@ -37,13 +36,13 @@ export function SettingsPage({
 				onSettled={toAis}
 			/>
 			<section ref={ais} aria-labelledby="connected-ais">
-				<h2 id="connected-ais" className="label px-0!">
+				<h2 id="connected-ais" className="label px-0! pt-0! mb-1">
 					Connected AIs
 				</h2>
 				<ConnectedAI client={client} now={now} onReview={onReview} />
 			</section>
 			<section aria-labelledby="general">
-				<h2 id="general" className="label px-0!">
+				<h2 id="general" className="label px-0! pt-0! mb-1">
 					General
 				</h2>
 				<Settings client={client} />
