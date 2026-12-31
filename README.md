@@ -1,38 +1,15 @@
-<img src="apps/desktop/resources/icon.png" width="96" alt="">
+<img src="apps/desktop/resources/icon.png" width="88" alt="">
 
 # Scrubjay
 
-A Mac menu bar app and a Supabase project that keep your meetings and AI conversations in a place you own, searchable, and readable and writable by any AI over MCP.
+Search your meetings, AI conversations, and notes from the Mac menu bar. Keep a library you can browse yourself and let AI apps read or contribute through connections you approve.
 
-**Status:** early. You need your own Supabase project ([how to set one up](supabase/README.md)) and a ChatGPT account to sign in with.
+[Download for Apple silicon](https://github.com/krishgoel/scrubjay/releases/latest) · [Get started](docs/getting-started.md) · [Develop](docs/development.md) · [Self-host](supabase/README.md)
 
-## Install
+- **Bring your history.** Sync supported sources from your Mac or import an archive from ChatGPT, Claude, or Grok.
+- **Find what you need.** Search transcripts, conversations, and notes in one place.
+- **Connect an AI.** Approve which apps can use your library over MCP, then disconnect them from Settings whenever you want.
 
-Scrubjay runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` from the [latest release](https://github.com/krishgoel/scrubjay/releases/latest), open it and drag Scrubjay to Applications.
+The current release uses a Supabase project you configure and a ChatGPT account for sign-in. Scrubjay requires an Apple silicon Mac with macOS 13 or later.
 
-The app isn't notarized by Apple, so macOS blocks it the first time. Open System Settings > Privacy & Security and choose Open Anyway, or run:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Scrubjay.app
-```
-
-Scrubjay lives in the menu bar. The first time, it asks for your Supabase project's address and publishable key.
-
-## Build it yourself
-
-```sh
-bun install
-bun run check
-bun run test
-bun run build
-bun run demo    # opens the app on invented data; quit from its menu bar icon
-```
-
-To build the app for your own project: copy `apps/desktop/.env.example` to `apps/desktop/.env` and fill it in, then run `bun run --filter @scrubjay/desktop package`.
-To build an app to give to others, run `bun run --filter @scrubjay/desktop package -- --public`: it makes `apps/desktop/dist/Scrubjay-<version>-arm64.dmg`, which carries no project and asks each person for their own ([supabase/README.md](supabase/README.md)).
-Quit Scrubjay if it is running, drag `apps/desktop/dist/Scrubjay.app` into Applications and open it.
-It is signed only for this Mac, so after each rebuild macOS asks for your login password to open "Scrubjay Safe Storage": choose Always Allow.
-
-## License
-
-[MIT](LICENSE)
+[MIT license](LICENSE)

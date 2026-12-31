@@ -1,4 +1,8 @@
-# Hosted setup
+# Self-host Scrubjay
+
+This guide configures a Supabase project you operate. For installing the Mac app and importing your first source, see [Get started](../docs/getting-started.md).
+
+## Configure the project
 
 Do this in order. The guards go on first, because until they exist anyone could sign up and later be joined to the owner's account by email.
 
