@@ -24,7 +24,7 @@ const watched = (kind: SourceKind): kind is Watched =>
 export function createSync({
 	home,
 	data,
-	email,
+	owner,
 	project,
 	built,
 	call,
@@ -35,7 +35,7 @@ export function createSync({
 	/** Where the app keeps its own files. */
 	data: string;
 	/** Who is signed in, or null. */
-	email: () => string | null;
+	owner: () => string | null;
 	/** The project in use, and the one the build came with. */
 	project: () => string | null;
 	built: string | null;
@@ -45,7 +45,7 @@ export function createSync({
 }) {
 	const changed = () => emit("data.changed", {});
 	const account = () => {
-		const [who, url] = [email(), project()];
+		const [who, url] = [owner(), project()];
 		return who && url ? accountKey(url, who) : undefined;
 	};
 	const engine = createEngine({
@@ -71,7 +71,7 @@ export function createSync({
 		for (const kind of WATCHED) run(kind, asked);
 	};
 	const signedIn = () => {
-		if (email() === null) throw new SignedOut();
+		if (owner() === null) throw new SignedOut();
 	};
 
 	const handlers: Handlers = {

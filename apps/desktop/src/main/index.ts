@@ -73,9 +73,11 @@ async function start() {
 		import.meta.env.MAIN_VITE_SUPABASE_URL,
 		import.meta.env.MAIN_VITE_SUPABASE_KEY,
 	);
-	const project = createProject(app.getPath("userData"), built);
+	const google = !!built && import.meta.env.MAIN_VITE_GOOGLE_SIGN_IN === "true";
+	const project = createProject(app.getPath("userData"), built, google);
 	const account = createAccount({
 		provider: OPENAI,
+		google,
 		store: createStore(app.getPath("userData"), safeStorage),
 		config: project.current,
 		builtIn: !!built,
@@ -93,7 +95,7 @@ async function start() {
 	const sync = createSync({
 		home: app.getPath("home"),
 		data: app.getPath("userData"),
-		email: () => account.state().email,
+		owner: account.localOwner,
 		project: () => project.current()?.url ?? null,
 		built: built?.url ?? null,
 		call: library.call,
@@ -108,7 +110,7 @@ async function start() {
 		send,
 		call: library.call,
 		account: () => {
-			const [who, url] = [account.state().email, project.current()?.url];
+			const [who, url] = [account.localOwner(), project.current()?.url];
 			return who && url ? accountKey(url, who) : undefined;
 		},
 		emit: (progress) => windows.emit("sync.progress", progress),
@@ -149,7 +151,7 @@ async function start() {
 		...approval.handlers,
 		...project.handlers(account),
 		"auth.state": async () => account.state(),
-		"auth.signIn": () => account.signIn(),
+		"auth.signIn": ({ provider }) => account.signIn(provider),
 		"auth.cancel": async () => {
 			account.cancel();
 			return {};

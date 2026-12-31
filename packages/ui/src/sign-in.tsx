@@ -79,10 +79,12 @@ type State = "idle" | "waiting" | { error: string };
 /** The button, or what has taken its place. Each state is as tall, so nothing moves. */
 export function SignInAction({
 	state,
+	google = false,
 	onSignIn,
 	onCancel,
 }: {
 	state: State;
+	google?: boolean;
 	onSignIn: () => void;
 	onCancel: () => void;
 }) {
@@ -103,12 +105,12 @@ export function SignInAction({
 				) : (
 					<button
 						type="button"
-						data-oai-siwc-button
+						data-oai-siwc-button={google ? undefined : true}
 						className="flex h-10 items-center gap-2 rounded-lg bg-black px-4 text-[14px] text-white dark:bg-white dark:text-black"
 						onClick={onSignIn}
 					>
-						<ChatGPTLogo />
-						Continue with ChatGPT
+						{!google && <ChatGPTLogo />}
+						{google ? "Continue with Google" : "Continue with ChatGPT"}
 					</button>
 				)}
 			</div>
@@ -132,13 +134,13 @@ export function SignIn({ client }: { client: Client }) {
 	const change = useAction();
 	// A cancelled attempt can still answer later, and must not touch the next one.
 	const attempt = useRef(0);
-	const signIn = () => {
+	const signIn = (provider?: "openai") => {
 		const mine = ++attempt.current;
 		const settle = (next: State) => {
 			if (mine === attempt.current) setState(next);
 		};
 		setState("waiting");
-		client.call("auth.signIn", {}).then(
+		client.call("auth.signIn", provider ? { provider } : {}).then(
 			({ signedIn }) => settle(signedIn ? "waiting" : "idle"),
 			(error: Error) => settle({ error: error.message }),
 		);
@@ -153,19 +155,37 @@ export function SignIn({ client }: { client: Client }) {
 					<p className="pt-1 pb-6 text-secondary">
 						Your meetings and AI chats, in one place you own.
 					</p>
-					{server.data?.from === null ? (
+					{server.failed ? (
+						<button type="button" className="button" onClick={server.retry}>
+							Couldn’t check sign-in. Try again
+						</button>
+					) : !server.data ? (
+						<p role="status" className="caption">
+							Loading sign-in…
+						</p>
+					) : server.data.from === null ? (
 						<ProjectForm client={client} onSaved={server.retry} />
 					) : (
 						<>
 							<SignInAction
 								state={state}
-								onSignIn={signIn}
+								google={!!server.data?.google}
+								onSignIn={() => signIn()}
 								onCancel={() => {
 									attempt.current += 1;
 									setState("idle");
 									void client.call("auth.cancel", {}).catch(() => {});
 								}}
 							/>
+							{server.data?.google && state !== "waiting" && (
+								<button
+									type="button"
+									className="button button-ghost self-start"
+									onClick={() => signIn("openai")}
+								>
+									Sign in to an existing ChatGPT account
+								</button>
+							)}
 							{server.data?.from === "owner" && (
 								<p className="caption pt-4">
 									{server.data.host} ·{" "}

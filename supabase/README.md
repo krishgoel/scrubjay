@@ -104,3 +104,14 @@ where s.setrole = 'authenticator'::regrole;
 ```
 
 Then, with an AI client's token, `GET /rest/v1/memories` must answer 403 "An AI client can only use Scrubjay's tools." If it answers with rows or an empty list, the setting is not live: run `notify pgrst, 'reload config';` and try again.
+
+## Hosted Google sign-in
+
+Keep these changes on a staging project until a new Google account and a legacy owner have both signed in successfully.
+
+1. Apply the migrations, then [configure Google in Supabase](https://supabase.com/docs/guides/auth/social-sign-in/auth-google). Keep the Google client secret in Supabase Auth. Allow the Mac callback `http://127.0.0.1:*/auth/callback?state=*` and retain the existing MCP consent settings.
+2. To opt into verified Google signup, run `insert into private.hosted_google_signup default values` as the project administrator. Other sign-in providers still follow their existing rules.
+3. Build the hosted Mac app with the project's URL and publishable key and `MAIN_VITE_GOOGLE_SIGN_IN=true`. The sign-in screen offers Google first and keeps the existing ChatGPT option.
+4. For an existing owner, verify control of both identities before adding their existing Supabase user ID and exact Google subject to `private.approved_google_links`. The two sessions must have the same verified email for Supabase’s automatic linking, and the explicit approval restricts the link to that confirmed subject and owner. Verify the next Google sign-in returns the same user ID and the library is still visible. If Supabase has already created a different account for that Google identity, keep using the existing ChatGPT sign-in until that account is reconciled.
+
+Disabling Google in the hosted project's Auth settings and removing the enrollment row stops new Google sign-ins. Existing sessions follow the project's session controls. The Mac starts Google-connected sources paused until the owner enables them, using the stable Supabase account ID for local sync preferences.

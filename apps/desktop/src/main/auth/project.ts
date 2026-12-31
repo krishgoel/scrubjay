@@ -10,7 +10,11 @@ import type { Config } from "./supabase.ts";
  * Neither the address nor the key is a secret, but they decide where a sign-in
  * goes, so only a person changes them, and only while signed out.
  */
-export function createProject(folder: string, built: Config | null) {
+export function createProject(
+	folder: string,
+	built: Config | null,
+	google = false,
+) {
 	const file = join(folder, "project.json");
 
 	/** Null when there is none, or the file is damaged: then it is asked for. */
@@ -70,6 +74,7 @@ export function createProject(folder: string, built: Config | null) {
 				return {
 					from: built ? "build" : config ? "owner" : null,
 					host: config ? new URL(config.url).host : null,
+					...(built && google && { google: true }),
 				};
 			},
 			"server.save": async (input) => {
